@@ -56,7 +56,7 @@ extern def unsafeAllocate[T](size: Int) at global: Array[T] =
     %calloc = tail call noalias ptr @calloc(i64 %size1, i64 1)
     %eraser_pointer = getelementptr ptr, ptr %calloc, i64 1
     store i64 0, ptr %calloc
-    store ptr @array_erase_fields, ptr %eraser_pointer
+    store ptr @array_erase_fields, ptr %eraser_pointer, !invariant.group !60
     %ret_pos0 = insertvalue %Pos poison, i64 ${size}, 0
     %ret_pos = insertvalue %Pos %ret_pos0, ptr %calloc, 1
     ret %Pos %ret_pos
