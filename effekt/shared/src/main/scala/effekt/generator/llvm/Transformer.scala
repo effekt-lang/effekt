@@ -659,6 +659,55 @@ object Transformer {
     }
   }
 
+  def getConsumer(environment: machine.Environment, freeInBody: Set[machine.Variable])(using C: ModuleContext): ConstantGlobal = {
+    val types = environment.map { _.tpe }
+    val kept = environment.map(freeInBody.contains)
+
+    C.consumers.getOrElseUpdate((types, kept), {
+      val consumer = ConstantGlobal(freshName("consumer"))
+      defineFunction(consumer.name, List(Parameter(objectType, "object"))) {
+        emit(Comment(s"consumer, ${environment.length} free variables, ${kept.count(identity)} kept"))
+        val `object` = LocalReference(objectType, "object")
+        val referenceCountPointer = LocalReference(PointerType(), freshName("referenceCount_pointer"))
+        val referenceCount = LocalReference(IntegerType64(), freshName("referenceCount"))
+        emit(GetElementPtr(referenceCountPointer.name, headerType, `object`, List(0, 0)))
+        emit(Load(referenceCount.name, IntegerType64(), referenceCountPointer, 8, Object))
+
+        val freshEnvironment = environment.map {
+          case machine.Variable(name, tpe) => machine.Variable(freshName(name), tpe)
+        }
+        val keptValues = freshEnvironment.zip(kept).collect { case (value, true) => value }
+        val droppedValues = freshEnvironment.zip(kept).collect { case (value, false) => value }
+        val environmentReference = LocalReference(environmentType, freshName("environment"))
+        emit(Call(environmentReference.name, Ccc(), environmentType, objectEnvironment, List(`object`)))
+        loadEnvironmentAt(environmentReference, freshEnvironment, Object)
+
+        val uniqueLabel = freshName("unique")
+        {
+          implicit val BC = BlockContext()
+          emit(Call("_", Ccc(), VoidType(), free, List(`object`)))
+          droppedValues.foreach(eraseValue)
+          emit(BasicBlock(uniqueLabel, BC.instructions, RetVoid()))
+        }
+
+        val sharedLabel = freshName("shared")
+        {
+          implicit val BC = BlockContext()
+          val decremented = LocalReference(IntegerType64(), freshName("referenceCount"))
+          emit(Add(decremented.name, referenceCount, ConstantInt(-1)))
+          emit(Store(referenceCountPointer, decremented, 8, Object))
+          keptValues.foreach(shareValue)
+          emit(BasicBlock(sharedLabel, BC.instructions, RetVoid()))
+        }
+
+        val unique = LocalReference(IntegerType1(), freshName("unique"))
+        emit(Icmp(unique.name, "eq", IntegerType64(), referenceCount, ConstantInt(0)))
+        CondBr(unique, uniqueLabel, sharedLabel)
+      }
+      consumer
+    })
+  }
+
   def getEraser(environment: machine.Environment, kind: EraserKind)(using C: ModuleContext): ConstantGlobal = {
     val types = environment.map{ _.tpe };
     val freshEnvironment = environment.map{
@@ -756,8 +805,7 @@ object Transformer {
       val environmentReference = LocalReference(environmentType, freshName("environment"));
       emit(Call(environmentReference.name, Ccc(), environmentType, objectEnvironment, List(`object`)));
       loadEnvironment(environmentReference, environment, Object);
-      shareValues(environment, freeInBody);
-      emit(Call("_", Ccc(), VoidType(), eraseObject, List(`object`)));
+      emit(Call("_", Ccc(), VoidType(), getConsumer(environment, freeInBody), List(`object`)));
     }
   }
 
@@ -918,6 +966,7 @@ object Transformer {
   class ModuleContext(val debug: Boolean) {
     var counter = 0;
     var definitions: List[Definition] = List();
+    val consumers = mutable.HashMap[(List[machine.Type], List[Boolean]), ConstantGlobal]();
     val erasers = mutable.HashMap[(List[machine.Type], EraserKind), ConstantGlobal]();
     val sharers = mutable.HashMap[(List[machine.Type], SharerKind), ConstantGlobal]();
   }
