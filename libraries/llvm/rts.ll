@@ -10,7 +10,7 @@
 ; Code to share (bump rc) an environment
 %Sharer = type ptr
 
-; Code to drop an environment
+; Code to drop an environment, an object's eraser receives the whole value that points to it
 %Eraser = type ptr
 
 ; Every heap object starts with a header
@@ -185,7 +185,8 @@ define void @shareNegative(%Neg %val) alwaysinline {
     ret void
 }
 
-define private void @eraseObject(%Object %object) alwaysinline {
+define void @erasePositive(%Pos %value) alwaysinline {
+    %object = extractvalue %Pos %value, 1
     %isNull = icmp eq %Object %object, null
     br i1 %isNull, label %done, label %next
 
@@ -202,22 +203,20 @@ define private void @eraseObject(%Object %object) alwaysinline {
     free:
     %objectEraser = getelementptr %Header, ptr %object, i64 0, i32 1
     %eraser = load %Eraser, ptr %objectEraser, !alias.scope !14, !noalias !24
-    musttail call void %eraser(%Object %object)
+    musttail call void %eraser(%Pos %value)
     ret void
 
     done:
     ret void
 }
 
-define void @erasePositive(%Pos %val) alwaysinline {
-    %object = extractvalue %Pos %val, 1
-    tail call void @eraseObject(%Object %object)
-    ret void
-}
-
-define void @eraseNegative(%Neg %val) alwaysinline {
-    %object = extractvalue %Neg %val, 1
-    tail call void @eraseObject(%Object %object)
+define void @eraseNegative(%Neg %value) alwaysinline {
+    %vtable = extractvalue %Neg %value, 0
+    %object = extractvalue %Neg %value, 1
+    %tag = ptrtoint ptr %vtable to i64
+    %boxed.1 = insertvalue %Pos undef, i64 %tag, 0
+    %boxed = insertvalue %Pos %boxed.1, %Object %object, 1
+    tail call void @erasePositive(%Pos %boxed)
     ret void
 }
 
@@ -269,7 +268,8 @@ define void @effekt_erase(%CObject %object) {
 
     next:
     %header = getelementptr %Header, ptr %object, i64 -1
-    call void @eraseObject(%Object %header)
+    %value = insertvalue %Pos zeroinitializer, %Object %header, 1
+    call void @erasePositive(%Pos %value)
     br label %done
 
     done:

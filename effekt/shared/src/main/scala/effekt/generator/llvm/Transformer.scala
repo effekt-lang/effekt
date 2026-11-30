@@ -718,21 +718,27 @@ object Transformer {
       kind match {
         case ObjectEraser =>
           val eraser = ConstantGlobal(freshName("eraser"));
-          defineFunction(eraser.name, List(Parameter(objectType, "object"))) {
+          defineFunction(eraser.name, List(Parameter(positiveType, "value"))) {
             emit(Comment(s"${kind} eraser, ${freshEnvironment.length} free variables"))
 
+            emit(ExtractValue("object", LocalReference(positiveType, "value"), 1))
             val environment = LocalReference(environmentType, freshName("environment"))
             emit(Call(environment.name, Ccc(), environmentType, objectEnvironment, List(LocalReference(objectType, "object"))));
             // TODO avoid unnecessary loads
             loadEnvironmentAt(environment, freshEnvironment, Object);
             emit(Call("_", Ccc(), VoidType(), free, List(LocalReference(objectType, "object"))));
-            // the last field that holds an object is erased by a guaranteed tail call (see eraseObject in rts.ll)
+            // the last field that holds an object is erased by a guaranteed tail call (see erasePositive in rts.ll)
             val last = freshEnvironment.findLast { value => value.tpe == machine.Positive() || value.tpe == machine.Negative() }
             eraseValues(freshEnvironment, last.toSet)
             last.foreach { value =>
-              val lastObject = LocalReference(objectType, freshName("object"))
-              emit(ExtractValue(lastObject.name, transform(value), 1))
-              emit(Call("_", Ccc(), VoidType(), eraseObject, List(lastObject), musttail = true))
+              value.tpe match {
+                case machine.Negative() =>
+                  val boxed = LocalReference(positiveType, freshName("boxed"))
+                  emit(Call(boxed.name, Ccc(), positiveType, ConstantGlobal("coerceNegPos"), List(transform(value))))
+                  emit(Call("_", Ccc(), VoidType(), erasePositive, List(boxed), musttail = true))
+                case _ =>
+                  emit(Call("_", Ccc(), VoidType(), erasePositive, List(transform(value)), musttail = true))
+              }
             }
             RetVoid()
           };
@@ -932,7 +938,6 @@ object Transformer {
   val shareResumption = ConstantGlobal("shareResumption");
   val shareFrames = ConstantGlobal("shareFrames");
 
-  val eraseObject = ConstantGlobal("eraseObject");
   val eraseCObject = ConstantGlobal("effekt_erase");
   val erasePositive = ConstantGlobal("erasePositive");
   val eraseNegative = ConstantGlobal("eraseNegative");

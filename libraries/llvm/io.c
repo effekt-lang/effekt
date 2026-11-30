@@ -846,7 +846,7 @@ typedef struct {
     uv_stream_t* stream;
 } writable_stream_t;
 
-void c_writable_stream_erase(void* object) { free(object); }
+void c_writable_stream_erase(struct Pos value) { free(value.obj); }
 
 struct Pos c_writable_stream_new(uv_stream_t* stream) {
     writable_stream_t* writable = (writable_stream_t*)effekt_alloc(c_writable_stream_erase, sizeof(writable_stream_t));
