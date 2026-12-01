@@ -51,7 +51,7 @@ def between(p: Point, q: Point): Line =
   }
 
 def edges(polygon: Array[Point]): Unit / emit[Line] =
-  each(0, polygon.size) { i =>
+  repeat(polygon.size) { i =>
     do emit(between(polygon.get(i), polygon.get((i + 1).mod(polygon.size))))
   }
 

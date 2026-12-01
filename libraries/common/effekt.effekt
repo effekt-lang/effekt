@@ -813,7 +813,9 @@ def each(start: Int, end: Int) { action: (Int) => Unit } = {
   loop(start)
 }
 
-def repeat(n: Int) { action: () => Unit } = each(0, n) { n => action() }
+def repeat(n: Int) { action: () => Unit } = each(0, n) { _ => action() }
+
+def repeat(n: Int) { action: Int => Unit } = each(0, n) { i => action(i) }
 
 // NOTE: This is emitted by the close hole code action: do not remove unless you also adjust the code action
 /// Scopes a local computation

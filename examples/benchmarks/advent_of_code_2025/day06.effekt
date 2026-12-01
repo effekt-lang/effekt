@@ -136,7 +136,7 @@ def generate(n: Int): String = stringBuffer {
     (width - text.length).repeat { do write(" ") }
     if (not(left)) { do write(text) }
   }
-  each(0, 4) { row =>
+  repeat(4) { row =>
     problems.foreachIndex { (i, problem) =>
       if (i > 0) { do write(" ") }
       padded(show(problem.numbers.get(row)), problem.width, problem.left)
