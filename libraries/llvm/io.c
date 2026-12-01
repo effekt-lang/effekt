@@ -846,7 +846,7 @@ typedef struct {
     uv_stream_t* stream;
 } writable_stream_t;
 
-void c_writable_stream_erase(void* object) { free(object); }
+void c_writable_stream_erase(struct Pos value) { free(value.obj); }
 
 struct Pos c_writable_stream_new(uv_stream_t* stream) {
     writable_stream_t* writable = (writable_stream_t*)effekt_alloc(c_writable_stream_erase, sizeof(writable_stream_t));
@@ -1024,9 +1024,9 @@ void c_spawn(struct Pos cmd, struct Pos args, struct Neg on_stdin, struct Neg on
     erasePositive(cmd);
 
     // args
-    int _argc = (int)((uint64_t*)args.obj)[2];
+    int _argc = (int)args.tag;
     char** _args = (char**)malloc((2 + _argc) * sizeof(char*));
-    struct Pos* _argv = (struct Pos*)(((uint64_t*)args.obj) + 3);
+    struct Pos* _argv = (struct Pos*)((char*)args.obj + sizeof(struct Header));
     _args[0] = cmd_s;
     for(int i = 0; i < _argc; i++) {
         _args[i + 1] = c_bytearray_into_nullterminated_string(_argv[i]);

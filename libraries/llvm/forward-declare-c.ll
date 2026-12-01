@@ -20,7 +20,7 @@ declare %Pos @c_bytearray_set(%Pos, %Int signext, %Byte zeroext)
 declare %Pos @c_bytearray_copy(%Pos, %Int signext, %Pos, %Int signext, %Int signext)
 declare ptr @c_bytearray_data(%Pos)
 declare %Pos @c_bytearray_construct(i64 zeroext, ptr)
-declare void @c_bytearray_erase_noop(ptr)
+declare void @c_bytearray_erase_noop(%Pos)
 declare %Pos @c_bytearray_copy_shared(%Pos)
 
 declare %Pos @c_bytearray_from_nullterminated_string(ptr)

@@ -5,17 +5,18 @@ typedef int64_t Int;
 typedef double Double;
 typedef uint8_t Byte;
 typedef void* CObject;
-// an eraser erases the fields of an object and frees it
-typedef void (*Eraser)(void* object);
-
-struct Header {
-    uint64_t rc;
-    Eraser eraser;
-};
 
 struct Pos {
     uint64_t tag; // type-local tag
     void *obj; // pointer into the heap
+};
+
+// an eraser receives the value that points to an object, erases the fields of the object and frees it
+typedef void (*Eraser)(struct Pos value);
+
+struct Header {
+    uint64_t rc;
+    Eraser eraser;
 };
 
 struct Neg {

@@ -10,12 +10,12 @@ extern js """
 """
 
 extern llvm """
-define void @c_ref_erase_field(ptr %object) {
+define void @c_ref_erase_field(%Pos %ref) {
+  %object = extractvalue %Pos %ref, 1
   %fieldPointer = getelementptr %Header, ptr %object, i64 1
   %field = load %Pos, ptr %fieldPointer, align 8
   call void @free(ptr %object)
-  %fieldObject = extractvalue %Pos %field, 1
-  musttail call void @eraseObject(%Object %fieldObject)
+  musttail call void @erasePositive(%Pos %field)
   ret void
 }
 """
