@@ -109,7 +109,7 @@ def each[A](heap: Heap[A]): Unit / emit[Weighted[A]] = extract(heap) match {
 /// Collect all emitted elements into a heap.
 ///
 /// O(n)
-def collectHeap[A] { stream: () => Unit / emit[Weighted[A]] }: Heap[A] = {
+def collect[A] { stream: () => Unit / emit[Weighted[A]] }: Heap[A] = {
   var heap: Heap[A] = empty()
   try {
     stream()

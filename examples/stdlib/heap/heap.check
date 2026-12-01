@@ -5,7 +5,7 @@ HeapTests
 ✓ meld
 ✓ findMinimum
 ✓ exchange
-✓ collectHeap
+✓ collect
 
  7 pass
  0 fail

@@ -47,8 +47,8 @@ def main() = {
       assert(z, 5)
       assertTrue(none.isEmpty)
     }
-    test("collectHeap") {
-      val h = collectHeap {
+    test("collect") {
+      val h = heap::collect {
         for { [5, 3, 8, 1, 9, 2].each } { x => do emit(Weighted(x, x.toDouble)) }
       }
       assert(drain(h), "1 2 3 5 8 9 ")
