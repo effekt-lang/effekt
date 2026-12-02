@@ -128,8 +128,43 @@ object ErrorContext {
     case _ => None
   }
 
+  /** Do [[got]] and [[exp]] agree except for their effects? */
+  private def differInEffectsOnly(got: symbols.FunctionType, exp: symbols.FunctionType): Boolean = (got, exp) match {
+    case (symbols.FunctionType(tparams1, vparams1, bparams1, ret1, _), symbols.FunctionType(tparams2, vparams2, bparams2, ret2, _)) =>
+      tparams1.size == tparams2.size && vparams1.size == vparams2.size && bparams1.size == bparams2.size && {
+        val subst = Substitutions(tparams2 zip tparams1.map(symbols.ValueTypeRef.apply), bparams2.map(_.capture) zip bparams1.map(b => symbols.CaptureSet(b.capture)))
+        (vparams1 zip vparams2).forall { (t1, t2) => symbols.sameType(t1, subst.substitute(t2)) } &&
+          (bparams1 zip bparams2).forall { (b1, b2) => symbols.sameType(b1.tpe, subst.substitute(b2.tpe)) } &&
+          symbols.sameType(ret1, subst.substitute(ret2))
+      }
+  }
+
+  /** The block literal that calls [[name]] with the parameters of [[tpe]], e.g. `{ x => f(x) }` */
+  private def prettyEtaExpanded(name: String, tpe: symbols.FunctionType): String = {
+    def names(n: Int, one: String, few: List[String]) =
+      if (n == 1) List(one) else if (n <= few.size) few.take(n) else (1 to n).toList.map { i => s"${one}${i}" }
+    val tparams = names(tpe.tparams.size, "A", List("A", "B", "C"))
+    val vparams = names(tpe.vparams.size, "x", List("x", "y", "z"))
+    val bparams = names(tpe.bparams.size, "b", Nil)
+
+    val params = (if (tparams.isEmpty) "" else tparams.mkString("[", ", ", "]")) + vparams.mkString("(", ", ", ")") + bparams.map { b => s" { ${b} }" }.mkString
+    (tparams, vparams, bparams) match {
+      case (Nil, Nil, Nil)     => s"{ ${name}() }"
+      case (Nil, List(x), Nil) => s"{ ${x} => ${name}(${x}) }"
+      case _                   => s"{ ${params} => ${name}${params} }"
+    }
+  }
+
   /** Why a comparison failed, as subdiagnostics. */
-  def explain(issue: Option[StructuredMessage], ctx: ErrorContext)(using Subdiagnostics): Unit = root(ctx) match {
+  def explain(issue: Option[StructuredMessage], ctx: ErrorContext)(using Subdiagnostics): Unit = ctx match {
+    case FunctionEffects(Expected(got: symbols.FunctionType, exp: symbols.FunctionType, source.Var(id, _), _, _)) if differInEffectsOnly(got, exp) =>
+      issue.foreach { i => note(pretty"${i}.") }
+      val name = (id.path :+ id.name).mkString("::")
+      help(pretty"Use `${prettyEtaExpanded(name, exp)}` to pass `${name}` with the expected effects.")
+    case _ => explainRoot(issue, ctx)
+  }
+
+  private def explainRoot(issue: Option[StructuredMessage], ctx: ErrorContext)(using Subdiagnostics): Unit = root(ctx) match {
     case _: CaptureFlow | _: MergeCaptures => ()
     case MergeTypes(left, right, leftArm, rightArm) =>
       note(pretty"This ${leftArm.kind} has type ${left}.", leftArm.tree.map(_.span))
