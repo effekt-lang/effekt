@@ -55,7 +55,10 @@ object UnboxInference extends Phase[NameResolved, NameResolved] {
       case sym: (ValueSymbol | symbols.RefBinder) => v
       case sym: BlockSymbol =>
         C.error(pretty"Expected a value, but ${sym.name} is a computation.") {
-          help(pretty"Use `box ${sym.name}` to pass it as a value.")
+          sym match {
+            case c: symbols.Constructor => help(pretty"Did you mean to call the constructor using `${c.name}${if (c.fields.isEmpty) "()" else "(...)"}`?")
+            case _ => help(pretty"Use `box ${sym.name}` to pass it as a value.")
+          }
           // Heuristic for a specific misunderstanding: Scala sometimes allows calling nullary fns without args, we do not
           sym match {
             case UserFunction(_, _, Nil, Nil, _, _, _, _)
