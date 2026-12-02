@@ -46,7 +46,7 @@ object Optimizer extends Phase[CoreTransformed, CoreTransformed] {
     def normalize(m: ModuleDecl) = {
       val anfed = BindSubexpressions.transform(m)
       val normalized = Normalizer.normalize(Set(mainSymbol), anfed, policy)
-      val live = Deadcode.remove(mainSymbol, normalized)
+      val live = Deadcode.remove(mainSymbol, UnusedParameters.remove(normalized))
       val parameterized = ReferencesToParameters.transform(live)
       val contified = contification(parameterized)
       val tailRemoved = StaticResumptions(contified)

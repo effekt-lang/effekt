@@ -658,12 +658,12 @@ class VMTests extends munit.FunSuite {
 
   val casestudies: Seq[(File, Option[Summary])] = Seq(
     examplesDir / "casestudies" / "ad.effekt.md" -> Some(Summary(
-      staticDispatches = 146,
+      staticDispatches = 143,
       dynamicDispatches = 0,
       patternMatches = 0,
-      branches = 246,
-      pushedFrames = 60,
-      poppedFrames = 60,
+      branches = 241,
+      pushedFrames = 57,
+      poppedFrames = 57,
       allocations = 0,
       closures = 0,
       variableReads = 0,
@@ -745,7 +745,7 @@ class VMTests extends munit.FunSuite {
       pushedFrames = 2523,
       poppedFrames = 2474,
       allocations = 1571,
-      closures = 130,
+      closures = 105,
       variableReads = 3084,
       variableWrites = 845,
       resets = 39,
