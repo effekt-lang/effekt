@@ -64,7 +64,7 @@ object Optimizer extends Phase[CoreTransformed, CoreTransformed] {
     }
 
     tree = Context.timed("references-to-parameters-final", source.name) {
-      ReferencesToParameters.transform(tree)
+      contification(ReferencesToParameters.transform(tree))
     }
 
     tree

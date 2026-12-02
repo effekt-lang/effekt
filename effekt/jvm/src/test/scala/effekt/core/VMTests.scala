@@ -576,12 +576,12 @@ class VMTests extends munit.FunSuite {
     )),
 
     examplesDir / "benchmarks" / "effect_handlers_bench" / "parsing_dollars.effekt" -> Some(Summary(
-      staticDispatches = 67,
+      staticDispatches = 68,
       dynamicDispatches = 0,
       patternMatches = 0,
       branches = 210,
-      pushedFrames = 1,
-      poppedFrames = 1,
+      pushedFrames = 0,
+      poppedFrames = 0,
       allocations = 0,
       closures = 0,
       variableReads = 0,
@@ -706,12 +706,12 @@ class VMTests extends munit.FunSuite {
     )),
 
     examplesDir / "casestudies" / "lexer.effekt.md" -> Some(Summary(
-      staticDispatches = 262,
+      staticDispatches = 265,
       dynamicDispatches = 0,
       patternMatches = 122,
       branches = 345,
-      pushedFrames = 84,
-      poppedFrames = 84,
+      pushedFrames = 81,
+      poppedFrames = 81,
       allocations = 55,
       closures = 0,
       variableReads = 0,
