@@ -1,0 +1,13 @@
+effect ask(): Int
+effect emit(n: Int): Unit
+
+def both(): Unit / { ask, emit } = do emit(do ask())
+def emitOnly(): Unit / emit = do emit(1)
+def withArgument(x: Int): Unit / { ask, emit } = do emit(x + do ask())
+
+def runEmit { s: () => Unit / emit }: Unit = try s() with emit { n => resume(()) }
+def runBoth { s: () => Unit / { ask, emit } }: Unit = try s() with emit { n => resume(()) } with ask { resume(1) }
+def runArgument { s: Int => Unit / emit }: Unit = try s(1) with emit { n => resume(()) }
+
+// more effects than the parameter (`ask` is handled here)
+def main() = try { runEmit {both} } with ask { resume(42) }
