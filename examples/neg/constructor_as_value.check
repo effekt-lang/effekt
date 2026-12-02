@@ -1,0 +1,10 @@
+[error] examples/neg/constructor_as_value.effekt:5:18: Expected a value, but Red is a computation. [unbox]
+5    val c: Color = Red
+                    ^^^
+
+   * help: Did you mean to call the constructor using `Red()`?
+[error] examples/neg/constructor_as_value.effekt:6:11: Expected a value, but MkBox is a computation. [unbox]
+6    val b = MkBox
+             ^^^^^
+
+   * help: Did you mean to call the constructor using `MkBox(...)`?
