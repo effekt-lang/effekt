@@ -37,6 +37,11 @@ object Optimizer extends Phase[CoreTransformed, CoreTransformed] {
       StaticArguments.transform(mainSymbol, tree)
     }
 
+    // (3) contify before normalization copies the continuation that a definition returns to
+    tree = Context.timed("contification", source.name) {
+      contification(tree)
+    }
+
     val onceLimit = Context.config.maxOnceInlineSize().toInt
     val policy = Default(
       threshold = Context.config.maxInlineSize().toInt,
@@ -53,7 +58,7 @@ object Optimizer extends Phase[CoreTransformed, CoreTransformed] {
       tailRemoved
     }
 
-    // (3) normalize a few times (since tail resumptions might only surface after normalization and leave dead Resets)
+    // (4) normalize a few times (since tail resumptions might only surface after normalization and leave dead Resets)
     tree = Context.timed("normalize-1", source.name) { normalize(tree) }
     tree = Context.timed("normalize-2", source.name) { normalize(tree) }
     tree = Context.timed("normalize-3", source.name) { normalize(tree) }
