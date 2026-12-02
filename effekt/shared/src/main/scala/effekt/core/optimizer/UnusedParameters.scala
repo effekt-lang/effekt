@@ -2,12 +2,17 @@ package effekt
 package core
 package optimizer
 
+import scala.annotation.tailrec
+
 /**
  * Removes the parameters that a definition does not use, together with what is passed for them:
  *
  *   [[ def f(x, y){g} = s; C[ f(a, b){h} ] ]]  =  def f(x) = [[ s ]]; C[ f(a) ]    if `y` and `g` do not occur in `s`
  *
  * Only for definitions that are called wherever they occur.
+ *
+ * A parameter is used when it occurs other than as an argument for a parameter of such a definition,
+ * or as an argument for one that is used. So a parameter that recursive definitions only pass around is removed.
  */
 object UnusedParameters {
 
@@ -35,12 +40,45 @@ object UnusedParameters {
         case BlockVar(id, _, _) => Set(id)
       }
     }
-    val passed = passing.query(m)(using ()) ++ m.exports
+    val passed = passing.query(m)(using ())
 
-    val used = defining.query(m)(using ()).collect {
-      case (id, BlockLit(_, _, vparams, bparams, body)) if !passed.contains(id) =>
-        val free = body.free
-        id -> Used(vparams.map { parameter => free.contains(parameter.id) }, bparams.map { parameter => free.contains(parameter.id) })
+    val called = defining.query(m)(using ()).filter { case (id, _) => !passed.contains(id) }
+
+    object flowing extends Tree.Query[Unit, List[(Id, Id)]] {
+      def empty = Nil
+      def combine = _ ++ _
+      override def stmt(using Unit) = {
+        case Stmt.App(BlockVar(callee, _, _), _, vargs, bargs) if called.contains(callee) =>
+          val BlockLit(_, _, vparams, bparams, _) = called(callee)
+          (vargs zip vparams).collect { case (ValueVar(argument, _), parameter) => argument -> parameter.id } ++
+            (bargs zip bparams).collect { case (BlockVar(argument, _, _), parameter) => argument -> parameter.id } ++
+            all(vargs, query) ++ all(bargs, query)
+      }
+    }
+    val flows = flowing.query(m)(using ())
+
+    object forgetting extends Tree.Rewrite {
+      override def rewrite(s: Stmt): Stmt = s match {
+        case Stmt.App(callee @ BlockVar(id, _, _), targs, vargs, bargs) if called.contains(id) =>
+          Stmt.App(callee, targs,
+            vargs.flatMap { case ValueVar(_, _) => None; case other => Some(rewrite(other)) },
+            bargs.flatMap { case BlockVar(_, _, _) => None; case other => Some(rewrite(other)) })
+        case other => super.rewrite(other)
+      }
+    }
+    val occurring = called.values.flatMap { case BlockLit(_, _, vparams, bparams, body) =>
+      val free = forgetting.rewrite(body).free
+      (vparams.map(_.id) ++ bparams.map(_.id)).filter(free.contains)
+    }.toSet
+
+    @tailrec def reaching(needed: Set[Id]): Set[Id] = {
+      val next = needed ++ flows.collect { case (argument, parameter) if needed.contains(parameter) => argument }
+      if next == needed then needed else reaching(next)
+    }
+    val needed = reaching(occurring)
+
+    val used = called.map { case (id, BlockLit(_, _, vparams, bparams, _)) =>
+      id -> Used(vparams.map { parameter => needed.contains(parameter.id) }, bparams.map { parameter => needed.contains(parameter.id) })
     }.filter { case (_, Used(values, blocks)) => values.contains(false) || blocks.contains(false) }
 
     def select[A](used: List[Boolean], all: List[A]): List[A] = (used zip all).collect { case (true, kept) => kept }
