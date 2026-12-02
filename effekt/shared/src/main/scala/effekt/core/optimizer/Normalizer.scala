@@ -481,6 +481,13 @@ object Normalizer { normal =>
     // -------------
 
     case Stmt.Reset(body) => Stmt.Reset(normalize(body)(using C.enterPrompt(body.bparams.head.id)))
+    // [[ shift(p) { k => shift(q) { l => s } } ]] = shift(q) { l => s }   if neither `k` nor `l` is used
+    case Stmt.Shift(prompt, k @ BlockParam(_, BlockType.Resume(result, _), _), body) => normalize(body) match {
+      case inner @ Stmt.Shift(outer, BlockParam(l, BlockType.Resume(_, answer), capt), aborted)
+          if !inner.free.contains(k.id) && !aborted.free.contains(l) =>
+        Stmt.Shift(outer, BlockParam(l, BlockType.Resume(result, answer), capt), aborted)
+      case normalized => Shift(prompt, k, normalized)
+    }
     case Stmt.Shift(prompt, k, body) => Shift(prompt, k, normalize(body))
     case Stmt.Return(exprs) => Return(exprs.map(normalize))
     case Stmt.Alloc(id, init, region, body) => Alloc(id, normalize(init), region, normalize(body))
