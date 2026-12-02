@@ -1,0 +1,9 @@
+[error] examples/neg/typer/mismatch/block_by_name_with_argument.effekt:13:33: Expected type [typer]
+  Int => Unit / { emit }
+but got type
+  Int => Unit / { ask, emit }
+13  def main() = try { runArgument {withArgument} } with ask { resume(42) }
+                                    ^^^^^^^^^^^^
+
+    * note: Expected the effects { emit } but got { ask, emit }.
+    * help: Use `{ x => withArgument(x) }` to pass `withArgument` with the expected effects.

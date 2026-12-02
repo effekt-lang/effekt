@@ -1,0 +1,9 @@
+[error] examples/neg/typer/mismatch/block_by_name_more_effects.effekt:13:29: Expected type [typer]
+  () => Unit / { emit }
+but got type
+  () => Unit / { ask, emit }
+13  def main() = try { runEmit {both} } with ask { resume(42) }
+                                ^^^^
+
+    * note: Expected the effects { emit } but got { ask, emit }.
+    * help: Use `{ both() }` to pass `both` with the expected effects.

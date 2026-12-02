@@ -6,3 +6,4 @@ but got type
                  ^^^
 
    * note: Expected the effects { Exception[E], emit[String] } but got { Exception[RuntimeError], emit[Int] }.
+   * help: Use `{ x => act(x) }` to pass `act` with the expected effects.

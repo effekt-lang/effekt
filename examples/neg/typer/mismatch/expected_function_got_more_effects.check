@@ -6,3 +6,4 @@ but got type
                        ^^^^^^^
 
    * note: Expected the effects {} but got { fail }.
+   * help: Use `{ mayFail() }` to pass `mayFail` with the expected effects.

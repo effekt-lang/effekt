@@ -14,3 +14,4 @@ but got type
                        ^^^^^^^
 
    * note: Expected the effects { other } but got { fail }.
+   * help: Use `{ mayFail() }` to pass `mayFail` with the expected effects.

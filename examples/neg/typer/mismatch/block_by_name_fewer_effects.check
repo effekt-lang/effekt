@@ -1,0 +1,9 @@
+[error] examples/neg/typer/mismatch/block_by_name_fewer_effects.effekt:13:23: Expected type [typer]
+  () => Unit / { ask, emit }
+but got type
+  () => Unit / { emit }
+13  def main() = runBoth {emitOnly}
+                          ^^^^^^^^
+
+    * note: Expected the effects { ask, emit } but got { emit }.
+    * help: Use `{ emitOnly() }` to pass `emitOnly` with the expected effects.
