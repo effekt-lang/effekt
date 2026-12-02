@@ -1,0 +1,8 @@
+type Color { Red(); Green() }
+type Box { MkBox(color: Color) }
+
+def main() = {
+  val c: Color = Red
+  val b = MkBox
+  ()
+}
