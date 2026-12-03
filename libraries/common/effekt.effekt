@@ -608,10 +608,22 @@ extern def infixGte(x: Int, y: Int) at {}: Bool =
 extern def infixEq(x: Double, y: Double) at {}: Bool =
   js "${x} === ${y}"
   chez "(fl= ${x} ${y})"
+  llvm """
+    %z = fcmp oeq %Double ${x}, ${y}
+    %fat_z = zext i1 %z to i64
+    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
+    ret %Pos %adt_boolean
+  """
 
 extern def infixNeq(x: Double, y: Double) at {}: Bool =
   js "${x} !== ${y}"
   chez "(not (fl= ${x} ${y}))"
+  llvm """
+    %z = fcmp une %Double ${x}, ${y}
+    %fat_z = zext i1 %z to i64
+    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
+    ret %Pos %adt_boolean
+  """
 
 extern def infixLt(x: Double, y: Double) at {}: Bool =
   js "(${x} < ${y})"
@@ -626,6 +638,12 @@ extern def infixLt(x: Double, y: Double) at {}: Bool =
 extern def infixLte(x: Double, y: Double) at {}: Bool =
   js "(${x} <= ${y})"
   chez "(fl<= ${x} ${y})"
+  llvm """
+    %z = fcmp ole %Double ${x}, ${y}
+    %fat_z = zext i1 %z to i64
+    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
+    ret %Pos %adt_boolean
+  """
 
 extern def infixGt(x: Double, y: Double) at {}: Bool =
   js "(${x} > ${y})"
@@ -640,6 +658,12 @@ extern def infixGt(x: Double, y: Double) at {}: Bool =
 extern def infixGte(x: Double, y: Double) at {}: Bool =
   js "(${x} >= ${y})"
   chez "(fl>= ${x} ${y})"
+  llvm """
+    %z = fcmp oge %Double ${x}, ${y}
+    %fat_z = zext i1 %z to i64
+    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
+    ret %Pos %adt_boolean
+  """
 
 // TODO do we really need those? if yes, move to string.effekt
 extern def infixLt(x: String, y: String) at {}: Bool =
