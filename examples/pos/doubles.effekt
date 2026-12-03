@@ -5,4 +5,14 @@ def main() = {
     println(toDouble(2) + 0.1);
     println(floor(1.7));
     println(ceil(2.1));
+
+    val nan = 0.0 / 0.0
+    def compare(x: Double, y: Double) =
+      println([x == y, x != y, x < y, x <= y, x > y, x >= y].map { b => if (b) "1" else "0" }.join(""))
+
+    compare(1.0, 2.0)
+    compare(2.0, 2.0)
+    compare(3.0, 2.0)
+    compare(nan, 2.0)
+    compare(nan, nan)
 }
