@@ -1,0 +1,63 @@
+// `handle` passes its own block `o` to its argument. The variant of `handle` for `a` calls `a` as a definition and
+// passes it `o`; this call was not in the input and is left as it is.
+
+def handle(x: Int){b: (){o: () => Int} => Int} = {
+  def own() = {
+    return x: Int
+  }
+  (b: (){o: () => Int} => Int @ {b})(){own: () => Int @ {}}
+}
+
+def main() = {
+  def a(){o: () => Int} = {
+    (o: () => Int @ {o})()
+  }
+  (handle: (Int){b: (){o: () => Int} => Int} => Int @ {})(1){a: (){o: () => Int} => Int @ {}}
+}
+
+/// MARKED
+
+/// SPECIALIZE
+
+def handle(x1: Int){b1 @ b1: (){o1: () => Int} => Int} = {
+  def own1() = {
+    return x1: Int
+  }
+  b1: (){o1: () => Int} => Int @ {b1}(){own1: () => Int @ {}}
+}
+def main() = {
+  def a1(){o2 @ o2: () => Int} = {
+    o2: () => Int @ {o2}()
+  }
+  handle_a: (Int) => Int @ {}(1)
+}
+def a2(){o3 @ o3: () => Int} = {
+  o3: () => Int @ {o3}()
+}
+def handle_a(x2: Int) = {
+  def own2() = {
+    return x2: Int
+  }
+  a2: (){o1: () => Int} => Int @ {}(){own2: () => Int @ {}}
+}
+
+/// CLEANUP
+
+def handle(x1: Int){b1 @ b1: (){o1: () => Int} => Int} = {
+  def own1() = {
+    return x1: Int
+  }
+  b1: (){o1: () => Int} => Int @ {b1}(){own1: () => Int @ {}}
+}
+def main() = {
+  handle_a: (Int) => Int @ {}(1)
+}
+def a2(){o3 @ o3: () => Int} = {
+  o3: () => Int @ {o3}()
+}
+def handle_a(x2: Int) = {
+  def own2() = {
+    return x2: Int
+  }
+  a2: (){o1: () => Int} => Int @ {}(){own2: () => Int @ {}}
+}
