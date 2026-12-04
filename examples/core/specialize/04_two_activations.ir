@@ -1,0 +1,196 @@
+// `handle` is used inside its own argument, so the block `d` holds two blocks `own`, one from each call of `handle`,
+// each with its own `x`. They meet in the second round, where the two `x` have different names.
+
+def handle(x: Int){b: (){o: () => Int} => Int} = {
+  def own() = {
+    return x: Int
+  }
+  (b: (){o: () => Int} => Int @ {b})(){own: () => Int @ {}}
+}
+
+def main() = {
+  def c(){o: () => Int} = {
+    def d(){o2: () => Int} = {
+      val first: Int = (o: () => Int @ {o})();
+      (o2: () => Int @ {o2})()
+    }
+    (handle: (Int){b: (){o: () => Int} => Int} => Int @ {})(2){d: (){o: () => Int} => Int @ {o}}
+  }
+  (handle: (Int){b: (){o: () => Int} => Int} => Int @ {})(1){c: (){o: () => Int} => Int @ {}}
+}
+
+/// MARKED
+
+/// SPECIALIZE
+
+def handle(x1: Int){b1 @ b1: (){o1: () => Int} => Int} = {
+  def own1() = {
+    return x1: Int
+  }
+  b1: (){o1: () => Int} => Int @ {b1}(){own1: () => Int @ {}}
+}
+def main() = {
+  def c1(){o2 @ o2: () => Int} = {
+    def d1(){o21 @ o21: () => Int} = {
+      val first1 = o2: () => Int @ {o2}();
+      o21: () => Int @ {o21}()
+    }
+    handle_d: (Int){o2: () => Int} => Int @ {}(2){o2: () => Int @ {o2}}
+  }
+  handle_c: (Int) => Int @ {}(1)
+}
+def d2(){o22 @ o22: () => Int} {o3 @ o3: () => Int} = {
+  val first2 = o3: () => Int @ {o3}();
+  o22: () => Int @ {o22}()
+}
+def handle_d(x2: Int){o4 @ o4: () => Int} = {
+  def own2() = {
+    return x2: Int
+  }
+  d2: (){o23: () => Int} {o4: () => Int} => Int @ {}(){own2: () => Int @ {}} {o4: () => Int @ {o4}}
+}
+def c2(){o5 @ o5: () => Int} = {
+  def d3(){o24 @ o24: () => Int} = {
+    val first3 = o5: () => Int @ {o5}();
+    o24: () => Int @ {o24}()
+  }
+  handle_d: (Int){o5: () => Int} => Int @ {}(2){o5: () => Int @ {o5}}
+}
+def handle_c(x3: Int) = {
+  def own3() = {
+    return x3: Int
+  }
+  c2: (){o1: () => Int} => Int @ {}(){own3: () => Int @ {}}
+}
+
+/// CLEANUP
+
+def handle(x1: Int){b1 @ b1: (){o1: () => Int} => Int} = {
+  def own1() = {
+    return x1: Int
+  }
+  b1: (){o1: () => Int} => Int @ {b1}(){own1: () => Int @ {}}
+}
+def main() = {
+  handle_c: (Int) => Int @ {}(1)
+}
+def d2(){o22 @ o22: () => Int} {o3 @ o3: () => Int} = {
+  val first2 = o3: () => Int @ {o3}();
+  o22: () => Int @ {o22}()
+}
+def handle_d(x2: Int){o4 @ o4: () => Int} = {
+  def own2() = {
+    return x2: Int
+  }
+  d2: (){o23: () => Int} {o4: () => Int} => Int @ {}(){own2: () => Int @ {}} {o4: () => Int @ {o4}}
+}
+def c2(){o5 @ o5: () => Int} = {
+  handle_d: (Int){o5: () => Int} => Int @ {}(2){o5: () => Int @ {o5}}
+}
+def handle_c(x3: Int) = {
+  def own3() = {
+    return x3: Int
+  }
+  c2: (){o1: () => Int} => Int @ {}(){own3: () => Int @ {}}
+}
+
+/// MARKED
+
+/// SPECIALIZE
+
+def handle(x4: Int){b2 @ b2: (){o1: () => Int} => Int} = {
+  def own4() = {
+    return x4: Int
+  }
+  b2: (){o1: () => Int} => Int @ {b2}(){own4: () => Int @ {}}
+}
+def main() = {
+  handle_c: (Int) => Int @ {}(1)
+}
+def d2(){o25 @ o25: () => Int} {o6 @ o6: () => Int} = {
+  val first4 = o6: () => Int @ {o6}();
+  o25: () => Int @ {o25}()
+}
+def handle_d(x5: Int){o7 @ o7: () => Int} = {
+  def own5() = {
+    return x5: Int
+  }
+  d_own: (Int){o3: () => Int} => Int @ {}(x5: Int){o7: () => Int @ {o7}}
+}
+def c2(){o8 @ o8: () => Int} = {
+  handle_d: (Int){o8: () => Int} => Int @ {}(2){o8: () => Int @ {o8}}
+}
+def handle_c(x6: Int) = {
+  def own6() = {
+    return x6: Int
+  }
+  c_own: (Int) => Int @ {}(x6: Int)
+}
+def own7(x7: Int) = {
+  return x7: Int
+}
+def d_own(x8: Int){o9 @ o9: () => Int} = {
+  val first5 = o9: () => Int @ {o9}();
+  own7: (Int) => Int @ {}(x8: Int)
+}
+def own8(x9: Int) = {
+  return x9: Int
+}
+def d_own_own(x10: Int, x11: Int) = {
+  val first6 = own8: (Int) => Int @ {}(x11: Int);
+  own7: (Int) => Int @ {}(x10: Int)
+}
+def handle_d_own(x12: Int, x13: Int) = {
+  def own9() = {
+    return x12: Int
+  }
+  d_own_own: (Int, Int) => Int @ {}(x12: Int, x13: Int)
+}
+def c_own(x14: Int) = {
+  handle_d_own: (Int, Int) => Int @ {}(2, x14: Int)
+}
+
+/// CLEANUP
+
+def handle(x4: Int){b2 @ b2: (){o1: () => Int} => Int} = {
+  def own4() = {
+    return x4: Int
+  }
+  b2: (){o1: () => Int} => Int @ {b2}(){own4: () => Int @ {}}
+}
+def main() = {
+  handle_c: (Int) => Int @ {}(1)
+}
+def d2(){o25 @ o25: () => Int} {o6 @ o6: () => Int} = {
+  val first4 = o6: () => Int @ {o6}();
+  o25: () => Int @ {o25}()
+}
+def handle_d(x5: Int){o7 @ o7: () => Int} = {
+  d_own: (Int){o3: () => Int} => Int @ {}(x5: Int){o7: () => Int @ {o7}}
+}
+def c2(){o8 @ o8: () => Int} = {
+  handle_d: (Int){o8: () => Int} => Int @ {}(2){o8: () => Int @ {o8}}
+}
+def handle_c(x6: Int) = {
+  c_own: (Int) => Int @ {}(x6: Int)
+}
+def own7(x7: Int) = {
+  return x7: Int
+}
+def d_own(x8: Int){o9 @ o9: () => Int} = {
+  val first5 = o9: () => Int @ {o9}();
+  own7: (Int) => Int @ {}(x8: Int)
+}
+def own8(x9: Int) = {
+  return x9: Int
+}
+def d_own_own(x10: Int, x11: Int) = {
+  val first6 = own8: (Int) => Int @ {}(x11: Int);
+  own7: (Int) => Int @ {}(x10: Int)
+}
+def handle_d_own(x12: Int, x13: Int) = {
+  d_own_own: (Int, Int) => Int @ {}(x12: Int, x13: Int)
+}
+def c_own(x14: Int) = {
+  handle_d_own: (Int, Int) => Int @ {}(2, x14: Int)
+}
