@@ -45,27 +45,17 @@ object Optimizer extends Phase[CoreTransformed, CoreTransformed] {
 
     def normalize(m: ModuleDecl) = {
       val anfed = BindSubexpressions.transform(m)
-      val normalized = Normalizer.normalize(Set(mainSymbol), anfed, policy)
-      val live = Deadcode.remove(mainSymbol, normalized)
-      val parameterized = ReferencesToParameters.transform(live)
-      val contified = contification(parameterized)
-      val tailRemoved = StaticResumptions(contified)
-      tailRemoved
+      val contified = contification(anfed)
+      val parameterized = ReferencesToParameters.transform(contified)
+      val tailRemoved = StaticResumptions(parameterized)
+      val normalized = Normalizer.normalize(Set(mainSymbol), tailRemoved, policy)
+      Deadcode.remove(mainSymbol, normalized)
     }
 
     // (3) normalize a few times (since tail resumptions might only surface after normalization and leave dead Resets)
     tree = Context.timed("normalize-1", source.name) { normalize(tree) }
     tree = Context.timed("normalize-2", source.name) { normalize(tree) }
     tree = Context.timed("normalize-3", source.name) { normalize(tree) }
-
-    // `StaticResumptions` runs after `Deadcode` and frees stuff, so let's run `Deadcode` one more time
-    tree = Context.timed("deadcode-elimination-final", source.name) {
-      Deadcode.remove(mainSymbol, tree)
-    }
-
-    tree = Context.timed("references-to-parameters-final", source.name) {
-      Deadcode.remove(mainSymbol, ReferencesToParameters.transform(tree))
-    }
 
     tree
 }
