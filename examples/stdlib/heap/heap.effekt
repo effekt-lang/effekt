@@ -53,6 +53,13 @@ def main() = {
       }
       assert(drain(h), "1 2 3 5 8 9 ")
     }
+    test("ties") {
+      val h = heap::empty().insert(0, 0.0).insert(1, 1.0).insert(2, 1.0)
+      assert(drain(h), "0 2 1 ")
+      val (Weighted(x, _), rest) = exchange(h, 3, 0.0)
+      assert(x, 3)
+      assert(drain(rest), "0 2 1 ")
+    }
   };
   ()
 }
