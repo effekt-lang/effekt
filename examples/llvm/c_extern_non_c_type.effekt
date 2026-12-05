@@ -1,0 +1,4 @@
+// `String` would be passed in two words, not as a single `char*`
+extern def strlen(s: String): C::UInt64 = c"strlen"
+
+def main() = println(C::toInt(strlen("hello")))
