@@ -6,7 +6,7 @@ import effekt.core.substitutions.{Substitution, substitute}
 import effekt.core.{Block, DeclarationContext, Id, Toplevel, given}
 import effekt.symbols.{Symbol, TermSymbol}
 import effekt.symbols.builtins.TState
-import effekt.util.messages.ErrorReporter
+import effekt.util.messages.{ErrorMessageReifier, ErrorReporter}
 import effekt.util.Trampoline
 import effekt.symbols.ErrorMessageInterpolator
 import effekt.util.UByte
@@ -73,7 +73,7 @@ object Transformer {
           ErrorReporter.abort("Foreign functions with a C body currently cannot be async.")
         case core.ExternBody.StringExternBody(ff, _) if ff.matches("c") =>
           def notC(tpe: core.ValueType) =
-            ErrorReporter.abort(s"Foreign functions with a C body can only take and return C types, but got '${core.PrettyPrinter(printDetails = false, printInternalIds = false).format(tpe)}'.")
+            ErrorReporter.abort(pretty"Foreign functions with a C body can only take and return C types, but got ${tpe}.")
 
           vparams.foreach { p => 
             declaredCType(p.tpe) match {

@@ -1,1 +1,1 @@
-[error] Foreign functions with a C body can only take and return C types, but got 'String'. [machine]
+[error] Foreign functions with a C body can only take and return C types, but got String. [machine]
