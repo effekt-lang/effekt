@@ -1,0 +1,6 @@
+extern type Int33 = c"int33_t"
+extern def g(): Int33 = c"g"
+
+def main() = { 
+  val _ = g()
+}

@@ -1,0 +1,4 @@
+// a C body is the name of a C function, which has no spaces
+extern def f(x: C::Int64): C::Int64 = c "f g"
+
+def main() = println(C::toInt(f(C::Int64(5))))

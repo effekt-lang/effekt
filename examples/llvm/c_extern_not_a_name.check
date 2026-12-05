@@ -1,0 +1,1 @@
+[error] A C body names the C function to call, but 'f g' is not a C name. [machine]
