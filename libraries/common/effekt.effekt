@@ -891,6 +891,9 @@ namespace C {
   extern type Int64 = c"int64_t"
   extern type UInt64 = c"uint64_t"
   extern type Ptr = c"void*"
+
+  /// An object managed by Effekt (`effekt_alloc` in C).
+  /// A C function receiving a `C::Obj` owns that reference.
   extern type Obj = c"CObject"
   extern type Void = c"void"
 
