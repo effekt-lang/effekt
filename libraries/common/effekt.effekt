@@ -888,6 +888,7 @@ namespace C {
   extern type Void = llvm "void"
 
   // Type conversion: effekt -> C
+  // ----
 
   // creates a copy which the caller frees with `free`
   extern def String(value: effekt::String): String = llvm """
@@ -908,6 +909,7 @@ namespace C {
   extern def Null() at {}: Ptr = llvm "ret ptr null"
 
   // Type conversion: C -> effekt
+  // ----
 
   // creates a copy, the `value` stays the caller's
   extern def toString(value: String): effekt::String = llvm """
@@ -921,11 +923,14 @@ namespace C {
     ret %Double %ext
   """
 
-  // Additional utility
+  // Additional utilities
+  // ----
+
   extern def free(value: String): Unit = llvm """
-      call void @free(ptr ${value})
-      ret %Pos zeroinitializer
-    """
+    call void @free(ptr ${value})
+    ret %Pos zeroinitializer
+  """
+
   extern def isNull(ptr: C::Ptr): Bool = llvm """
     %cmp = icmp eq ptr ${ptr}, null
     %ext = zext i1 %cmp to i64
