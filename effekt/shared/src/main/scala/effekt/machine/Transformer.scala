@@ -160,12 +160,6 @@ object Transformer {
       case Unsupported(_) => None
     })
 
-  def getExternCTpe(name: Id)(using DC: DeclarationContext)(using ErrorReporter): machine.Type.CTpe =
-    parseExternCTpe(name).get
-
-  def isValidExternC(name: Id)(using DC: DeclarationContext)(using ErrorReporter): Boolean = 
-    parseExternCTpe(name).isDefined
-
   // an extern C body only names the C function, so there is nothing to splice
   def handleExternC(template: Template[core.Expr])(using ErrorReporter): Template[Variable] = template match {
     case Template(strings, Nil) => Template(List(strings.head.split(" ").head.trim()), Nil)
@@ -636,8 +630,7 @@ object Transformer {
     case core.Type.TChar => Type.Int()
     case core.Type.TByte => Type.Byte()
     case core.Type.TDouble => Type.Double()
-    case core.ValueType.Data(name, _) if isValidExternC(name) => getExternCTpe(name)
-    case core.ValueType.Data(_, _) => Positive()
+    case core.ValueType.Data(name, _) => parseExternCTpe(name).getOrElse(Positive())
     case core.ValueType.Boxed(_, _) => Negative()
     case core.ValueType.Var(name) => ErrorReporter.panic(s"Unexpected type variable ${name} after monomorphization")
   }
