@@ -1,0 +1,4 @@
+// the C function is called with the extern's parameters: a splice would mean nothing
+extern def f(x: C::Int64): C::Int64 = c"f ${x}"
+
+def main() = println(C::toInt(f(C::Int64(5))))
