@@ -48,7 +48,10 @@ object Transformer {
 
         // Function name was already parsed in machine transformer
         val cFunctionName = contents.strings.head
-        val declaredParameters = parameters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name, extension(tpe).toList) }
+        val declaredParameters = parameters.map {
+          case machine.Variable(name, tpe @ machine.Type.CTpe(ctpe)) => Parameter(transform(tpe), name, extension(ctpe).toList)
+          case machine.Variable(name, tpe) => sys.error(s"Only C types reach a C function, but got ${tpe}")
+        }
 
         emit(Function(External(), Ccc(), transformedReturnType, cFunctionName, declaredParameters, Nil))
         defineCWrapperFunction(functionName, transformedParameters, transformedReturnType) {
@@ -91,13 +94,9 @@ object Transformer {
 
   // Who extends an integer narrower than a word depends on the target,
   // so we extend every integer we pass to C as per its sign.
-  def extension(tpe: machine.Type): Option[ParameterAttribute] = tpe match {
-    case machine.Type.Int() => Some(SignExt()) // int64_t
-    case machine.Type.Byte() => Some(ZeroExt()) // uint8_t
-    case machine.Type.CTpe(machine.CType.Integer(_, signed)) => Some(if (signed) SignExt() else ZeroExt()) // by its C type
-
-    case machine.Type.CTpe(machine.CType.Ptr | machine.CType.Obj | machine.CType.Double | machine.CType.Float | machine.CType.Void) => None
-    case machine.Type.Double() | machine.Type.Positive() | machine.Type.Negative() | machine.Type.Prompt() | machine.Type.Stack() | machine.Type.Reference(_) => None
+  def extension(tpe: machine.CType): Option[ParameterAttribute] = tpe match {
+    case machine.CType.Integer(_, signed) => Some(if (signed) SignExt() else ZeroExt())
+    case machine.CType.Ptr | machine.CType.Obj | machine.CType.Double | machine.CType.Float | machine.CType.Void => None
   }
 
   def transform(body: machine.ExternBody[machine.Variable])(using ErrorReporter): String = body match {

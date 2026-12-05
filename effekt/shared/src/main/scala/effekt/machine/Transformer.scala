@@ -71,6 +71,22 @@ object Transformer {
         // the generated C wrapper is a function that returns in C, but async externs receive the stack as an arg and return to the stack pointer in it
         case core.ExternBody.StringExternBody(ff, _) if isExternAsync && ff.matches("c") =>
           ErrorReporter.abort("Foreign functions with a C body currently cannot be async.")
+        case core.ExternBody.StringExternBody(ff, _) if ff.matches("c") =>
+          def notC(tpe: core.ValueType) =
+            ErrorReporter.abort(s"Foreign functions with a C body can only take and return C types, but got '${core.PrettyPrinter(printDetails = false, printInternalIds = false).format(tpe)}'.")
+
+          vparams.foreach { p => 
+            declaredCType(p.tpe) match {
+              case Some(CType.Void) => ErrorReporter.abort("Foreign functions with a C body can only return 'C::Void', not take it.")
+              case Some(_) => ()
+              case None => notC(p.tpe)
+            }
+          }
+
+          declaredCType(ret) match {
+            case Some(_) => ()
+            case None => notC(ret)
+          }
         case _ => ()
       }
       noteDefinition(name, transformedParams, Nil, isExternAsync)
@@ -122,6 +138,16 @@ object Transformer {
     case "float"    => Some(CType.Float)
     case "void"     => Some(CType.Void)
     case _          => None
+  }
+
+  def declaredCType(tpe: core.ValueType)(using DC: DeclarationContext): Option[CType] = tpe match {
+    case core.ValueType.Data(name, _) => DC.findExternData(name).flatMap { data => 
+      data.body match {
+        case StringExternBody(_, contents) => cType(contents.strings.head)
+        case Unsupported(_) => None
+      }
+    }
+    case _ => None
   }
 
   def parseCType(tpe: String)(using ErrorReporter): Option[CType] =
