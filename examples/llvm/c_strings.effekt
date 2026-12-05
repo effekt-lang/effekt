@@ -1,0 +1,8 @@
+// see #1636 and #1637
+def main() = {
+  // built at run time, so the string is on the heap and `C::String` has to erase it
+  val text = "number " ++ show(42)
+  val copy = C::String(text)
+  println(C::toString(copy))
+  C::free(copy)
+}

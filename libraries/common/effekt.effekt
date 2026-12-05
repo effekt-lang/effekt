@@ -888,8 +888,13 @@ namespace C {
   extern type Void = llvm "void"
 
   // Type conversion: effekt -> C
+  // ----
+
+  /// Create a NUL-terminated copy of `value` as a `C::String`.
+  /// The result has to be freed by the caller with `C::free`.
   extern def String(value: effekt::String): String = llvm """
       %conv = call ptr @c_bytearray_into_nullterminated_string(%Pos ${value})
+      call void @erasePositive(%Pos ${value})
       ret ptr %conv
     """
   extern def Int(value: effekt::Int) at {}: Int = llvm "ret %Int ${value}"
@@ -905,8 +910,12 @@ namespace C {
   extern def Null() at {}: Ptr = llvm "ret ptr null"
 
   // Type conversion: C -> effekt
+  // ----
+
+  /// Create a copy of `value` as an `effekt::String`.
+  /// The `value` stays owned by the caller (it is not freed)
   extern def toString(value: String): effekt::String = llvm """
-      %conv = call ptr @c_bytearray_from_nullterminated_string(ptr ${value})
+      %conv = call %Pos @c_bytearray_from_nullterminated_string(ptr ${value})
       ret %Pos %conv
     """
   extern def toInt(value: Int) at {}: effekt::Int = llvm "ret %Int ${value}"
@@ -916,7 +925,14 @@ namespace C {
     ret %Double %ext
   """
 
-  // Additional utility
+  // Additional utilities
+  // ----
+
+  extern def free(value: String): Unit = llvm """
+    call void @free(ptr ${value})
+    ret %Pos zeroinitializer
+  """
+
   extern def isNull(ptr: C::Ptr): Bool = llvm """
     %cmp = icmp eq ptr ${ptr}, null
     %ext = zext i1 %cmp to i64

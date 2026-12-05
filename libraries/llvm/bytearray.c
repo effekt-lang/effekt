@@ -107,6 +107,8 @@ struct Pos c_bytearray_from_nullterminated_string(const char *data) {
     return c_bytearray_construct(n, (uint8_t*)data);
 }
 
+// Borrows `arr` (i.e., the caller erases it).
+// Freeing the result is the job of the caller.
 char* c_bytearray_into_nullterminated_string(const struct Pos arr) {
     uint64_t size = arr.tag;
 
@@ -116,7 +118,6 @@ char* c_bytearray_into_nullterminated_string(const struct Pos arr) {
 
     result[size] = '\0';
 
-    // TODO we should erase the input
     return result;
 }
 
