@@ -1,0 +1,1 @@
+[error] A C body names a C type, but 'int33_t' is not one (such as 'int32_t' or 'void*'). [machine]

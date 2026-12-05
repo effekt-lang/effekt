@@ -6,6 +6,8 @@ typedef double Double;
 typedef uint8_t Byte;
 typedef void* CObject;
 
+// A C function called from Effekt owns the managed values it receives (`struct Pos`, `struct Neg`, `Stack`):
+// it erases each one, passes it on, or keeps it. Helpers called from C (such as `c_bytearray_data`) borrow instead.
 struct Pos {
     uint64_t tag; // type-local tag
     void *obj; // pointer into the heap
@@ -53,6 +55,8 @@ extern void shareNegative(struct Neg);
 extern void sharePositive(struct Pos);
 extern void shareStack(Stack);
 
+// Objects managed by Effekt that C can hold (`C::Obj`), freed by their eraser.
+// A C function receiving one owns that reference: it calls `effekt_erase` when done or keeps it.
 extern CObject effekt_alloc(Eraser eraser, uint64_t size);
 extern void effekt_share(CObject object);
 extern void effekt_erase(CObject object);

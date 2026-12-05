@@ -1,0 +1,5 @@
+// C has no values of type `void`, so it cannot be a parameter
+extern def nothing(): C::Void = c"nothing"
+extern def f(v: C::Void): C::Int64 = c"f"
+
+def main() = { f(nothing()); () }

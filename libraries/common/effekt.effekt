@@ -879,13 +879,23 @@ record SourcePosition(file: String, startLine: Int, startColumn: Int, endLine: I
 // Should only be used to automatically generate effekt wrappers for C functions
 
 namespace C {
-  extern type String = llvm "ptr"
-  extern type Int = llvm "i64"
-  extern type Double = llvm "double"
-  extern type Float = llvm "float"
-  extern type Ptr = llvm "ptr"
-  extern type Obj = llvm "%CObject"
-  extern type Void = llvm "void"
+  extern type String = c"char*"
+  extern type Double = c"double"
+  extern type Float = c"float"
+  extern type Int8 = c"int8_t"
+  extern type UInt8 = c"uint8_t"
+  extern type Int16 = c"int16_t"
+  extern type UInt16 = c"uint16_t"
+  extern type Int32 = c"int32_t"
+  extern type UInt32 = c"uint32_t"
+  extern type Int64 = c"int64_t"
+  extern type UInt64 = c"uint64_t"
+  extern type Ptr = c"void*"
+
+  /// An object managed by Effekt (`effekt_alloc` in C).
+  /// A C function receiving a `C::Obj` owns that reference.
+  extern type Obj = c"CObject"
+  extern type Void = c"void"
 
   // Type conversion: effekt -> C
   // ----
@@ -897,17 +907,43 @@ namespace C {
       call void @erasePositive(%Pos ${value})
       ret ptr %conv
     """
-  extern def Int(value: effekt::Int) at {}: Int = llvm "ret %Int ${value}"
   extern def Double(value: effekt::Double) at {}: Double = llvm "ret %Double ${value}"
   extern def Float(value: effekt::Double) at {}: Float = llvm """
     %trunc = fptrunc %Double ${value} to float
     ret float %trunc
   """
-  extern def Bool(value: effekt::Bool) at {}: Int = llvm """
+  extern def Bool(value: effekt::Bool) at {}: Int64 = llvm """
     %bool = extractvalue %Pos ${value}, 0
     ret i64 %bool
   """
   extern def Null() at {}: Ptr = llvm "ret ptr null"
+
+  extern def Int8(value: effekt::Int) at {}: Int8 = llvm """
+    %narrowed = trunc i64 ${value} to i8
+    ret i8 %narrowed
+  """
+  extern def UInt8(value: effekt::Int) at {}: UInt8 = llvm """
+    %narrowed = trunc i64 ${value} to i8
+    ret i8 %narrowed
+  """
+  extern def Int16(value: effekt::Int) at {}: Int16 = llvm """
+    %narrowed = trunc i64 ${value} to i16
+    ret i16 %narrowed
+  """
+  extern def UInt16(value: effekt::Int) at {}: UInt16 = llvm """
+    %narrowed = trunc i64 ${value} to i16
+    ret i16 %narrowed
+  """
+  extern def Int32(value: effekt::Int) at {}: Int32 = llvm """
+    %narrowed = trunc i64 ${value} to i32
+    ret i32 %narrowed
+  """
+  extern def UInt32(value: effekt::Int) at {}: UInt32 = llvm """
+    %narrowed = trunc i64 ${value} to i32
+    ret i32 %narrowed
+  """
+  extern def Int64(value: effekt::Int) at {}: Int64 = llvm "ret i64 ${value}"
+  extern def UInt64(value: effekt::Int) at {}: UInt64 = llvm "ret i64 ${value}"
 
   // Type conversion: C -> effekt
   // ----
@@ -918,7 +954,32 @@ namespace C {
       %conv = call %Pos @c_bytearray_from_nullterminated_string(ptr ${value})
       ret %Pos %conv
     """
-  extern def toInt(value: Int) at {}: effekt::Int = llvm "ret %Int ${value}"
+  extern def toInt(value: Int8) at {}: effekt::Int = llvm """
+    %widened = sext i8 ${value} to i64
+    ret i64 %widened
+  """
+  extern def toInt(value: UInt8) at {}: effekt::Int = llvm """
+    %widened = zext i8 ${value} to i64
+    ret i64 %widened
+  """
+  extern def toInt(value: Int16) at {}: effekt::Int = llvm """
+    %widened = sext i16 ${value} to i64
+    ret i64 %widened
+  """
+  extern def toInt(value: UInt16) at {}: effekt::Int = llvm """
+    %widened = zext i16 ${value} to i64
+    ret i64 %widened
+  """
+  extern def toInt(value: Int32) at {}: effekt::Int = llvm """
+    %widened = sext i32 ${value} to i64
+    ret i64 %widened
+  """
+  extern def toInt(value: UInt32) at {}: effekt::Int = llvm """
+    %widened = zext i32 ${value} to i64
+    ret i64 %widened
+  """
+  extern def toInt(value: Int64) at {}: effekt::Int = llvm "ret i64 ${value}"
+  extern def toInt(value: UInt64) at {}: effekt::Int = llvm "ret i64 ${value}"
   extern def toDouble(value: Double) at {}: effekt::Double = llvm "ret %Double ${value}"
   extern def toFloat(value: Float) at {}: effekt::Double = llvm """
     %ext = fpext float ${value} to %Double
@@ -940,7 +1001,7 @@ namespace C {
     ret %Pos %bool
   """
 
-  extern def toBool(value: C::Int): Bool = llvm """
+  extern def toBool(value: C::Int64): Bool = llvm """
     %cmp = icmp ne %Int ${value}, 0
     %ext = zext i1 %cmp to i64
     %bool = insertvalue %Pos zeroinitializer, i64 %ext, 0
@@ -948,4 +1009,4 @@ namespace C {
   """
 }
 
-def infixEq(v1: C::Int, v2: C::Int): Bool = C::toInt(v1) == C::toInt(v2)
+def infixEq(v1: C::Int64, v2: C::Int64): Bool = C::toInt(v1) == C::toInt(v2)

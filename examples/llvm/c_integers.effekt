@@ -1,0 +1,15 @@
+import ref
+
+// `int abs(int)` from libc to test an `int32_t` input and output
+extern def abs(n: C::Int32): C::Int32 = c "abs"
+
+def main() = {
+  println(C::toInt(abs(C::Int32(-5))))
+  // the min/max of each width, going through a generic `ref`, which (hopefully) boxes them
+  println(C::toInt(ref(C::Int8(-128)).get))
+  println(C::toInt(ref(C::UInt8(255)).get))
+  println(C::toInt(ref(C::Int16(-32768)).get))
+  println(C::toInt(ref(C::UInt16(65535)).get))
+  println(C::toInt(ref(C::Int32(-2147483648)).get))
+  println(C::toInt(ref(C::UInt32(4294967295)).get))
+}

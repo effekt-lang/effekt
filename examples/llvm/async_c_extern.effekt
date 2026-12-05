@@ -1,7 +1,7 @@
 // see PR #1522
-extern def nap(millis: C::Int) at async: C::Int = c "c_nap"
+extern def nap(millis: C::Int64) at async: C::Int64 = c "c_nap"
 
 def main() = {
-  nap(C::Int(5))
+  nap(C::Int64(5))
   println("unreachable")
 }
