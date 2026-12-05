@@ -135,6 +135,8 @@ enum Type {
   case VoidType()
   case IntegerType1()
   case IntegerType8() // required for `void*` (which only exists as `i8*` in LLVM) and `char*`
+  case IntegerType16()
+  case IntegerType32()
   case IntegerType64()
   case FloatType()
   case DoubleType()

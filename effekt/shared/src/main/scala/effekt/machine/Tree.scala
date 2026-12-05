@@ -218,7 +218,7 @@ export Statement.*
 enum CType {
   case Ptr
   case Obj
-  case I64
+  case Integer(bits: Int, signed: Boolean)
   case Double
   case Float
   case Void

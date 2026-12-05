@@ -96,17 +96,36 @@ object Transformer {
       ExternInterface(transform(id), tparams.map(transform), tBody)
   }
 
-  val validCTypes = List("ptr", "%CObject", "i64", "double", "float", "void")
+  def cType(name: String): Option[CType] = name match {
+    case "void*" | "char*" => Some(CType.Ptr)
+    case "CObject"  => Some(CType.Obj)
+    case "double"   => Some(CType.Double)
+    case "float"    => Some(CType.Float)
+    case "void"     => Some(CType.Void)
+    case "int8_t"   => Some(CType.Integer(8, true))
+    case "uint8_t"  => Some(CType.Integer(8, false))
+    case "int16_t"  => Some(CType.Integer(16, true))
+    case "uint16_t" => Some(CType.Integer(16, false))
+    case "int32_t"  => Some(CType.Integer(32, true))
+    case "uint32_t" => Some(CType.Integer(32, false))
+    case "int64_t"  => Some(CType.Integer(64, true))
+    case "uint64_t" => Some(CType.Integer(64, false))
+    case _          => None
+  }
 
-  def parseCType(tpe: String)(using ErrorReporter): Option[CType] = tpe match {
-    case "ptr"      => Some(machine.CType.Ptr)
-    case "%CObject" => Some(machine.CType.Obj)
-    case "i64"      => Some(machine.CType.I64)
-    case "double"   => Some(machine.CType.Double)
-    case "float"    => Some(machine.CType.Float)
-    case "void"     => Some(machine.CType.Void)
-    case o          => None
-  } 
+  /** LLVM's names, the representation of other extern types (e.g. a `File` as an `i64`) */
+  def llvmRepresentation(name: String): Option[CType] = name match {
+    case "ptr"      => Some(CType.Ptr)
+    case "%CObject" => Some(CType.Obj)
+    case "i64"      => Some(CType.Integer(64, true))
+    case "double"   => Some(CType.Double)
+    case "float"    => Some(CType.Float)
+    case "void"     => Some(CType.Void)
+    case _          => None
+  }
+
+  def parseCType(tpe: String)(using ErrorReporter): Option[CType] =
+    cType(tpe).orElse(llvmRepresentation(tpe))
 
   def parseExternCTpe(name: Id)(using DC: DeclarationContext)(using ErrorReporter): Option[machine.Type.CTpe] = 
     DC.findExternData(name).flatMap(value => value.body match {
@@ -129,7 +148,7 @@ object Transformer {
         case core.ValueVar(id, core.ValueType.Data(name, targs)) =>
           parseExternCTpe(name) match {
             case Some(tpe) => Variable(transform(id), tpe)
-            case None => ErrorReporter.abort(s"In the C backend, only types '${validCTypes}' are allowed in templates")
+            case None => ErrorReporter.abort("In the C backend, only C types, declared by their C names (such as `int32_t` or `void*`), are allowed in templates")
           }
         case _ => ErrorReporter.abort(s"In the C backend, only valid extern data types are allowed")
       })

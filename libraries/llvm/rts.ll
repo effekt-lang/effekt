@@ -988,6 +988,84 @@ define ccc %Byte @coercePosByte(%Pos %input) {
     ret i8 %truncated
 }
 
+define ccc %Pos @coerceI8Pos(i8 %input) {
+    %extended = sext i8 %input to i64
+    %boxed1 = insertvalue %Pos zeroinitializer, i64 %extended, 0
+    %boxed2 = insertvalue %Pos %boxed1, %Object null, 1
+    ret %Pos %boxed2
+}
+
+define ccc i8 @coercePosI8(%Pos %input) {
+    %unboxed = extractvalue %Pos %input, 0
+    %truncated = trunc i64 %unboxed to i8
+    ret i8 %truncated
+}
+
+define ccc %Pos @coerceU8Pos(i8 %input) {
+    %extended = zext i8 %input to i64
+    %boxed1 = insertvalue %Pos zeroinitializer, i64 %extended, 0
+    %boxed2 = insertvalue %Pos %boxed1, %Object null, 1
+    ret %Pos %boxed2
+}
+
+define ccc i8 @coercePosU8(%Pos %input) {
+    %unboxed = extractvalue %Pos %input, 0
+    %truncated = trunc i64 %unboxed to i8
+    ret i8 %truncated
+}
+
+define ccc %Pos @coerceI16Pos(i16 %input) {
+    %extended = sext i16 %input to i64
+    %boxed1 = insertvalue %Pos zeroinitializer, i64 %extended, 0
+    %boxed2 = insertvalue %Pos %boxed1, %Object null, 1
+    ret %Pos %boxed2
+}
+
+define ccc i16 @coercePosI16(%Pos %input) {
+    %unboxed = extractvalue %Pos %input, 0
+    %truncated = trunc i64 %unboxed to i16
+    ret i16 %truncated
+}
+
+define ccc %Pos @coerceU16Pos(i16 %input) {
+    %extended = zext i16 %input to i64
+    %boxed1 = insertvalue %Pos zeroinitializer, i64 %extended, 0
+    %boxed2 = insertvalue %Pos %boxed1, %Object null, 1
+    ret %Pos %boxed2
+}
+
+define ccc i16 @coercePosU16(%Pos %input) {
+    %unboxed = extractvalue %Pos %input, 0
+    %truncated = trunc i64 %unboxed to i16
+    ret i16 %truncated
+}
+
+define ccc %Pos @coerceI32Pos(i32 %input) {
+    %extended = sext i32 %input to i64
+    %boxed1 = insertvalue %Pos zeroinitializer, i64 %extended, 0
+    %boxed2 = insertvalue %Pos %boxed1, %Object null, 1
+    ret %Pos %boxed2
+}
+
+define ccc i32 @coercePosI32(%Pos %input) {
+    %unboxed = extractvalue %Pos %input, 0
+    %truncated = trunc i64 %unboxed to i32
+    ret i32 %truncated
+}
+
+define ccc %Pos @coerceU32Pos(i32 %input) {
+    %extended = zext i32 %input to i64
+    %boxed1 = insertvalue %Pos zeroinitializer, i64 %extended, 0
+    %boxed2 = insertvalue %Pos %boxed1, %Object null, 1
+    ret %Pos %boxed2
+}
+
+define ccc i32 @coercePosU32(%Pos %input) {
+    %unboxed = extractvalue %Pos %input, 0
+    %truncated = trunc i64 %unboxed to i32
+    ret i32 %truncated
+}
+
 define ccc %Pos @coerceDoublePos(%Double %input) {
     %number = bitcast double %input to i64
     %boxed1 = insertvalue %Pos zeroinitializer, i64 %number, 0

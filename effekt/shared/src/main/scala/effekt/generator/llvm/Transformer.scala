@@ -94,7 +94,7 @@ object Transformer {
   def extension(tpe: machine.Type): Option[ParameterAttribute] = tpe match {
     case machine.Type.Int() => Some(SignExt()) // int64_t
     case machine.Type.Byte() => Some(ZeroExt()) // uint8_t
-    case machine.Type.CTpe(machine.CType.I64) => Some(SignExt()) // int64_t
+    case machine.Type.CTpe(machine.CType.Integer(_, signed)) => Some(if (signed) SignExt() else ZeroExt()) // by its C type
 
     case machine.Type.CTpe(machine.CType.Ptr | machine.CType.Obj | machine.CType.Double | machine.CType.Float | machine.CType.Void) => None
     case machine.Type.Double() | machine.Type.Positive() | machine.Type.Negative() | machine.Type.Prompt() | machine.Type.Stack() | machine.Type.Reference(_) => None
@@ -499,7 +499,8 @@ object Transformer {
   def coerceCTpePos(tpe: machine.CType): String = tpe match {
     case machine.CType.Ptr => "coercePtrPos"
     case machine.CType.Obj => "coerceObjPos"
-    case machine.CType.I64 => "coerceIntPos"
+    case machine.CType.Integer(64, _) => "coerceIntPos"
+    case machine.CType.Integer(bits, signed) => s"coerce${if (signed) "I" else "U"}${bits}Pos"
     case machine.CType.Double => "coerceDoublePos"
     case machine.CType.Float => "coerceFloatPos"
     case machine.CType.Void => sys.error("Should not coerce from Void to Pos")
@@ -508,7 +509,8 @@ object Transformer {
   def coercePosCTpe(tpe: machine.CType): String = tpe match {
     case machine.CType.Ptr => "coercePosPtr"
     case machine.CType.Obj => "coercePosObj"
-    case machine.CType.I64 => "coercePosInt"
+    case machine.CType.Integer(64, _) => "coercePosInt"
+    case machine.CType.Integer(bits, signed) => s"coercePos${if (signed) "I" else "U"}${bits}"
     case machine.CType.Double => "coercePosDouble"
     case machine.CType.Float => "coercePosFloat"
     case machine.CType.Void => sys.error("Should not coerce from Pos to Void")
@@ -538,7 +540,11 @@ object Transformer {
   def transform(tpe: machine.CType): Type = tpe match {
     case machine.CType.Ptr => PointerType()
     case machine.CType.Obj => CObjectType
-    case machine.CType.I64 => IntegerType64()
+    case machine.CType.Integer(8, _) => IntegerType8()
+    case machine.CType.Integer(16, _) => IntegerType16()
+    case machine.CType.Integer(32, _) => IntegerType32()
+    case machine.CType.Integer(64, _) => IntegerType64()
+    case machine.CType.Integer(bits, _) => sys.error(s"No C integer type has ${bits} bits")
     case machine.CType.Double => DoubleType()
     case machine.CType.Float => FloatType()
     case machine.CType.Void => VoidType()
@@ -579,7 +585,7 @@ object Transformer {
     case machine.Type.CTpe(tpe) => tpe match {
       case machine.CType.Ptr => 8
       case machine.CType.Obj => 8
-      case machine.CType.I64 => 8
+      case machine.CType.Integer(_, _) => 8 // rounded up to a full word
       case machine.CType.Double => 8
       case machine.CType.Float => 8 // rounded up to full word
       case machine.CType.Void => 0
