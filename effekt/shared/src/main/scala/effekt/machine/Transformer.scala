@@ -166,18 +166,10 @@ object Transformer {
   def isValidExternC(name: Id)(using DC: DeclarationContext)(using ErrorReporter): Boolean = 
     parseExternCTpe(name).isDefined
 
-  def handleExternC(template: Template[core.Expr])(using DC: DeclarationContext)(using ErrorReporter): Template[Variable] = template match {
-    case Template(strings, args) => 
-      val cFunName = strings.head.split(" ").head.trim()
-
-      Template(List(cFunName), args map {
-        case core.ValueVar(id, core.ValueType.Data(name, targs)) =>
-          parseExternCTpe(name) match {
-            case Some(tpe) => Variable(transform(id), tpe)
-            case None => ErrorReporter.abort("In the C backend, only C types, declared by their C names (such as `int32_t` or `void*`), are allowed in templates")
-          }
-        case _ => ErrorReporter.abort(s"In the C backend, only valid extern data types are allowed")
-      })
+  // an extern C body only names the C function, so there is nothing to splice
+  def handleExternC(template: Template[core.Expr])(using ErrorReporter): Template[Variable] = template match {
+    case Template(strings, Nil) => Template(List(strings.head.split(" ").head.trim()), Nil)
+    case Template(_, _) => ErrorReporter.abort("A C body names the C function to call, without splices.")
   }
 
   def transform(body: core.ExternBody[core.Expr])(using DeclarationContext, ErrorReporter): machine.ExternBody[Variable] = body match {
