@@ -890,7 +890,8 @@ namespace C {
   // Type conversion: effekt -> C
   // ----
 
-  // creates a copy which the caller frees with `free`
+  /// Create a NUL-terminated copy of `value` as a `C::String`.
+  /// The result has to be freed by the caller with `C::free`.
   extern def String(value: effekt::String): String = llvm """
       %conv = call ptr @c_bytearray_into_nullterminated_string(%Pos ${value})
       call void @erasePositive(%Pos ${value})
@@ -911,7 +912,8 @@ namespace C {
   // Type conversion: C -> effekt
   // ----
 
-  // creates a copy, the `value` stays the caller's
+  /// Create a copy of `value` as an `effekt::String`.
+  /// The `value` stays owned by the caller (it is not freed)
   extern def toString(value: String): effekt::String = llvm """
       %conv = call %Pos @c_bytearray_from_nullterminated_string(ptr ${value})
       ret %Pos %conv
