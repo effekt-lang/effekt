@@ -71,6 +71,10 @@ object Transformer {
         // the generated C wrapper is a function that returns in C, but async externs receive the stack as an arg and return to the stack pointer in it
         case core.ExternBody.StringExternBody(ff, _) if isExternAsync && ff.matches("c") =>
           ErrorReporter.abort("Foreign functions with a C body currently cannot be async.")
+        case core.ExternBody.StringExternBody(ff, Template(_, args)) if ff.matches("c") && args.nonEmpty =>
+          ErrorReporter.abort("A C body names the C function to call, without splices.")
+        case core.ExternBody.StringExternBody(ff, Template(List(cName), _)) if ff.matches("c") && !isCName(cName) =>
+          ErrorReporter.abort(s"A C body names the C function to call, but '${cName}' is not a C name.")
         case core.ExternBody.StringExternBody(ff, _) if ff.matches("c") =>
           def notC(tpe: core.ValueType) =
             ErrorReporter.abort(pretty"Foreign functions with a C body can only take and return C types, but got ${tpe}.")
@@ -96,6 +100,11 @@ object Transformer {
       Include(ff, contents)
 
     case core.Extern.Data(id, tparams, body) =>
+      body match {
+        case core.ExternBody.StringExternBody(ff, Template(List(name), _)) if ff.matches("c") && cType(name).isEmpty =>
+          ErrorReporter.abort(s"A C body names a C type, but '${name}' is not one (such as 'int32_t' or 'void*').")
+        case _ => ()
+      }
       val tBody = body match {
         case core.ExternBody.StringExternBody(featureFlag, Template(strings, args)) =>
           ExternBody.StringExternBody(featureFlag, Template(strings, args.map{ absurd => absurd }))
@@ -160,15 +169,12 @@ object Transformer {
       case Unsupported(_) => None
     })
 
-  // an extern C body only names the C function, so there is nothing to splice
-  def handleExternC(template: Template[core.Expr])(using ErrorReporter): Template[Variable] = template match {
-    case Template(strings, Nil) => Template(List(strings.head.split(" ").head.trim()), Nil)
-    case Template(_, _) => ErrorReporter.abort("A C body names the C function to call, without splices.")
-  }
+  /** Whether `name` is a valid C identifier */
+  def isCName(name: String): Boolean = name.matches("[A-Za-z_][A-Za-z0-9_]*")
 
   def transform(body: core.ExternBody[core.Expr])(using DeclarationContext, ErrorReporter): machine.ExternBody[Variable] = body match {
-    case core.ExternBody.StringExternBody(ff, template) if ff.matches("c") => 
-      ExternBody.StringExternBody(ff, handleExternC(template))
+    case core.ExternBody.StringExternBody(ff, Template(strings, _)) if ff.matches("c") =>
+      ExternBody.StringExternBody(ff, Template(strings, Nil))
     case core.ExternBody.StringExternBody(ff, Template(strings, args)) =>
       ExternBody.StringExternBody(ff, Template(strings, args map {
         case core.ValueVar(id, tpe) => Variable(transform(id), transformExtern(tpe))
