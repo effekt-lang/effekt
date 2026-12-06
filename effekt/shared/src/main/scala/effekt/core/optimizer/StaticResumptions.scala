@@ -19,7 +19,13 @@ import scala.util.boundary.break
  */
 object StaticResumptions {
 
-  def apply(m: ModuleDecl): ModuleDecl = reduce(blocked(m)).rewrite(m)
+  def apply(m: ModuleDecl): ModuleDecl = {
+    given TailCalled = new java.util.IdentityHashMap[Stmt, Boolean]
+    reduce(blocked(m)).rewrite(m)
+  }
+
+  /** Whether a definition is only ever tail-called, remembered per definition so that nested ones are not asked again. */
+  type TailCalled = java.util.IdentityHashMap[Stmt, Boolean]
 
   /**
    * The rules below run the body of a shift where the shift stood, so its prompt stays installed.
@@ -124,7 +130,7 @@ object StaticResumptions {
     escaping.query(stmt)(using ())
   }
 
-  class reduce(blocked: Set[Id]) extends Tree.Rewrite {
+  class reduce(blocked: Set[Id])(using TailCalled) extends Tree.Rewrite {
     override def rewrite(stmt: Stmt): Stmt = stmt match {
       // 0) a shift whose context is unknown (inside a call or a closure), inner shifts first:
       //    [[ shift(p) { {k} => B[resume(k){s}] } ]] ~> B[s]   if every exit resumes
@@ -278,7 +284,7 @@ object StaticResumptions {
    * reached only through segments no shift observes,
    * and every exit is one too (unless the shift is [[atPrompt]], where any exit is the answer already).
    */
-  def reuse(shift: Shift): Option[Stmt] = boundary {
+  def reuse(shift: Shift)(using TailCalled): Option[Stmt] = boundary {
     import shift.{ k, result }
 
     def go(stmt: Stmt, transparent: Set[Id]): Stmt = tailPositions(stmt) match {
@@ -340,10 +346,10 @@ object StaticResumptions {
    * `if` and `match` push nothing, nor does a call to a block only ever tail-called. A [[Frame]]
    * pushes, so it ends tail position; a caller that may look through one says so itself.
    */
-  def tailPositions(stmt: Stmt): Option[TailPositions] = stmt match {
+  def tailPositions(stmt: Stmt)(using known: TailCalled): Option[TailPositions] = stmt match {
     // a block that is only ever tail-called adds no frame ~> its own tail positions are tail positions here (and so is every call to it)
     case Stmt.Def(id, BlockLit(tps, cps, vps, bps, inner), body)
-      if tailCalledOnly(id, body) && tailCalledOnly(id, inner) =>
+      if known.computeIfAbsent(stmt, _ => tailCalledOnly(id, body) && tailCalledOnly(id, inner)) =>
         Some(TailPositions(f => Stmt.Def(id, BlockLit(tps, cps, vps, bps, f(inner)), f(body)), Free.empty, Set(id)))
 
     case Stmt.Val(ids, binding, body) =>
@@ -376,7 +382,7 @@ object StaticResumptions {
   }
 
   /** Whether every use of [[id]] in [[stmt]] is a call to it in tail position. */
-  def tailCalledOnly(id: Id, stmt: Stmt): Boolean =
+  def tailCalledOnly(id: Id, stmt: Stmt)(using TailCalled): Boolean =
     tailPositions(stmt) match {
       case Some(positions) =>
         !positions.before.contains(id) && positions.forall(tailCalledOnly(id, _))
