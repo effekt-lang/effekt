@@ -149,25 +149,27 @@ object Transformer {
     case _          => None
   }
 
-  def declaredCType(tpe: core.ValueType)(using DC: DeclarationContext): Option[CType] = tpe match {
-    case core.ValueType.Data(name, _) => DC.findExternData(name).flatMap { data => 
-      data.body match {
-        case StringExternBody(_, contents) => cType(contents.strings.head)
-        case Unsupported(_) => None
-      }
+  def declaredCType(tpe: core.ValueType)(using DeclarationContext): Option[CType] = tpe match {
+    case core.ValueType.Data(name, _) => externTypeBody(name).flatMap {
+      case (ff, body) if ff.matches("c") => cType(body)
+      case _ => None
     }
     case _ => None
   }
 
-  def parseCType(tpe: String)(using ErrorReporter): Option[CType] =
-    cType(tpe).orElse(llvmRepresentation(tpe))
+  def parseExternCTpe(name: Id)(using DeclarationContext): Option[machine.Type.CTpe] =
+    externTypeBody(name).flatMap {
+      case (ff, body) if ff.matches("c") => cType(body)
+      case (_, body) => llvmRepresentation(body)
+    }.map(machine.Type.CTpe.apply)
 
-  def parseExternCTpe(name: Id)(using DC: DeclarationContext)(using ErrorReporter): Option[machine.Type.CTpe] = 
-    DC.findExternData(name).flatMap(value => value.body match {
-      case StringExternBody(_, contents) => 
-        parseCType(contents.strings.head).map(machine.Type.CTpe.apply)
-      case Unsupported(_) => None
-    })
+  def externTypeBody(name: Id)(using DC: DeclarationContext): Option[(source.FeatureFlag, String)] =
+    DC.findExternData(name).flatMap { data =>
+      data.body match {
+        case StringExternBody(ff, contents) => Some((ff, contents.strings.head))
+        case Unsupported(_) => None
+      }
+    }
 
   /** Whether `name` is a valid C identifier */
   def isCName(name: String): Boolean = name.matches("[A-Za-z_][A-Za-z0-9_]*")
