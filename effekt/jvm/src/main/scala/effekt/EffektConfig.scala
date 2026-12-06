@@ -95,6 +95,13 @@ class EffektConfig(args: Seq[String]) extends REPLConfig(args.takeWhile(_ != "--
     group = advanced
   )
 
+  val clangFlags: ScallopOption[List[String]] = opt[List[String]](
+    "clang-flags",
+    descr = "Additional argument for clang, for example --clang-flags=-lfoo to link a library found in LIBRARY_PATH or by --clang-flags=-L<dir> (can be set multiple times)",
+    noshort = true,
+    group = advanced
+  )
+
   val native: ScallopOption[Boolean] = toggle(
     "native",
     descrYes = "Optimize the executable for the native CPU. May break executable on other Devices. Only works for the LLVM backend",

@@ -341,6 +341,8 @@ object LLVMRunner extends Runner[String] {
     clangCmd.getOrElseAborting { return Left("Cannot find clang. This is required to use the LLVM backend.") }
     Right(())
 
+  def runtimeArgs(using C: Context): Seq[String] = Seq("-lm") ++ libuvArgs
+
   def libuvArgs(using C: Context): Seq[String] =
     val OS = System.getProperty("os.name").toLowerCase
     val libraries = C.config.clangLibraries.toOption.map(file).orElse {
@@ -436,10 +438,6 @@ object LLVMRunner extends Runner[String] {
     val basePath = (out / path.stripSuffix(".ll")).unixPath
     val llPath  = basePath + ".ll"
     val bcPath  = basePath + ".bc"
-    val linkedLibraries = Seq(
-      "-lm", // Math library
-    ) ++ libuvArgs
-
     def missing(cmd: String) = C.abort(s"Cannot find ${cmd}. This is required to use the LLVM backend.")
     val clang = clangCmd.getOrElse(missing("clang"))
 
@@ -447,7 +445,6 @@ object LLVMRunner extends Runner[String] {
     val executableFile = basePath
 
     var clangArgs = Seq(clang, llPath, clangMainFile, "-Wno-override-module", "-o", executableFile)
-      ++ linkedLibraries
       ++ C.config.clangTarget.toOption.map(t => s"--target=$t")
 
     if (C.config.native()) {
@@ -473,6 +470,9 @@ object LLVMRunner extends Runner[String] {
     if (useLTO) {
       clangArgs ++= Seq("-O3", "-flto=full")
     }
+
+    // note: `--clang-flags` go last: a library must come after objects using it
+    clangArgs ++= runtimeArgs ++ C.config.clangFlags.getOrElse(Nil)
 
     exec(clangArgs*)
 
