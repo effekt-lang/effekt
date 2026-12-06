@@ -341,30 +341,17 @@ object LLVMRunner extends Runner[String] {
     clangCmd.getOrElseAborting { return Left("Cannot find clang. This is required to use the LLVM backend.") }
     Right(())
 
+  def runtimeArgs(using C: Context): Seq[String] = Seq("-lm") ++ libuvArgs
+
   def libuvArgs(using C: Context): Seq[String] =
     val OS = System.getProperty("os.name").toLowerCase
-    val libraries = C.config.clangLibraries.toOption.map(file).orElse {
-      OS match {
-        case os if os.contains("mac")  => Some(file("/opt/homebrew/lib"))
-        case os if os.contains("win") => None
-        case os if os.contains("linux") => Some(file("/usr/local/lib"))
-        case os => None
-      }
+    val prefix = OS match {
+      case os if os.contains("mac")   => Some("/opt/homebrew")
+      case os if os.contains("linux") => Some("/usr/local")
+      case os => None
     }
-    val includes = C.config.clangIncludes.toOption.map(file).orElse {
-      OS match {
-        case os if os.contains("mac")  => Some(file("/opt/homebrew/include"))
-        case os if os.contains("win") => None
-        case os if os.contains("linux") => Some(file("/usr/local/include"))
-        case os => None
-      }
-    }
-    (libraries, includes) match {
-      case (Some(lib), Some(include)) => Seq(s"-L${lib.unixPath}", "-luv", s"-I${include.unixPath}")
-      case _ =>
-        C.warning(s"Cannot find libuv on ${OS}; please use --clang-libraries and --clang-includes to configure the paths for the libuv dylib and header files, respectively.")
-        Seq("-luv")
-    }
+    if (prefix.isEmpty) C.warning(s"Cannot find libuv on ${OS}; please use --clang-flags=-L<dir> and --clang-flags=-I<dir> to point clang to it.")
+    prefix.toSeq.flatMap { p => Seq(s"-L${p}/lib", s"-I${p}/include") } :+ "-luv"
 
   def useLTO(using C: Context): Boolean =
     !C.config.debug() && !C.config.valgrind() && C.config.optimize()
@@ -436,10 +423,6 @@ object LLVMRunner extends Runner[String] {
     val basePath = (out / path.stripSuffix(".ll")).unixPath
     val llPath  = basePath + ".ll"
     val bcPath  = basePath + ".bc"
-    val linkedLibraries = Seq(
-      "-lm", // Math library
-    ) ++ libuvArgs
-
     def missing(cmd: String) = C.abort(s"Cannot find ${cmd}. This is required to use the LLVM backend.")
     val clang = clangCmd.getOrElse(missing("clang"))
 
@@ -447,7 +430,6 @@ object LLVMRunner extends Runner[String] {
     val executableFile = basePath
 
     var clangArgs = Seq(clang, llPath, clangMainFile, "-Wno-override-module", "-o", executableFile)
-      ++ linkedLibraries
       ++ C.config.clangTarget.toOption.map(t => s"--target=$t")
 
     if (C.config.native()) {
@@ -473,6 +455,9 @@ object LLVMRunner extends Runner[String] {
     if (useLTO) {
       clangArgs ++= Seq("-O3", "-flto=full")
     }
+
+    // note: `--clang-flags` go last: a library must come after objects using it
+    clangArgs ++= runtimeArgs ++ C.config.clangFlags.getOrElse(Nil)
 
     exec(clangArgs*)
 
