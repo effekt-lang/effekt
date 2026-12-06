@@ -74,20 +74,6 @@ class EffektConfig(args: Seq[String]) extends REPLConfig(args.takeWhile(_ != "--
     group = advanced
   )
 
-  val clangIncludes: ScallopOption[File] = opt[File](
-    "clang-includes",
-    descr = "Additional include path for clang (necessary for libuv on the llvm backend)",
-    noshort = true,
-    group = advanced
-  )
-
-  val clangLibraries: ScallopOption[File] = opt[File](
-    "clang-libraries",
-    descr = "Additional library path for clang (necessary for libuv on the llvm backend)",
-    noshort = true,
-    group = advanced
-  )
-
   val clangTarget: ScallopOption[String] = opt[String](
     "clang-target",
     descr = "Target triple to compile for with clang, for example for cross-compilation",

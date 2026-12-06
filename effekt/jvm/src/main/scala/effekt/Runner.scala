@@ -345,28 +345,13 @@ object LLVMRunner extends Runner[String] {
 
   def libuvArgs(using C: Context): Seq[String] =
     val OS = System.getProperty("os.name").toLowerCase
-    val libraries = C.config.clangLibraries.toOption.map(file).orElse {
-      OS match {
-        case os if os.contains("mac")  => Some(file("/opt/homebrew/lib"))
-        case os if os.contains("win") => None
-        case os if os.contains("linux") => Some(file("/usr/local/lib"))
-        case os => None
-      }
+    val prefix = OS match {
+      case os if os.contains("mac")   => Some("/opt/homebrew")
+      case os if os.contains("linux") => Some("/usr/local")
+      case os => None
     }
-    val includes = C.config.clangIncludes.toOption.map(file).orElse {
-      OS match {
-        case os if os.contains("mac")  => Some(file("/opt/homebrew/include"))
-        case os if os.contains("win") => None
-        case os if os.contains("linux") => Some(file("/usr/local/include"))
-        case os => None
-      }
-    }
-    (libraries, includes) match {
-      case (Some(lib), Some(include)) => Seq(s"-L${lib.unixPath}", "-luv", s"-I${include.unixPath}")
-      case _ =>
-        C.warning(s"Cannot find libuv on ${OS}; please use --clang-libraries and --clang-includes to configure the paths for the libuv dylib and header files, respectively.")
-        Seq("-luv")
-    }
+    if (prefix.isEmpty) C.warning(s"Cannot find libuv on ${OS}; please use --clang-flags=-L<dir> and --clang-flags=-I<dir> to point clang to it.")
+    prefix.toSeq.flatMap { p => Seq(s"-L${p}/lib", s"-I${p}/include") } :+ "-luv"
 
   def useLTO(using C: Context): Boolean =
     !C.config.debug() && !C.config.valgrind() && C.config.optimize()
