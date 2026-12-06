@@ -58,6 +58,13 @@ def meld[A](heap1: Heap[A], heap2: Heap[A]): Heap[A] = (heap1, heap2) match {
     }
 }
 
+/// Merge two heaps.
+/// Among elements with the same weight, those of the first heap come first.
+///
+/// O(1)
+def infixPlusPlus[A](heap1: Heap[A], heap2: Heap[A]): Heap[A] =
+  meld(heap1, heap2)
+
 /// Insert a value with the given weight.
 /// Among elements with the same weight, the one inserted last comes first.
 ///

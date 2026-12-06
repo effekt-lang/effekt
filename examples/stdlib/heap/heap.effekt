@@ -28,6 +28,7 @@ def main() = {
       val h1 = heap::empty().insert(5, 5.0).insert(1, 1.0)
       val h2 = heap::empty().insert(4, 4.0).insert(2, 2.0).insert(3, 3.0)
       assert(drain(meld(h1, h2)), "1 2 3 4 5 ")
+      assert(drain(h1 ++ h2), "1 2 3 4 5 ")
     }
     test("findMinimum") {
       val h = heap::empty().insert(2, 2.0).insert(1, 1.0).insert(3, 3.0)
