@@ -6,7 +6,7 @@ import effekt.core.substitutions.{Substitution, substitute}
 import effekt.core.{Block, DeclarationContext, Id, Toplevel, given}
 import effekt.symbols.{Symbol, TermSymbol}
 import effekt.symbols.builtins.TState
-import effekt.util.messages.ErrorReporter
+import effekt.util.messages.{ErrorMessageReifier, ErrorReporter}
 import effekt.util.Trampoline
 import effekt.symbols.ErrorMessageInterpolator
 import effekt.util.UByte
@@ -71,6 +71,26 @@ object Transformer {
         // the generated C wrapper is a function that returns in C, but async externs receive the stack as an arg and return to the stack pointer in it
         case core.ExternBody.StringExternBody(ff, _) if isExternAsync && ff.matches("c") =>
           ErrorReporter.abort("Foreign functions with a C body currently cannot be async.")
+        case core.ExternBody.StringExternBody(ff, Template(_, args)) if ff.matches("c") && args.nonEmpty =>
+          ErrorReporter.abort("A C body names the C function to call, without splices.")
+        case core.ExternBody.StringExternBody(ff, Template(List(cName), _)) if ff.matches("c") && !isCName(cName) =>
+          ErrorReporter.abort(s"A C body names the C function to call, but '${cName}' is not a C name.")
+        case core.ExternBody.StringExternBody(ff, _) if ff.matches("c") =>
+          def notC(tpe: core.ValueType) =
+            ErrorReporter.abort(pretty"Foreign functions with a C body can only take and return C types, but got ${tpe}.")
+
+          vparams.foreach { p => 
+            declaredCType(p.tpe) match {
+              case Some(CType.Void) => ErrorReporter.abort("Foreign functions with a C body can only return 'C::Void', not take it.")
+              case Some(_) => ()
+              case None => notC(p.tpe)
+            }
+          }
+
+          declaredCType(ret) match {
+            case Some(_) => ()
+            case None => notC(ret)
+          }
         case _ => ()
       }
       noteDefinition(name, transformedParams, Nil, isExternAsync)
@@ -80,6 +100,11 @@ object Transformer {
       Include(ff, contents)
 
     case core.Extern.Data(id, tparams, body) =>
+      body match {
+        case core.ExternBody.StringExternBody(ff, Template(List(name), _)) if ff.matches("c") && cType(name).isEmpty =>
+          ErrorReporter.abort(s"A C body names a C type, but '${name}' is not one (such as 'int32_t' or 'void*').")
+        case _ => ()
+      }
       val tBody = body match {
         case core.ExternBody.StringExternBody(featureFlag, Template(strings, args)) =>
           ExternBody.StringExternBody(featureFlag, Template(strings, args.map{ absurd => absurd }))
@@ -96,48 +121,62 @@ object Transformer {
       ExternInterface(transform(id), tparams.map(transform), tBody)
   }
 
-  val validCTypes = List("ptr", "%CObject", "i64", "double", "float", "void")
-
-  def parseCType(tpe: String)(using ErrorReporter): Option[CType] = tpe match {
-    case "ptr"      => Some(machine.CType.Ptr)
-    case "%CObject" => Some(machine.CType.Obj)
-    case "i64"      => Some(machine.CType.I64)
-    case "double"   => Some(machine.CType.Double)
-    case "float"    => Some(machine.CType.Float)
-    case "void"     => Some(machine.CType.Void)
-    case o          => None
-  } 
-
-  def parseExternCTpe(name: Id)(using DC: DeclarationContext)(using ErrorReporter): Option[machine.Type.CTpe] = 
-    DC.findExternData(name).flatMap(value => value.body match {
-      case StringExternBody(_, contents) => 
-        parseCType(contents.strings.head).map(machine.Type.CTpe.apply)
-      case Unsupported(_) => None
-    })
-
-  def getExternCTpe(name: Id)(using DC: DeclarationContext)(using ErrorReporter): machine.Type.CTpe =
-    parseExternCTpe(name).get
-
-  def isValidExternC(name: Id)(using DC: DeclarationContext)(using ErrorReporter): Boolean = 
-    parseExternCTpe(name).isDefined
-
-  def handleExternC(template: Template[core.Expr])(using DC: DeclarationContext)(using ErrorReporter): Template[Variable] = template match {
-    case Template(strings, args) => 
-      val cFunName = strings.head.split(" ").head.trim()
-
-      Template(List(cFunName), args map {
-        case core.ValueVar(id, core.ValueType.Data(name, targs)) =>
-          parseExternCTpe(name) match {
-            case Some(tpe) => Variable(transform(id), tpe)
-            case None => ErrorReporter.abort(s"In the C backend, only types '${validCTypes}' are allowed in templates")
-          }
-        case _ => ErrorReporter.abort(s"In the C backend, only valid extern data types are allowed")
-      })
+  def cType(name: String): Option[CType] = name match {
+    case "void*" | "char*" => Some(CType.Ptr)
+    case "CObject"  => Some(CType.Obj)
+    case "double"   => Some(CType.Double)
+    case "float"    => Some(CType.Float)
+    case "void"     => Some(CType.Void)
+    case "int8_t"   => Some(CType.Integer(8, true))
+    case "uint8_t"  => Some(CType.Integer(8, false))
+    case "int16_t"  => Some(CType.Integer(16, true))
+    case "uint16_t" => Some(CType.Integer(16, false))
+    case "int32_t"  => Some(CType.Integer(32, true))
+    case "uint32_t" => Some(CType.Integer(32, false))
+    case "int64_t"  => Some(CType.Integer(64, true))
+    case "uint64_t" => Some(CType.Integer(64, false))
+    case _          => None
   }
 
+  /** LLVM's names, the representation of other extern types (e.g. a `File` as an `i64`) */
+  def llvmRepresentation(name: String): Option[CType] = name match {
+    case "ptr"      => Some(CType.Ptr)
+    case "%CObject" => Some(CType.Obj)
+    case "i64"      => Some(CType.Integer(64, true))
+    case "double"   => Some(CType.Double)
+    case "float"    => Some(CType.Float)
+    case "void"     => Some(CType.Void)
+    case _          => None
+  }
+
+  def declaredCType(tpe: core.ValueType)(using DeclarationContext): Option[CType] = tpe match {
+    case core.ValueType.Data(name, _) => externTypeBody(name).flatMap {
+      case (ff, body) if ff.matches("c") => cType(body)
+      case _ => None
+    }
+    case _ => None
+  }
+
+  def parseExternCTpe(name: Id)(using DeclarationContext): Option[machine.Type.CTpe] =
+    externTypeBody(name).flatMap {
+      case (ff, body) if ff.matches("c") => cType(body)
+      case (_, body) => llvmRepresentation(body)
+    }.map(machine.Type.CTpe.apply)
+
+  def externTypeBody(name: Id)(using DC: DeclarationContext): Option[(source.FeatureFlag, String)] =
+    DC.findExternData(name).flatMap { data =>
+      data.body match {
+        case StringExternBody(ff, contents) => Some((ff, contents.strings.head))
+        case Unsupported(_) => None
+      }
+    }
+
+  /** Whether `name` is a valid C identifier */
+  def isCName(name: String): Boolean = name.matches("[A-Za-z_][A-Za-z0-9_]*")
+
   def transform(body: core.ExternBody[core.Expr])(using DeclarationContext, ErrorReporter): machine.ExternBody[Variable] = body match {
-    case core.ExternBody.StringExternBody(ff, template) if ff.matches("c") => 
-      ExternBody.StringExternBody(ff, handleExternC(template))
+    case core.ExternBody.StringExternBody(ff, Template(strings, _)) if ff.matches("c") =>
+      ExternBody.StringExternBody(ff, Template(strings, Nil))
     case core.ExternBody.StringExternBody(ff, Template(strings, args)) =>
       ExternBody.StringExternBody(ff, Template(strings, args map {
         case core.ValueVar(id, tpe) => Variable(transform(id), transformExtern(tpe))
@@ -599,8 +638,7 @@ object Transformer {
     case core.Type.TChar => Type.Int()
     case core.Type.TByte => Type.Byte()
     case core.Type.TDouble => Type.Double()
-    case core.ValueType.Data(name, _) if isValidExternC(name) => getExternCTpe(name)
-    case core.ValueType.Data(_, _) => Positive()
+    case core.ValueType.Data(name, _) => parseExternCTpe(name).getOrElse(Positive())
     case core.ValueType.Boxed(_, _) => Negative()
     case core.ValueType.Var(name) => ErrorReporter.panic(s"Unexpected type variable ${name} after monomorphization")
   }

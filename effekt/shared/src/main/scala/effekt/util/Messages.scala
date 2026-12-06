@@ -134,6 +134,7 @@ object messages {
         case id: source.IdRef          => List(Piece.Code(TypePrinter.show(id)))
         case name: Name                => List(Piece.Code(name.name))
         case t: symbols.Type           => List(Piece.Code(TypePrinter.show(t)))
+        case t: core.ValueType         => List(Piece.Code(core.PrettyPrinter(printDetails = false, printInternalIds = false).format(t)))
         case t: Capture                => List(Piece.Code(TypePrinter.show(t)))
         case t: Captures               => List(Piece.Code(TypePrinter.show(t)))
         case t: Effects                => List(Piece.Code(TypePrinter.show(t)))

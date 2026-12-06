@@ -1,0 +1,1 @@
+[error] Foreign functions with a C body can only return 'C::Void', not take it. [machine]

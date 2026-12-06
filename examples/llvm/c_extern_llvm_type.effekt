@@ -1,0 +1,7 @@
+extern type D = llvm "double"
+extern def sqrt(x: D): D = c"sqrt"
+extern def D(x: Double) at {}: D = llvm "ret double ${x}"
+
+def main() = {
+  val _ = sqrt(D(2.0))
+}

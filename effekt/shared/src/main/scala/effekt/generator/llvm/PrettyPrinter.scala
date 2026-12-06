@@ -160,6 +160,8 @@ ${indentedLines(instructions.map(show).mkString("\n"))}
     case VoidType() => "void"
     case IntegerType1() => "i1"
     case IntegerType8() => "i8"
+    case IntegerType16() => "i16"
+    case IntegerType32() => "i32"
     case IntegerType64() => "i64"
     case FloatType() => "float"
     case DoubleType() => "double"
