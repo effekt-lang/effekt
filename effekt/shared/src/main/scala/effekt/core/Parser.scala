@@ -325,14 +325,14 @@ class CoreParsers(names: Names) extends EffektLexers {
           ExternBody.Unsupported(source.MissingExternBody(id.name.name, Nil, source.Span.missing)))
     })
 
-  lazy val externBodyTemplate: P[Template[Expr]] =
+  lazy val externBodyTemplate: P[Template[ExternSplice]] =
     (
       (multilineString | stringLiteral) ~
-        rep((`++` ~> expr) ~ (`++` ~> (multilineString | stringLiteral)))
+        rep((`++` ~> ((`type` ~> `(` ~> valueType <~ `)`) | expr)) ~ (`++` ~> (multilineString | stringLiteral)))
       ) ^^ {
       case firstStr ~ pairs =>
         val strings = List.newBuilder[String]
-        val args = List.newBuilder[Expr]
+        val args = List.newBuilder[ExternSplice]
         strings += firstStr
         pairs.foreach { case e ~ s =>
           args += e
