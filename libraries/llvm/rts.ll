@@ -233,6 +233,22 @@ define void @"erase.i64"(i64 %value) alwaysinline {
     ret void
 }
 
+define void @"share.i32"(i32 %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.i32"(i32 %value) alwaysinline {
+    ret void
+}
+
+define void @"share.i16"(i16 %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.i16"(i16 %value) alwaysinline {
+    ret void
+}
+
 define void @"share.i8"(i8 %value) alwaysinline {
     ret void
 }

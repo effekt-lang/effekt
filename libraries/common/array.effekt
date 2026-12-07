@@ -49,6 +49,8 @@ exit:
 ; %Neg elements are erased like %Pos elements (see `eraseNegative`)
 @"array_erase.%Neg" = alias void (%Pos), ptr @"array_erase.%Pos"
 @"array_erase.i64" = alias void (%Pos), ptr @freeObject
+@"array_erase.i32" = alias void (%Pos), ptr @freeObject
+@"array_erase.i16" = alias void (%Pos), ptr @freeObject
 @"array_erase.i8" = alias void (%Pos), ptr @freeObject
 @"array_erase.double" = alias void (%Pos), ptr @freeObject
 """

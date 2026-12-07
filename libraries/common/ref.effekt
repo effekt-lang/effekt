@@ -22,6 +22,8 @@ define void @"ref_erase.%Pos"(%Pos %ref) {
 ; a %Neg field is erased like a %Pos field (see `eraseNegative`)
 @"ref_erase.%Neg" = alias void (%Pos), ptr @"ref_erase.%Pos"
 @"ref_erase.i64" = alias void (%Pos), ptr @freeObject
+@"ref_erase.i32" = alias void (%Pos), ptr @freeObject
+@"ref_erase.i16" = alias void (%Pos), ptr @freeObject
 @"ref_erase.i8" = alias void (%Pos), ptr @freeObject
 @"ref_erase.double" = alias void (%Pos), ptr @freeObject
 """
