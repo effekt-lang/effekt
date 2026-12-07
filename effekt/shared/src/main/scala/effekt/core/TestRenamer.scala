@@ -180,8 +180,8 @@ class TestRenamer(names: Names = Names(Map.empty), prefix: String = "$", preserv
 
   def rewriteTemplate(t: Template[ExternSplice]): Template[ExternSplice] = t match {
     case Template(strings, args) => Template(strings, args map {
-      case e: Expr => rewrite(e)
-      case tpe: ValueType => rewrite(tpe)
+      case ExternSplice.Value(e) => ExternSplice.Value(rewrite(e))
+      case ExternSplice.TypeArg(tpe) => ExternSplice.TypeArg(rewrite(tpe))
     })
   }
 

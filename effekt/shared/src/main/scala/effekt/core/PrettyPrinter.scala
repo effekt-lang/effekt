@@ -103,8 +103,8 @@ class PrettyPrinter(printDetails: Boolean, printInternalIds: Boolean = true) ext
     val rest: List[Doc] =
       (args zip strings.drop(1)).map { case (arg, s) =>
         val splice = arg match {
-          case e: Expr => toDoc(e)
-          case t: ValueType => "type" <> parens(toDoc(t))
+          case ExternSplice.Value(e) => toDoc(e)
+          case ExternSplice.TypeArg(t) => "type" <> parens(toDoc(t))
         }
         space <> "++" <+> splice <+> "++" <+> stringLiteral(s)
       }

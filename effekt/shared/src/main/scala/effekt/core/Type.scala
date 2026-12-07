@@ -256,7 +256,7 @@ object Type {
       externs.foreach {
         case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, bparams, ret, annotatedCapture, body) =>
           val splices = body match {
-            case ExternBody.StringExternBody(featureFlag, contents) => contents.args.collect { case e: Expr => e }
+            case ExternBody.StringExternBody(featureFlag, contents) => contents.args.collect { case ExternSplice.Value(e) => e }
             case ExternBody.Unsupported(_) => Nil
           }
           all(splices, splice => splice.typing).check()

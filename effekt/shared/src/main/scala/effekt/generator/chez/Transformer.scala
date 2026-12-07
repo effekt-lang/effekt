@@ -75,7 +75,8 @@ trait Transformer {
   def toChez(p: ValueParam): ChezName = nameDef(p.id)
   def toChez(p: BlockParam): ChezName = nameDef(p.id)
 
-  def toChez(module: ModuleDecl)(using ErrorReporter): List[chez.Def] = {
+  def toChez(polymorphic: ModuleDecl)(using ErrorReporter): List[chez.Def] = {
+    val module = core.ExternSplices.specialize(polymorphic, core.Type.spliceName)
     val decls = module.declarations.flatMap(toChez)
     val externs = module.externs.flatMap(toChez)
      // TODO FIXME, once there is a let _ = ... in there, we are doomed!
@@ -158,8 +159,8 @@ trait Transformer {
 
   def toChez(t: Template[core.ExternSplice]): chez.Expr =
     chez.RawExpr(t.strings, t.args.map {
-      case e: core.Expr => toChez(e)
-      case t: core.ValueType => chez.RawValue(core.Type.spliceName(t))
+      case core.ExternSplice.Value(e) => toChez(e)
+      case core.ExternSplice.TypeArg(t) => chez.RawValue(core.Type.spliceName(t))
     })
 
   def toChez(defn: Toplevel): chez.Def = defn match {

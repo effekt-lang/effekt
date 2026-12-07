@@ -234,7 +234,10 @@ object FeatureFlag {
   }
 }
 
-type ExternSplice = Term | Type
+enum ExternSplice {
+  case Value(term: Term)
+  case TypeArg(tpe: Type)
+}
 
 sealed trait ExternBody[+S, +E] extends Tree {
   def featureFlag: FeatureFlag
@@ -932,9 +935,9 @@ object Tree {
     // Entrypoints to use the traversal on, defined in terms of the above hooks
     def rewrite(e: Term)(using Context): Term = structuralVisit(e, expr)
 
-    def rewriteSplice(s: ExternSplice)(using Context): ExternSplice = s match {
-      case t: Term => rewrite(t)
-      case t: Type => t
+    def rewrite(s: ExternSplice)(using Context): ExternSplice = s match {
+      case ExternSplice.Value(t) => ExternSplice.Value(rewrite(t))
+      case t: ExternSplice.TypeArg => t
     }
     def rewrite(t: Def)(using Context): Def = structuralVisit(t, defn)
     def rewrite(t: Stmt)(using Context): Stmt = structuralVisit(t, stmt)
@@ -951,7 +954,7 @@ object Tree {
         case ExternBody.EffektExternBody(ff, body, span) =>
           ExternBody.EffektExternBody(ff, rewrite(body), span)
         case ExternBody.StringExternBody(ff, template, span) =>
-          ExternBody.StringExternBody(ff, template.map(rewriteSplice), span)
+          ExternBody.StringExternBody(ff, template.map(rewrite), span)
         case other => other
       }
     def rewrite(a: ValueArg)(using Context): ValueArg = structuralVisit(a)
@@ -1021,7 +1024,7 @@ object Tree {
       visit(b){
         case ExternBody.EffektExternBody(ff, body, span) => query(body)
         case ExternBody.StringExternBody(ff, tmpl, span) =>
-          combineAll(tmpl.args.map(querySplice))
+          combineAll(tmpl.args.map(query))
         case ExternBody.Unsupported(_) => empty
       }
     def query(a: ValueArg)(using Context, Ctx): Res = structuralQuery(a)
@@ -1029,9 +1032,9 @@ object Tree {
     def query(t: Template[Term])(using Context, Ctx): Res =
       combineAll(t.args.map(query))
 
-    def querySplice(s: ExternSplice)(using Context, Ctx): Res = s match {
-      case t: Term => query(t)
-      case _: Type => empty
+    def query(s: ExternSplice)(using Context, Ctx): Res = s match {
+      case ExternSplice.Value(t) => query(t)
+      case ExternSplice.TypeArg(_) => empty
     }
 
 

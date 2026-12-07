@@ -73,8 +73,8 @@ class Reachable(
         body match {
           case ExternBody.StringExternBody(_, Template(_, args)) =>
             args.foreach {
-              case e: Expr => process(e)
-              case t: ValueType => process(t)
+              case ExternSplice.Value(e) => process(e)
+              case ExternSplice.TypeArg(t) => process(t)
             }
           case effekt.core.ExternBody.Unsupported(_) => ()
         }

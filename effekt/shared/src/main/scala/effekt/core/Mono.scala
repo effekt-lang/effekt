@@ -595,7 +595,7 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
 
     private def externBody(body: ExternBody[ExternSplice], env: Environment)(using Context): Flows = body match {
       case ExternBody.StringExternBody(_, Template(_, arguments)) =>
-        arguments.collect { case e: Expr => e }.flatMap(expression(_, env))
+        arguments.collect { case ExternSplice.Value(e) => e }.flatMap(expression(_, env))
       case ExternBody.Unsupported(_) => Nil
     }
 

@@ -27,8 +27,9 @@ object Transformer {
     }
   }
 
-  def transform(mainSymbol: TermSymbol, mod: core.ModuleDecl)(using E: ErrorReporter): Program = {
+  def transform(mainSymbol: TermSymbol, polymorphic: core.ModuleDecl)(using E: ErrorReporter): Program = {
 
+    val mod = core.ExternSplices.specialize(polymorphic, tpe => transform(tpe)(using core.DeclarationContext(polymorphic.declarations, polymorphic.externs)).toString)
     val mainName = transform(mainSymbol)
     given BC: BlocksParamsContext = BlocksParamsContext();
     given DC: DeclarationContext = core.DeclarationContext(mod.declarations, mod.externs)
@@ -179,8 +180,8 @@ object Transformer {
       ExternBody.StringExternBody(ff, Template(strings, Nil))
     case core.ExternBody.StringExternBody(ff, Template(strings, args)) =>
       ExternBody.StringExternBody(ff, Template(strings, args map {
-        case core.ValueVar(id, tpe) => Variable(transform(id), transformExtern(tpe))
-        case tpe: core.ValueType => transform(tpe)
+        case core.ExternSplice.Value(core.ValueVar(id, tpe)) => ExternSplice.Value(Variable(transform(id), transformExtern(tpe)))
+        case core.ExternSplice.TypeArg(tpe) => ExternSplice.TypeArg(transform(tpe))
         case _ => ErrorReporter.abort("In the LLVM backend, only variables are allowed in templates")
       }))
     case core.ExternBody.Unsupported(missing) =>

@@ -1,8 +1,6 @@
 package effekt
 package core
 
-import effekt.PhaseResult.CoreTransformed
-import effekt.context.Context
 import effekt.util.{ DB, toDB }
 
 import scala.collection.mutable
@@ -10,20 +8,14 @@ import scala.collection.mutable
 /**
  * Specializes externs to the type arguments spliced into their body, e.g. `${T}`.
  *
- * Runs after monomorphization, so type arguments are concrete, and after [[ArityRaising]],
- * which needs the externs to stay polymorphic.
+ * Code generators call [[specialize]], after [[ArityRaising]] 
+ * One instance is made per `key` of the spliced type arguments, i.e. per representation.
  */
-object SpecializeExterns extends Phase[CoreTransformed, CoreTransformed] {
-
-  override val phaseName: String = "specialize-externs"
-
-  override def run(input: CoreTransformed)(using Context): Option[CoreTransformed] = input match {
-    case input @ CoreTransformed(_, _, _, core) => Some(input.copy(core = transform(core)))
-  }
+object ExternSplices {
 
   def splicedPositions(extern: Extern.Def): List[Int] = extern.body match {
     case ExternBody.StringExternBody(_, Template(_, args)) =>
-      val spliced = args.collect { case ValueType.Var(id) => id }.toSet
+      val spliced = args.collect { case ExternSplice.TypeArg(ValueType.Var(id)) => id }.toSet
       extern.tparams.zipWithIndex.collect { case (tparam, position) if spliced.contains(tparam) => position }
     case ExternBody.Unsupported(_) => Nil
   }
@@ -39,12 +31,12 @@ object SpecializeExterns extends Phase[CoreTransformed, CoreTransformed] {
       val subst = splicedTparams.zip(spliced).toDB
       def substitute(tpe: ValueType) = Type.substitute(tpe, subst, DB.empty)
       val instanceBody = body match {
-        case ExternBody.StringExternBody(ff, Template(strings, args)) =>
-          ExternBody.StringExternBody(ff, Template(strings, args.map {
-            case ValueVar(id, tpe) => ValueVar(id, substitute(tpe))
-            case tpe: ValueType => substitute(tpe)
-            case e: Expr => e
-          }))
+        case ExternBody.StringExternBody(ff, template) =>
+          ExternBody.StringExternBody(ff, template.map {
+            case ExternSplice.Value(ValueVar(id, tpe)) => ExternSplice.Value(ValueVar(id, substitute(tpe)))
+            case ExternSplice.TypeArg(tpe) => ExternSplice.TypeArg(substitute(tpe))
+            case value => value
+          })
         case unsupported: ExternBody.Unsupported => unsupported
       }
       Extern.Def(Id(id), qualifiedSignature, unsplicedTparams, cparams,
@@ -53,18 +45,18 @@ object SpecializeExterns extends Phase[CoreTransformed, CoreTransformed] {
         substitute(ret), capture, instanceBody)
   }
 
-  def transform(m: ModuleDecl): ModuleDecl = {
+  def specialize(m: ModuleDecl, key: ValueType => String): ModuleDecl = {
     val splicedExterns: Map[Id, (Extern.Def, List[Int])] = m.externs.collect {
       case d: Extern.Def if splicedPositions(d).nonEmpty => d.id -> (d, splicedPositions(d))
     }.toMap
-    val instances = mutable.LinkedHashMap.empty[(Id, List[ValueType]), Extern.Def]
+    val instances = mutable.LinkedHashMap.empty[(Id, List[String]), Extern.Def]
 
-    def specialize(callee: BlockVar, targs: List[ValueType]): (BlockVar, List[ValueType]) =
+    def specializeCall(callee: BlockVar, targs: List[ValueType]): (BlockVar, List[ValueType]) =
       splicedExterns.get(callee.id) match {
         case None => (callee, targs)
         case Some((extern, positions)) =>
           val (splicedTargs, unsplicedTargs) = partitionSpliced(targs, positions)
-          val instance = instances.getOrElseUpdate((extern.id, splicedTargs), instantiate(extern, positions, splicedTargs))
+          val instance = instances.getOrElseUpdate((extern.id, splicedTargs.map(key)), instantiate(extern, positions, splicedTargs))
           val tpe = BlockType.Function(instance.tparams, instance.cparams, instance.vparams.map(_.tpe), instance.bparams.map(_.tpe), List(instance.ret))
           (BlockVar(instance.id, tpe, callee.annotatedCapt), unsplicedTargs)
       }
@@ -72,16 +64,16 @@ object SpecializeExterns extends Phase[CoreTransformed, CoreTransformed] {
     object specializeCalls extends Tree.Rewrite {
       override def rewrite(e: Expr): Expr = super.rewrite(e) match {
         case Expr.PureApp(callee, targs, vargs) =>
-          val (instance, rest) = specialize(callee, targs)
+          val (instance, rest) = specializeCall(callee, targs)
           Expr.PureApp(instance, rest, vargs)
         case other => other
       }
       override def rewrite(s: Stmt): Stmt = super.rewrite(s) match {
         case Stmt.ImpureApp(id, callee, targs, vargs, bargs, body) =>
-          val (instance, rest) = specialize(callee, targs)
+          val (instance, rest) = specializeCall(callee, targs)
           Stmt.ImpureApp(id, instance, rest, vargs, bargs, body)
         case Stmt.App(callee: BlockVar, targs, vargs, bargs) =>
-          val (instance, rest) = specialize(callee, targs)
+          val (instance, rest) = specializeCall(callee, targs)
           Stmt.App(instance, rest, vargs, bargs)
         case other => other
       }

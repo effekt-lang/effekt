@@ -157,7 +157,7 @@ object ExplicitCapabilities extends Phase[Typechecked, Typechecked], Rewrite {
       case b @ source.ExternBody.StringExternBody(ff, body, span) =>
         val rewrittenTemplate =
           body.copy(
-            args = body.args.map { rewriteSplice }
+            args = body.args.map { rewrite }
           )
         b.copy(template = rewrittenTemplate)
       case b @ source.ExternBody.EffektExternBody(ff, body, span) =>

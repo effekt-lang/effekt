@@ -45,7 +45,10 @@ enum Declaration {
 }
 export Declaration.*
 
-type ExternSplice = Variable | Type
+enum ExternSplice {
+  case Value(variable: Variable)
+  case TypeArg(tpe: Type)
+}
 
 sealed trait ExternBody[+S]
 object ExternBody {

@@ -968,8 +968,8 @@ object Typer extends Phase[NameResolved, Typechecked] {
           bodies.foreach {
             case source.ExternBody.StringExternBody(ff, body, span) =>
               body.args.foreach {
-                case arg: source.Term => checkExpr(arg, None)
-                case _: source.Type => ()
+                case source.ExternSplice.Value(arg) => checkExpr(arg, None)
+                case source.ExternSplice.TypeArg(_) => ()
               }
             case source.ExternBody.EffektExternBody(ff, body, span) =>
               checkStmt(body, Some(Expectation(expectedReturnType)))

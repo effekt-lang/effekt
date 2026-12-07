@@ -328,7 +328,7 @@ class CoreParsers(names: Names) extends EffektLexers {
   lazy val externBodyTemplate: P[Template[ExternSplice]] =
     (
       (multilineString | stringLiteral) ~
-        rep((`++` ~> ((`type` ~> `(` ~> valueType <~ `)`) | expr)) ~ (`++` ~> (multilineString | stringLiteral)))
+        rep((`++` ~> ((`type` ~> `(` ~> valueType <~ `)`) ^^ ExternSplice.TypeArg.apply | expr ^^ ExternSplice.Value.apply)) ~ (`++` ~> (multilineString | stringLiteral)))
       ) ^^ {
       case firstStr ~ pairs =>
         val strings = List.newBuilder[String]

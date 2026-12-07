@@ -23,7 +23,7 @@ def bindings[R](ids: List[Id], values: List[Expr])(body: TransformationContext ?
 
 object Transformer {
 
-  def transform(module: core.ModuleDecl): ModuleDecl = module match {
+  def transform(module: core.ModuleDecl): ModuleDecl = core.ExternSplices.specialize(module, core.Type.spliceName) match {
     case core.ModuleDecl(path, includes, declarations, externs, definitions, exports) =>
       given TransformationContext(Map.empty, Map.empty)
       ModuleDecl(path, includes, declarations, externs.map(transform), definitions.map(transformToplevel), exports)
@@ -60,8 +60,8 @@ object Transformer {
   def transform(externBody: core.ExternBody[core.ExternSplice])(using TransformationContext): ExternBody[Expr] = externBody match {
     case core.ExternBody.StringExternBody(featureFlag, template) =>
       ExternBody.StringExternBody(featureFlag, template.inline {
-        case e: core.Expr => Right(transform(e))
-        case t: core.ValueType => Left(core.Type.spliceName(t))
+        case core.ExternSplice.Value(e) => Right(transform(e))
+        case core.ExternSplice.TypeArg(t) => Left(core.Type.spliceName(t))
       })
     case core.ExternBody.Unsupported(missing) => ExternBody.Unsupported(missing)
   }

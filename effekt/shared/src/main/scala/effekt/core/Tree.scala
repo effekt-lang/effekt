@@ -142,7 +142,10 @@ object QualifiedSignature {
   }
 }
 
-type ExternSplice = Expr | ValueType
+enum ExternSplice {
+  case Value(expr: Expr)
+  case TypeArg(tpe: ValueType)
+}
 
 sealed trait ExternBody[+T] extends Tree
 object ExternBody {
@@ -478,7 +481,7 @@ object Tree {
         case (id, lit) => query(lit)
     }
     def query(b: ExternBody[ExternSplice])(using Ctx): Res = visit(b){
-      case ExternBody.StringExternBody(ff, body) => all(body.args.collect { case e: Expr => e }, query)
+      case ExternBody.StringExternBody(ff, body) => all(body.args.collect { case ExternSplice.Value(e) => e }, query)
       case ExternBody.Unsupported(_) => empty
     }
     def query(m: ModuleDecl)(using Ctx) = structuralQuery(m, PartialFunction.empty)
@@ -563,11 +566,12 @@ object Tree {
     }
     def rewrite(b: ExternBody[ExternSplice]): ExternBody[ExternSplice] = b match {
       case ExternBody.StringExternBody(ff, Template(strings, args)) =>
-        ExternBody.StringExternBody(ff, Template(strings, args.map {
-          case e: Expr => rewrite(e)
-          case t: ValueType => rewrite(t)
-        }))
+        ExternBody.StringExternBody(ff, Template(strings, args.map(rewrite)))
       case e: ExternBody.Unsupported => e
+    }
+    def rewrite(s: ExternSplice): ExternSplice = s match {
+      case ExternSplice.Value(e) => ExternSplice.Value(rewrite(e))
+      case ExternSplice.TypeArg(t) => ExternSplice.TypeArg(rewrite(t))
     }
     def rewrite(e: Extern): Extern = e match {
       case e @ (Extern.Data(_,_,_) | Extern.Include(_,_) | Extern.Interface(_,_,_)) => e
@@ -816,8 +820,8 @@ object Tree {
     def rewrite(b: ExternBody[ExternSplice]): Trampoline[ExternBody[ExternSplice]] = b match {
       case ExternBody.StringExternBody(featureFlag, Template(strings, args)) =>
         def rewriteSplice(s: ExternSplice): Trampoline[ExternSplice] = s match {
-          case e: Expr => rewrite(e)
-          case t: ValueType => done(rewrite(t))
+          case ExternSplice.Value(e) => rewrite(e).map(ExternSplice.Value(_))
+          case ExternSplice.TypeArg(t) => done(ExternSplice.TypeArg(rewrite(t)))
         }
         all(args, rewriteSplice).map { args2 => ExternBody.StringExternBody(featureFlag, Template(strings, args2)) }
       case ExternBody.Unsupported(_) => done(b)
@@ -976,11 +980,12 @@ object Tree {
     }
     def rewrite(b: ExternBody[ExternSplice])(using Ctx): ExternBody[ExternSplice] = b match {
       case ExternBody.StringExternBody(ff, Template(strings, args)) =>
-        ExternBody.StringExternBody(ff, Template(strings, args.map {
-          case e: Expr => rewrite(e)
-          case t: ValueType => rewrite(t)
-        }))
+        ExternBody.StringExternBody(ff, Template(strings, args.map(rewrite)))
       case e: ExternBody.Unsupported => e
+    }
+    def rewrite(s: ExternSplice)(using Ctx): ExternSplice = s match {
+      case ExternSplice.Value(e) => ExternSplice.Value(rewrite(e))
+      case ExternSplice.TypeArg(t) => ExternSplice.TypeArg(rewrite(t))
     }
     def rewrite(e: Extern)(using Ctx): Extern = e match {
       case e @ (Extern.Data(_,_,_) | Extern.Include(_,_) | Extern.Interface(_,_,_)) => e
@@ -1515,7 +1520,7 @@ object freeVariables {
             case ExternBody.StringExternBody(featureFlag, contents) => contents.args
             case ExternBody.Unsupported(_) => Nil
           }
-          val exprs = splices.collect { case e: Expr => e }
+          val exprs = splices.collect { case ExternSplice.Value(e) => e }
           assertClosed(all(exprs, (splice: Expr) => splice.free).without(vparams, bparams))
 
         case Extern.Include(featureFlag, contents) => ()

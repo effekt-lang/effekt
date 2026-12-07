@@ -779,8 +779,8 @@ class Parser(tokens: Seq[Token], source: Source) {
   def externSplice(typeParams: Set[String]): ExternSplice =
     nonterminal:
       peek.kind match {
-        case Ident(name) if typeParams.contains(name) && peek(1, `}$`) => refType()
-        case _ => expr()
+        case Ident(name) if typeParams.contains(name) && peek(1, `}$`) => ExternSplice.TypeArg(refType())
+        case _ => ExternSplice.Value(expr())
       }
 
   def externBody[S, E](splice: => S)(eff: => E): ExternBody[S, E] =

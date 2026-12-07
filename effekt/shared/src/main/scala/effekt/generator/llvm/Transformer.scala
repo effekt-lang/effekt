@@ -109,8 +109,8 @@ object Transformer {
     }
 
   def transform(template: Template[machine.ExternSplice]): String = "; variable\n    " ++ template.fill {
-    case machine.Variable(name, tpe) => PrettyPrinter.localName(name)
-    case tpe: machine.Type => PrettyPrinter.show(transform(tpe))
+    case machine.ExternSplice.Value(machine.Variable(name, tpe)) => PrettyPrinter.localName(name)
+    case machine.ExternSplice.TypeArg(tpe) => PrettyPrinter.show(transform(tpe))
   }
 
   def transform(definition: machine.Definition)(using ModuleContext): Unit = definition match {
