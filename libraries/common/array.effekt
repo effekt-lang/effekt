@@ -17,12 +17,14 @@ extern type Array[T] =
 /// The tag is the size and the obj points to memory with the following layout:
 ///
 /// ```
-///    +--[ Header ]--+------------+
-///    | Rc  | Eraser | Fields ... |
-///    +--------------+------------+
+///    +--[ Header ]--+--------------+
+///    | Rc  | Eraser | Elements ... |
+///    +--------------+--------------+
 /// ```
+///
+/// Elements are stored in the representation of `T`, e.g. `i64` for `Array[Int]`.
 extern llvm """
-define void @array_erase_fields(%Pos %array) {
+define void @"array_erase.%Pos"(%Pos %array) {
 entry:
     %size = extractvalue %Pos %array, 0
     %object = extractvalue %Pos %array, 1
@@ -43,6 +45,12 @@ exit:
     call void @free(ptr %object)
     ret void
 }
+
+; %Neg elements are erased like %Pos elements (see `eraseNegative`)
+@"array_erase.%Neg" = alias void (%Pos), ptr @"array_erase.%Pos"
+@"array_erase.i64" = alias void (%Pos), ptr @freeObject
+@"array_erase.i8" = alias void (%Pos), ptr @freeObject
+@"array_erase.double" = alias void (%Pos), ptr @freeObject
 """
 
 /// Allocates a new array of size `size`, keeping its values _undefined_.
@@ -51,12 +59,13 @@ extern def unsafeAllocate[T](size: Int) at global: Array[T] =
   js "(new Array(${size}))"
   chez "(make-vector ${size})" // creates an array filled with 0s on CS
   llvm """
-    %size0 = shl i64 ${size}, 4
+    %elements_end = getelementptr ${T}, ptr null, i64 ${size}
+    %size0 = ptrtoint ptr %elements_end to i64
     %size1 = add i64 %size0, 16
     %calloc = tail call noalias ptr @calloc(i64 %size1, i64 1)
     %eraser_pointer = getelementptr ptr, ptr %calloc, i64 1
     store i64 0, ptr %calloc
-    store ptr @array_erase_fields, ptr %eraser_pointer, !invariant.group !60
+    store ptr @"array_erase.${T}", ptr %eraser_pointer, !invariant.group !60
     %ret_pos0 = insertvalue %Pos poison, i64 ${size}, 0
     %ret_pos = insertvalue %Pos %ret_pos0, ptr %calloc, 1
     ret %Pos %ret_pos
@@ -129,12 +138,12 @@ extern def get[T](arr: Array[T], index: Int) at global: T =
     %pos_data = extractvalue %Pos ${arr}, 1
 
     %data_pointer = getelementptr inbounds %Header, ptr %pos_data, i64 1
-    %element_pointer = getelementptr inbounds %Pos, ptr %data_pointer, i64 ${index}
-    %element = load %Pos, ptr %element_pointer
+    %element_pointer = getelementptr inbounds ${T}, ptr %data_pointer, i64 ${index}
+    %element = load ${T}, ptr %element_pointer
 
-    tail call void @sharePositive(%Pos %element)
+    tail call void @"share.${T}"(${T} %element)
     tail call void @erasePositive(%Pos ${arr})
-    ret %Pos %element
+    ret ${T} %element
   """
 
 extern js """
@@ -155,10 +164,10 @@ extern def set[T](arr: Array[T], index: Int, value: T) at global: Unit =
     %array_data = extractvalue %Pos ${arr}, 1
 
     %data_pointer = getelementptr inbounds %Header, ptr %array_data, i64 1
-    %element_pointer = getelementptr inbounds %Pos, ptr %data_pointer, i64 ${index}
-    %element = load %Pos, ptr %element_pointer, align 8
-    tail call void @erasePositive(%Pos %element)
-    store %Pos ${value}, ptr %element_pointer, align 8
+    %element_pointer = getelementptr inbounds ${T}, ptr %data_pointer, i64 ${index}
+    %element = load ${T}, ptr %element_pointer
+    tail call void @"erase.${T}"(${T} %element)
+    store ${T} ${value}, ptr %element_pointer
     tail call void @erasePositive(%Pos ${arr})
     ret %Pos zeroinitializer
   """
