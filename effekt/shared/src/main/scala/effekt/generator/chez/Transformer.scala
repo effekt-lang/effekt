@@ -156,8 +156,11 @@ trait Transformer {
       None
   }
 
-  def toChez(t: Template[core.Expr]): chez.Expr =
-    chez.RawExpr(t.strings, t.args.map(e => toChez(e)))
+  def toChez(t: Template[core.ExternSplice]): chez.Expr =
+    chez.RawExpr(t.strings, t.args.map {
+      case e: core.Expr => toChez(e)
+      case t: core.ValueType => INTERNAL_ERROR(s"Type splice ${t} in an extern body of the Chez backend")
+    })
 
   def toChez(defn: Toplevel): chez.Def = defn match {
     case Toplevel.Def(id, block) => chez.Constant(nameDef(id), toChez(block))

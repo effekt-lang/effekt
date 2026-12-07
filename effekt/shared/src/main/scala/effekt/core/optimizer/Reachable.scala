@@ -72,7 +72,10 @@ class Reachable(
         process(ret)
         body match {
           case ExternBody.StringExternBody(_, Template(_, args)) =>
-            args.foreach(process)
+            args.foreach {
+              case e: Expr => process(e)
+              case t: ValueType => process(t)
+            }
           case effekt.core.ExternBody.Unsupported(_) => ()
         }
     }

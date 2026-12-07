@@ -96,7 +96,10 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
       val cps = bps.map(b => b.symbol.capture)
       val tBody = bodies.unspan match {
         case source.ExternBody.StringExternBody(ff, body, span) :: Nil =>
-          ExternBody.StringExternBody(ff, Template(body.strings, body.args.map(transformAsExpr)))
+          ExternBody.StringExternBody(ff, Template(body.strings, body.args.map {
+            case arg: source.Term => transformAsExpr(arg)
+            case tpe: source.Type => transform(Context.resolvedType(tpe).asInstanceOf[ValueType])
+          }))
         case source.ExternBody.Unsupported(missing) :: Nil =>
           ExternBody.Unsupported(missing)
         case _ =>

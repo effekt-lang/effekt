@@ -98,7 +98,7 @@ object Transformer {
     case machine.CType.Ptr | machine.CType.Obj | machine.CType.Double | machine.CType.Float | machine.CType.Void => None
   }
 
-  def transform(body: machine.ExternBody[machine.Variable])(using ErrorReporter): String = body match {
+  def transform(body: machine.ExternBody[machine.ExternSplice])(using ErrorReporter): String = body match {
     case machine.ExternBody.StringExternBody(_, contents) =>
       "; declaration extern\n    " ++ transform(contents)
     case machine.ExternBody.Unsupported(missing) =>
@@ -108,8 +108,9 @@ object Transformer {
         |""".stripMargin
     }
 
-  def transform(template: Template[machine.Variable]): String = "; variable\n    " ++ template.fill {
+  def transform(template: Template[machine.ExternSplice]): String = "; variable\n    " ++ template.fill {
     case machine.Variable(name, tpe) => PrettyPrinter.localName(name)
+    case tpe: machine.Type => PrettyPrinter.show(transform(tpe))
   }
 
   def transform(definition: machine.Definition)(using ModuleContext): Unit = definition match {

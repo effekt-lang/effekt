@@ -1,0 +1,7 @@
+extern def identityJS[T](x: T) at {}: T =
+  js "/* ${T} */ ${x}" // ERROR Type splices are only supported in extern bodies marked with `llvm`
+
+extern def identityDefault[T](x: T) at {}: T =
+  "/* ${T} */ ${x}" // ERROR Type splices are only supported in extern bodies marked with `llvm`
+
+def main() = ()

@@ -174,12 +174,13 @@ object Transformer {
   /** Whether `name` is a valid C identifier */
   def isCName(name: String): Boolean = name.matches("[A-Za-z_][A-Za-z0-9_]*")
 
-  def transform(body: core.ExternBody[core.Expr])(using DeclarationContext, ErrorReporter): machine.ExternBody[Variable] = body match {
+  def transform(body: core.ExternBody[core.ExternSplice])(using DeclarationContext, ErrorReporter): machine.ExternBody[ExternSplice] = body match {
     case core.ExternBody.StringExternBody(ff, Template(strings, _)) if ff.matches("c") =>
       ExternBody.StringExternBody(ff, Template(strings, Nil))
     case core.ExternBody.StringExternBody(ff, Template(strings, args)) =>
       ExternBody.StringExternBody(ff, Template(strings, args map {
         case core.ValueVar(id, tpe) => Variable(transform(id), transformExtern(tpe))
+        case tpe: core.ValueType => transform(tpe)
         case _ => ErrorReporter.abort("In the LLVM backend, only variables are allowed in templates")
       }))
     case core.ExternBody.Unsupported(missing) =>

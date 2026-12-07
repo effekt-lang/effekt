@@ -761,10 +761,19 @@ class Parser(tokens: Seq[Token], source: Source) {
   def externFun(info: Info): Def =
     (`def` ~> idDef() ~ params() ~ maybeCaptureSet() ~ returnAnnotation()) match {
       case id ~ (tps, vps, bps) ~ cpt ~ ret =>
-        val bodies = maybeExternBodies{ expr() }{ stmts(inBraces = true) }
+        val typeParams = tps.unspan.map(_.name).toSet
+        val bodies = maybeExternBodies{ externSplice(typeParams) }{ stmts(inBraces = true) }
         val captures = cpt.getOrElse(defaultCapture(cpt.span.synthesized))
         ExternDef(id, tps, vps, bps, captures, ret, bodies, info, span())
     }
+
+  /** `${T}` for a type parameter `T` of the extern definition is a type splice, anything else a term. */
+  def externSplice(typeParams: Set[String]): ExternSplice =
+    nonterminal:
+      peek.kind match {
+        case Ident(name) if typeParams.contains(name) && peek(1, `}$`) => refType()
+        case _ => expr()
+      }
 
   def externBody[S, E](splice: => S)(eff: => E): ExternBody[S, E] =
     nonterminal:
