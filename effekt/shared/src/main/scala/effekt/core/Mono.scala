@@ -6,7 +6,6 @@ import effekt.util.messages.ErrorMessageReifier
 import effekt.core.Type.functionType
 import effekt.core.optimizer.Deadcode
 import effekt.core.optimizer.BindSubexpressions
-import effekt.util.{ DB, toDB }
 
 object Mono extends Phase[CoreTransformed, CoreTransformed] {
 
@@ -1009,16 +1008,7 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
         val monoTpeNames: MutableTypeNames = collection.mutable.Map.empty
         solution.toList.sortBy((id, _) => id.name.name).foreach((id, targs) =>
           if (dctx.findExternDef(id).isDefined) {
-            val positions = splicedPositions(dctx.findExternDef(id).get)
-            val instanceNames = collection.mutable.Map.empty[Vector[GroundType], Id]
-            targs.toList.sortBy(variantKey).foreach { variant =>
-              val name =
-                if positions.isEmpty then id
-                else
-                  val spliced = positions.map(variant).toVector
-                  instanceNames.getOrElseUpdate(spliced, fresh(preferredMonoName(id, spliced)))
-              monoFunNames += ((id, variant) -> name)
-            }
+            targs.toList.sortBy(variantKey).foreach(vb => monoFunNames += ((id, vb) -> id))
           } else if (dctx.findData(id).isDefined) {
             val data = dctx.findData(id).get
             targs.toList.sortBy(variantKey).foreach(vb => freshMonoTypeName(data.id, vb, monoTpeNames))
@@ -1044,48 +1034,7 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
         val monoContext = State(solution, monoFunNames, monoTpeNames.toMap, polyExternDefs)
         val monoDecls = declarations.flatMap(monomorphize(_)(using monoContext)(using dctx))
         val monoDefs = monomorphize(definitions)(using monoContext)(using Context, dctx)
-        val monoExterns = externs.flatMap {
-          case d: Extern.Def if splicedPositions(d).nonEmpty =>
-            monoContext.variants(d.id).distinctBy { variant => monoFunNames((d.id, variant)) }.map { variant =>
-              instantiate(d, variant)(using monoContext)(using dctx)
-            }
-          case e => List(e)
-        }
-        ModuleDecl(path, includes, monoDecls, monoExterns, monoDefs, exports)
-
-    /** Externs are specialized to the type parameters spliced into their body, e.g. `${T}`. */
-    def splicedPositions(extern: Extern.Def): List[Int] = extern.body match {
-      case ExternBody.StringExternBody(_, Template(_, args)) =>
-        val spliced = args.collect { case ValueType.Var(id) => id }.toSet
-        extern.tparams.zipWithIndex.collect { case (tparam, position) if spliced.contains(tparam) => position }
-      case ExternBody.Unsupported(_) => Nil
-    }
-
-    /** Splits `as` into the elements at the spliced `positions` and the others. */
-    def partitionSpliced[A](as: List[A], positions: List[Int]): (List[A], List[A]) =
-      val (spliced, unspliced) = as.zipWithIndex.partition { (_, position) => positions.contains(position) }
-      (spliced.map(_._1), unspliced.map(_._1))
-
-    def instantiate(extern: Extern.Def, variant: Vector[GroundType])(using ctx: State)(using DeclarationContext): Extern.Def = extern match {
-      case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, bparams, ret, capture, body) =>
-        val positions = splicedPositions(extern)
-        val (splicedTparams, unsplicedTparams) = partitionSpliced(tparams, positions)
-        val subst = splicedTparams.zip(positions.map { position => monomorphize(variant(position)) }).toDB
-        def substitute(tpe: ValueType) = Type.substitute(tpe, subst, DB.empty)
-        val instanceBody = body match {
-          case ExternBody.StringExternBody(ff, Template(strings, args)) =>
-            ExternBody.StringExternBody(ff, Template(strings, args.map {
-              case ValueVar(id, tpe) => ValueVar(id, substitute(tpe))
-              case tpe: ValueType => substitute(tpe)
-              case e: Expr => e
-            }))
-          case unsupported: ExternBody.Unsupported => unsupported
-        }
-        Extern.Def(ctx.funNames((id, variant)), qualifiedSignature, unsplicedTparams, cparams,
-          vparams.map { case ValueParam(id, tpe) => ValueParam(id, substitute(tpe)) },
-          bparams.map { case BlockParam(id, tpe, capt) => BlockParam(id, Type.substitute(tpe, subst, DB.empty), capt) },
-          substitute(ret), capture, instanceBody)
-    }
+        ModuleDecl(path, includes, monoDecls, externs, monoDefs, exports)
 
     def monomorphize(definitions: List[Toplevel])(using ctx: State)(using Context, DeclarationContext): List[Toplevel] =
       definitions.flatMap(monomorphize)
@@ -1185,18 +1134,9 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
       // fields of different instances are distinct (backends like Chez define one accessor per field)
       case Field(id, tpe) => Field(Id(id), monomorphize(tpe))
 
-    private def specializeCall(callee: BlockVar, targs: List[ValueType])(using ctx: State)(using dctx: DeclarationContext): (BlockVar, List[ValueType]) =
+    private def specializeCall(callee: BlockVar, targs: List[ValueType])(using ctx: State)(using DeclarationContext): (BlockVar, List[ValueType]) =
       if ctx.isPolyExtern(callee.id) then
-        val positions = splicedPositions(dctx.findExternDef(callee.id).get)
-        if positions.isEmpty then callee -> targs.map(monomorphize)
-        else
-          val name = ctx.funNames((callee.id, targs.map(toGroundType).toVector))
-          val BlockType.Function(tparams, cparams, vparams, bparams, result) = callee.functionType
-          val (splicedTparams, unsplicedTparams) = partitionSpliced(tparams, positions)
-          val (splicedTargs, unsplicedTargs) = partitionSpliced(targs, positions)
-          val subst = splicedTparams.zip(splicedTargs.map(monomorphize)).toDB
-          val instanceType = Type.substitute(BlockType.Function(unsplicedTparams, cparams, vparams, bparams, result), subst, DB.empty)
-          BlockVar(name, instanceType, callee.annotatedCapt) -> unsplicedTargs.map(monomorphize)
+        callee -> targs.map(monomorphize)
       else
         val function = callee.functionType
         val groundTypes = targs.map(toGroundType)
