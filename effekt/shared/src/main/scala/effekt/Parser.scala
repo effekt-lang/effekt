@@ -24,6 +24,14 @@ import scala.util.boundary.break
 case class Template[+T](strings: List[String], args: List[T]) {
   def map[R](f: T => R): Template[R] = Template(strings, args.map(f))
   def fill(f: T => String): String = util.intercalate(strings, args.map(f)).mkString
+  /** Pastes the arguments `f` maps to `Left` into the strings */
+  def inline[R](f: T => Either[String, R]): Template[R] =
+    args.zip(strings.tail).foldLeft(Template[R](List(strings.head), Nil)) {
+      case (Template(ss, as), (arg, s)) => f(arg) match {
+        case Left(text) => Template(ss.init :+ (ss.last ++ text ++ s), as)
+        case Right(r) => Template(ss :+ s, as :+ r)
+      }
+    }
 }
 
 case class SpannedTemplate[T](strings: List[Spanned[String]], args: List[Spanned[T]]) {

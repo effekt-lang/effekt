@@ -28,6 +28,13 @@ define void @"ref_erase.%Pos"(%Pos %ref) {
 @"ref_erase.double" = alias void (%Pos), ptr @freeObject
 """
 
+extern chez """
+(define-syntax ref-allocate (syntax-rules (Double) [(_ Double) (make-flvector 1 0.0)] [(_ T) (box #f)]))
+(define-syntax ref-make (syntax-rules (Double) [(_ Double x) (make-flvector 1 x)] [(_ T x) (box x)]))
+(define-syntax ref-get (syntax-rules (Double) [(_ Double r) (flvector-ref r 0)] [(_ T r) (unbox r)]))
+(define-syntax ref-set (syntax-rules (Double) [(_ Double r x) (flvector-set! r 0 x)] [(_ T r x) (set-box! r x)]))
+"""
+
 /// Global, mutable references
 extern type Ref[T] =
   js "{ value: T }"
@@ -48,7 +55,7 @@ extern type Ref[T] =
 /// Prefer using `ref` constructor instead to ensure that the value is defined.
 extern def unsafeAllocate[T]() at global: Ref[T] =
   js "{ value: undefined }"
-  chez "(box #f)"
+  chez "(ref-allocate ${T})"
   llvm """
     %fieldEnd = getelementptr ${T}, ptr null, i64 1
     %fieldSize = ptrtoint ptr %fieldEnd to i64
@@ -66,7 +73,7 @@ extern def unsafeAllocate[T]() at global: Ref[T] =
 /// Creates a new reference with the initial value `init`.
 extern def ref[T](init: T) at global: Ref[T] =
   js "{ value: ${init} }"
-  chez "(box ${init})"
+  chez "(ref-make ${T} ${init})"
   llvm """
     %fieldEnd = getelementptr ${T}, ptr null, i64 1
     %fieldSize = ptrtoint ptr %fieldEnd to i64
@@ -87,7 +94,7 @@ extern def ref[T](init: T) at global: Ref[T] =
 /// Gets the referenced element of the `ref` in constant time.
 extern def get[T](ref: Ref[T]) at global: T =
   js "${ref}.value"
-  chez "(unbox ${ref})"
+  chez "(ref-get ${T} ${ref})"
 llvm """
     %ref_pointer = extractvalue %Pos ${ref}, 1
     %refField_pointer = getelementptr inbounds ptr, ptr %ref_pointer, i64 2
@@ -102,7 +109,7 @@ llvm """
 /// Sets the referenced element of the `ref` to `value` in constant time.
 extern def set[T](ref: Ref[T], value: T) at global: Unit =
   js "ref$set(${ref}, ${value})"
-  chez "(set-box! ${ref} ${value})"
+  chez "(ref-set ${T} ${ref} ${value})"
   llvm """
     %refField_pointer = extractvalue %Pos ${ref}, 1
 

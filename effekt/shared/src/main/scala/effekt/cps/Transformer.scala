@@ -58,11 +58,11 @@ object Transformer {
   }
 
   def transform(externBody: core.ExternBody[core.ExternSplice])(using TransformationContext): ExternBody[Expr] = externBody match {
-    case core.ExternBody.StringExternBody(featureFlag, Template(strings, args)) =>
-      ExternBody.StringExternBody(featureFlag, Template(strings, args.map {
-        case e: core.Expr => transform(e)
-        case t: core.ValueType => sys error s"Type splice ${t} in an extern body of a non-LLVM backend"
-      }))
+    case core.ExternBody.StringExternBody(featureFlag, template) =>
+      ExternBody.StringExternBody(featureFlag, template.inline {
+        case e: core.Expr => Right(transform(e))
+        case t: core.ValueType => Left(core.Type.spliceName(t))
+      })
     case core.ExternBody.Unsupported(missing) => ExternBody.Unsupported(missing)
   }
 

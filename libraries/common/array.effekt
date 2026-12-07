@@ -55,11 +55,32 @@ exit:
 @"array_erase.double" = alias void (%Pos), ptr @freeObject
 """
 
+extern js """
+  const Array_Int = Array;
+  const Array_Double = Float64Array;
+  const Array_Byte = Uint8Array;
+  const Array_Object = Array;
+"""
+
+extern chez """
+(define-syntax array-pick
+  (syntax-rules (Int Double Byte)
+    [(_ Int fx fl u8 obj) fx]
+    [(_ Double fx fl u8 obj) fl]
+    [(_ Byte fx fl u8 obj) u8]
+    [(_ T fx fl u8 obj) obj]))
+(define-syntax array-make (syntax-rules () [(_ T n) (array-pick T (make-fxvector n 0) (make-flvector n 0.0) (make-bytevector n 0) (make-vector n))]))
+(define-syntax array-size (syntax-rules () [(_ T a) ((array-pick T fxvector-length flvector-length bytevector-length vector-length) a)]))
+(define-syntax array-ref (syntax-rules () [(_ T a i) ((array-pick T fxvector-ref flvector-ref bytevector-u8-ref vector-ref) a i)]))
+(define-syntax array-set (syntax-rules () [(_ T a i x) ((array-pick T fxvector-set! flvector-set! bytevector-u8-set! vector-set!) a i x)]))
+(define-syntax array-from-list (syntax-rules () [(_ T l) (array-pick T (apply fxvector l) (apply flvector l) (u8-list->bytevector l) (list->vector l))]))
+"""
+
 /// Allocates a new array of size `size`, keeping its values _undefined_.
 /// Prefer using `array` constructor instead to ensure that values are defined.
 extern def unsafeAllocate[T](size: Int) at global: Array[T] =
-  js "(new Array(${size}))"
-  chez "(make-vector ${size})" // creates an array filled with 0s on CS
+  js "(new Array_${T}(${size}))"
+  chez "(array-make ${T} ${size})"
   llvm """
     %elements_end = getelementptr ${T}, ptr null, i64 ${size}
     %size0 = ptrtoint ptr %elements_end to i64
@@ -102,7 +123,7 @@ def fromList[T](list: List[T]): Array[T] = {
 /// Gets the length of the array in constant time.
 extern def size[T](arr: Array[T]) at {}: Int =
   js "${arr}.length"
-  chez "(vector-length ${arr})"
+  chez "(array-size ${T} ${arr})"
   llvm """
     %size = extractvalue %Pos ${arr}, 0
     tail call void @erasePositive(%Pos ${arr})
@@ -134,7 +155,7 @@ extern js """
 /// Aborts the program when the index is out of bounds.
 extern def get[T](arr: Array[T], index: Int) at global: T =
   js "array$get(${arr}, ${index})"
-  chez "(vector-ref ${arr} ${index})"
+  chez "(array-ref ${T} ${arr} ${index})"
   llvm """
     call void @assertInbounds(i64 ${index}, %Pos ${arr})
     %pos_data = extractvalue %Pos ${arr}, 1
@@ -160,7 +181,7 @@ extern js """
 /// Aborts the program when the index is out of bounds.
 extern def set[T](arr: Array[T], index: Int, value: T) at global: Unit =
   js "array$set(${arr}, ${index}, ${value})"
-  chez "(begin (vector-set! ${arr} ${index} ${value}) #f)"
+  chez "(begin (array-set ${T} ${arr} ${index} ${value}) #f)"
   llvm """
     call void @assertInbounds(i64 ${index}, %Pos ${arr})
     %array_data = extractvalue %Pos ${arr}, 1

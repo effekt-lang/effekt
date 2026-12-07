@@ -378,11 +378,7 @@ object Namer extends Phase[Parsed, NameResolved] {
         bodies.foreach {
           case source.ExternBody.StringExternBody(ff, body, span) => body.args.foreach {
             case arg: source.Term => resolve(arg)
-            case tpe: source.Type =>
-              if (!ff.matches("llvm", matchDefault = false)) Context.at(tpe) {
-                Context.error(s"Type splices are only supported in extern bodies marked with `llvm`, not `${ff}`.")
-              }
-              resolveValueType(tpe)
+            case tpe: source.Type => resolveValueType(tpe)
           }
           case source.ExternBody.EffektExternBody(ff, body, span) => resolve(body)
           case u: source.ExternBody.Unsupported => u

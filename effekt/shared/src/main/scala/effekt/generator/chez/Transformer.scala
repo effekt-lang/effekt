@@ -159,7 +159,7 @@ trait Transformer {
   def toChez(t: Template[core.ExternSplice]): chez.Expr =
     chez.RawExpr(t.strings, t.args.map {
       case e: core.Expr => toChez(e)
-      case t: core.ValueType => INTERNAL_ERROR(s"Type splice ${t} in an extern body of the Chez backend")
+      case t: core.ValueType => chez.RawValue(core.Type.spliceName(t))
     })
 
   def toChez(defn: Toplevel): chez.Def = defn match {
