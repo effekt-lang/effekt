@@ -99,10 +99,10 @@
 
 ; Foreign imports
 
-declare ptr @malloc(i64 zeroext)
-declare void @free(ptr)
-declare ptr @realloc(ptr, i64 zeroext)
-declare noalias ptr @calloc(i64 zeroext, i64 zeroext)
+declare noalias noundef ptr @malloc(i64 noundef zeroext)
+declare void @free(ptr allocptr noundef nocapture)
+declare noalias noundef ptr @realloc(ptr allocptr nocapture, i64 noundef zeroext)
+declare noalias noundef ptr @calloc(i64 noundef zeroext, i64 noundef zeroext)
 declare ptr @memcpy(ptr, ptr, i64 zeroext)
 declare i64 @llvm.ctlz.i64 (i64 , i1)
 declare i64 @llvm.cttz.i64 (i64 , i1)
@@ -132,7 +132,7 @@ define private %Prompt @currentPrompt(%Stack %stack, %StackPointer %stackPointer
     ret %Prompt %prompt
 }
 
-define private %Prompt @freshPrompt() {
+define private noalias %Prompt @freshPrompt() {
     %promptSize = ptrtoint ptr getelementptr (%PromptValue, ptr null, i64 1) to i64
     %prompt = call %Prompt @malloc(i64 %promptSize)
     store %PromptValue zeroinitializer, %Prompt %prompt, !alias.scope !13, !noalias !23
@@ -141,14 +141,17 @@ define private %Prompt @freshPrompt() {
 
 ; Garbage collection
 
-define private %Object @newObject(%Eraser %eraser, i64 %environmentSize) alwaysinline {
+define private noalias %Object @newObject(%Eraser %eraser, i64 %environmentSize) alwaysinline {
     %headerSize = ptrtoint ptr getelementptr (%Header, ptr null, i64 1) to i64
     %size = add i64 %environmentSize, %headerSize
     %object = call ptr @malloc(i64 %size)
     %objectReferenceCount = getelementptr %Header, ptr %object, i64 0, i32 0
     %objectEraser = getelementptr %Header, ptr %object, i64 0, i32 1
+    ; if malloc happens to give us memory that was used for storing an eraser before,
+    ; we need to make sure that it is no longer considered invariant by llvm
+    %objectEraser_laundered = call ptr @llvm.launder.invariant.group(ptr %objectEraser)
     store %ReferenceCount 0, ptr %objectReferenceCount, !alias.scope !14, !noalias !24
-    store %Eraser %eraser, ptr %objectEraser, !alias.scope !14, !noalias !24
+    store %Eraser %eraser, ptr %objectEraser_laundered, !alias.scope !14, !noalias !24, !invariant.group !60
     ret %Object %object
 }
 
@@ -202,7 +205,7 @@ define void @erasePositive(%Pos %value) alwaysinline {
 
     free:
     %objectEraser = getelementptr %Header, ptr %object, i64 0, i32 1
-    %eraser = load %Eraser, ptr %objectEraser, !alias.scope !14, !noalias !24
+    %eraser = load %Eraser, ptr %objectEraser, !alias.scope !14, !noalias !24, !invariant.group !60
     musttail call void %eraser(%Pos %value)
     ret void
 
@@ -243,7 +246,7 @@ define %Pos @uniqueByteArray(%Pos %array) alwaysinline {
 
 ; User-facing C-helpers for GC
 
-define %CObject @effekt_alloc(%Eraser %eraser, i64 %size) {
+define noalias %CObject @effekt_alloc(%Eraser %eraser, i64 %size) {
     %object = call %Object @newObject(%Eraser %eraser, i64 %size)
     %environment = call %Environment @objectEnvironment(%Object %object)
     ret %CObject %environment
@@ -437,7 +440,7 @@ reuse:
     ret ptr %head
 
 allocate:
-    %stack = call ptr @malloc(i64 %capacity)
+    %stack = call noalias ptr @malloc(i64 %capacity)
     ret ptr %stack
 }
 
@@ -502,7 +505,7 @@ define private %Stack @freshStack(%Stack %rest) {
     %stack.2 = insertvalue %StackValue %stack.1, %Prompt %prompt, 3
     %stack.3 = insertvalue %StackValue %stack.2, %Stack %rest, 4
 
-    store %StackValue %stack.3, %Stack %stack, !alias.scope !11, !noalias !21
+    store %StackValue %stack.3, %Stack %stack, !alias.scope !11, !noalias !21, !invariant.group !60
 
     %promptStack = getelementptr %PromptValue, %Prompt %prompt, i64 0, i32 1
     store %Stack %stack, ptr %promptStack, !alias.scope !13, !noalias !23
@@ -664,7 +667,7 @@ define private %Stack @copyStack(%Stack %stack) alwaysinline {
     %stackPointer_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 1
     %limit_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 2
 
-    %stackPointer = load %StackPointer, ptr %stackPointer_pointer, !alias.scope !11, !noalias !21
+    %stackPointer = load %StackPointer, ptr %stackPointer_pointer, !alias.scope !11, !noalias !21, !invariant.load !60
     %limit = load %Limit, ptr %limit_pointer, !alias.scope !11, !noalias !21
 
     %intStackPointer = ptrtoint %StackPointer %stackPointer to i64
@@ -682,7 +685,7 @@ define private %Stack @copyStack(%Stack %stack) alwaysinline {
     %newStackPointer_pointer = getelementptr %StackValue, %Stack %newStack, i64 0, i32 1
     %newLimit_pointer = getelementptr %StackValue, %Stack %newStack, i64 0, i32 2
 
-    store %StackPointer %newStackPointer, ptr %newStackPointer_pointer, !alias.scope !11, !noalias !21
+    store %StackPointer %newStackPointer, ptr %newStackPointer_pointer, !alias.scope !11, !noalias !21, !invariant.group !60
     store %Limit %newLimit, ptr %newLimit_pointer, !alias.scope !11, !noalias !21
 
     call void @shareFrames(%StackPointer %newStackPointer)
@@ -1138,7 +1141,6 @@ define ccc %CObject @coercePosObj(%Pos %input) {
     ret %CObject %result
 }
 
-
 ; Scope domains
 !0 = !{!"types"}
 
@@ -1164,3 +1166,6 @@ define ccc %CObject @coercePosObj(%Pos %input) {
 
 ; Ranges
 !41 = !{i64 0, i64 9223372036854775807} ; positive i64
+
+; Empty node shared by !invariant.group and !invariant.load
+!60 = !{}
