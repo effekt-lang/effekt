@@ -128,6 +128,7 @@ object Transformer {
     case "double"   => Some(CType.Double)
     case "float"    => Some(CType.Float)
     case "void"     => Some(CType.Void)
+    case "bool"     => Some(CType.Integer(1, false))
     case "int8_t"   => Some(CType.Integer(8, true))
     case "uint8_t"  => Some(CType.Integer(8, false))
     case "int16_t"  => Some(CType.Integer(16, true))
