@@ -8,7 +8,7 @@ import effekt.namer.Namer
 import effekt.source.{AnnotateCaptures, ExplicitCapabilities, ModuleDecl, ResolveExternDefs}
 import effekt.symbols.Module
 import effekt.typer.{UnboxInference, Typer, Wellformedness}
-import effekt.util.messages.{CompilerPanic, EffektMessages, FatalPhaseError}
+import effekt.util.messages.{CompilerPanic, FatalPhaseError}
 import effekt.util.paths
 import effekt.util.debug
 import kiama.output.PrettyPrinterTypes.Document
@@ -43,9 +43,9 @@ enum PhaseResult {
    * This might change in the future, when we switch to elaboration.
    *
    * On errors, the tree and the types inferred so far are retained for IDE support.
-   * Subsequent phases must only run when [[errors]] is empty.
+   * The pipeline checks the context's diagnostics before continuing to subsequent phases.
    */
-  case Typechecked(source: Source, tree: ModuleDecl, mod: symbols.Module, errors: EffektMessages)
+  case Typechecked(source: Source, tree: ModuleDecl, mod: symbols.Module)
 
   /**
    * The result of [[Transformer]] ANF transforming [[source.Tree]] into the core representation [[core.Tree]].
@@ -224,7 +224,7 @@ trait Compiler[Executable] {
    * Frontend
    */
   val Frontend = Phase.cached("frontend") {
-    ParserUntilTyper.filter(_.errors.isEmpty) `andThen`
+    ParserUntilTyper.filter(_ => !Context.messaging.hasErrors) `andThen`
       /**
        * Wellformedness checks (exhaustivity, non-escape)
        *   [[Typechecked]] --> [[Typechecked]]

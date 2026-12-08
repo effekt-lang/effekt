@@ -177,8 +177,10 @@ class LSPTests extends FunSuite {
       given effekt.context.Context = server.context
       val compiler = server.context.compiler
       val src = server.sources(textDoc.getUri)
+      server.context.messaging.clear()
       val checked = compiler.ParserUntilTyper(src).get
-      assert(checked.errors.nonEmpty)
+      assert(server.context.messaging.hasErrors)
+      val typingMessages = server.context.messaging.get
 
       val definitions = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, positions(0))).get().getLeft
       assertEquals(definitions.size(), 1)
@@ -191,7 +193,7 @@ class LSPTests extends FunSuite {
       server.context.messaging.clear()
       val cached = compiler.ParserUntilTyper(src).get
       assert(checked.tree eq cached.tree)
-      assertEquals(server.context.messaging.get, checked.errors)
+      assertEquals(server.context.messaging.get, typingMessages)
       assert(compiler.Frontend(src).isEmpty)
 
     }
@@ -250,7 +252,7 @@ class LSPTests extends FunSuite {
 
         given effekt.context.Context = server.context
         val checked = server.context.compiler.ParserUntilTyper(server.sources(textDoc.getUri)).get
-        assert(checked.errors.nonEmpty)
+        assert(server.context.messaging.hasErrors)
         val trees = new server.EffektTree(checked.tree)
         val literal = trees.nodes.collectFirst { case l: effekt.source.Literal if l.value == 1L => l }.get
         assert(server.context.inferredTypeOption(literal).isEmpty)

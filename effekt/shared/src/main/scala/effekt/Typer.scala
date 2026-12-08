@@ -94,7 +94,7 @@ object Typer extends Phase[NameResolved, Typechecked] {
       case FatalPhaseError(msg) => Context.report(msg)
     }
 
-    Some(Typechecked(source, tree, mod, Context.messaging.get.filter(_.severity == Severity.Error)))
+    Some(Typechecked(source, tree, mod))
   }
 
   /**

@@ -59,7 +59,7 @@ trait Phase[-In, +Out] { curr =>
     def run(input: In)(using C: Context) = curr.runAsCurrent(input).map(f)
   }
 
-  def filter(predicate: Out => Boolean): Phase[In, Out] = new Phase.Composite[In, Out] {
+  def filter(predicate: Context ?=> Out => Boolean): Phase[In, Out] = new Phase.Composite[In, Out] {
     val phaseName = curr.phaseName
     def run(input: In)(using C: Context) = curr.runAsCurrent(input).filter(predicate)
   }

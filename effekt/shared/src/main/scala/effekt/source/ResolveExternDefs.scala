@@ -10,7 +10,7 @@ object ResolveExternDefs extends Phase[Typechecked, Typechecked] {
   val phaseName = "resolve-extern-defs"
 
   override def run(input: Typechecked)(using C: Context) = input match {
-    case Typechecked(source, tree, mod, errors) => Some(Typechecked(source, rewrite(tree), mod, errors))
+    case Typechecked(source, tree, mod) => Some(Typechecked(source, rewrite(tree), mod))
   }
 
   def supported(using Context): List[String] = Context.compiler.supportedFeatureFlags
