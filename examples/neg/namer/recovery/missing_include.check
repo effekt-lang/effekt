@@ -1,0 +1,6 @@
+[error] examples/neg/namer/recovery/missing_include.effekt:1:1: Missing include: namer-recovery-missing.js [namer]
+1  extern include default "namer-recovery-missing.js"
+   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[error] examples/neg/namer/recovery/missing_include.effekt:3:14: Cannot find a function named `missingAfterInclude`. [namer]
+3  def main() = missingAfterInclude()
+                ^^^^^^^^^^^^^^^^^^^

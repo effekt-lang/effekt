@@ -277,9 +277,8 @@ object Namer extends Phase[Parsed, NameResolved] {
       Context.requireToplevel("Extern include")
       // only load include if it is required by the backend.
       if (ff `matches` Context.compiler.supportedFeatureFlags) {
-        d.contents = Some(Context.contentsOf(path).getOrElse {
-          Context.abort(s"Missing include: ${path}")
-        })
+        d.contents = Context.contentsOf(path)
+        if (d.contents.isEmpty) Context.error(s"Missing include: ${path}")
       } else {
         d.contents = None
       }
@@ -338,7 +337,9 @@ object Namer extends Phase[Parsed, NameResolved] {
       val tpe = annot.map(resolveValueType)
       val reg = Context.resolveTerm(region) match {
         case t: BlockSymbol => t
-        case _ => Context.abort("Region needs to be a block.")
+        case t =>
+          Context.error("Region needs to be a block.")
+          ErrorBlock(decl = t.decl, name = t.name)
       }
 
       resolve(binding)
@@ -591,12 +592,14 @@ object Namer extends Phase[Parsed, NameResolved] {
 
     case source.Var(id, _) => Context.resolveVar(id)
 
-    case source.Assign(id, expr, _) => Context.resolveVar(id) match {
-      case _: VarBinder | _: RegBinder => resolve(expr)
-      case _: ValBinder | _: ValueParam => Context.abort(pretty"Can only assign to mutable variables, but ${id.name} is a constant.")
-      case y: Wildcard => Context.abort(s"Trying to assign to a wildcard, which is not allowed.")
-      case _ => Context.abort(s"Can only assign to mutable variables.")
-    }
+    case source.Assign(id, expr, _) =>
+      Context.resolveVar(id) match {
+        case _: VarBinder | _: RegBinder => ()
+        case _: ValBinder | _: ValueParam => Context.error(pretty"Can only assign to mutable variables, but ${id.name} is a constant.")
+        case y: Wildcard => Context.error(s"Trying to assign to a wildcard, which is not allowed.")
+        case _ => Context.error(s"Can only assign to mutable variables.")
+      }
+      resolve(expr)
   }
 
   /**
@@ -640,17 +643,26 @@ object Namer extends Phase[Parsed, NameResolved] {
 
   def resolve(i: source.Implementation)(using Context): Unit = Context.focusing(i) {
     case source.Implementation(interface, clauses, _) =>
-      val eff: Interface = Context.at(interface) { resolveBlockRef(interface).typeConstructor.asInterface }
+      // Resolve operation names when the interface is known.
+      Context.at(interface) {
+        resolveBlockRef(interface).typeConstructor match {
+          case eff: Interface =>
+            clauses.foreach { clause => Context.at(clause) {
+              val op = clause.id
+              eff.operations.find { o => o.name.toString == op.name } map { opSym =>
+                Context.assignSymbol(op, opSym)
+              } getOrElse {
+                Context.error(pretty"Operation ${op} is not part of interface ${eff}.")
+              }
+            }}
+          case _: ErrorBlockType => ()
+          case _ => Context.abort("Expected an interface")
+        }
+      }
 
+      // Resolve parameters and bodies independently of interface resolution.
       clauses.foreach {
         case clause @ source.OpClause(op, tparams, vparams, bparams, ret, body, resumeId, _) => Context.at(clause) {
-
-          // try to find the operation in the handled effect:
-          eff.operations.find { o => o.name.toString == op.name } map { opSym =>
-            Context.assignSymbol(op, opSym)
-          } getOrElse {
-            Context.abort(pretty"Operation ${op} is not part of interface ${eff}.")
-          }
           Context scoped {
             val tps = tparams.map(resolve)
             val vps = vparams.map(resolve)
@@ -777,15 +789,16 @@ object Namer extends Phase[Parsed, NameResolved] {
       case constructor: TypeConstructor => ValueTypeApp(constructor, args.unspan.map(resolveValueType))
       case id: TypeVar =>
         if (args.nonEmpty) {
-          Context.abort(pretty"Type variables cannot be applied, but received ${args.size} arguments.")
+          Context.error(pretty"Type variables cannot be applied, but received ${args.size} arguments.")
         }
         ValueTypeRef(id)
       case TypeAlias(name, tparams, tpe, _) =>
         val targs = args.map(resolveValueType)
         if (tparams.size != targs.size) {
-          Context.abort(pretty"Type alias ${name} expects ${tparams.size} type arguments, but got ${targs.size}.")
+          Context.error(pretty"Type alias ${name} expects ${tparams.size} type arguments, but got ${targs.size}.")
         }
-        Substitutions.types(tparams, targs.unspan).substitute(tpe)
+        val missing = tparams.drop(targs.size).map { _ => ValueTypeApp(ErrorValueType(), Nil) }
+        Substitutions.types(tparams, targs.unspan ++ missing).substitute(tpe)
       case other =>
         Context.error(pretty"Expected value type, but got block type ${other}.") {
           other match {
@@ -872,9 +885,13 @@ object Namer extends Phase[Parsed, NameResolved] {
 
   def resolveBlockRef(tpe: source.TypeRef)(using Context): InterfaceType = resolvingType(tpe) { tpe =>
     resolveWithAliases(tpe) match {
-      case Nil => Context.abort("Expected a single interface type, not an empty effect set.")
       case resolved :: Nil => resolved
-      case _ => Context.abort("Expected a single interface type, arbitrary effect aliases are not allowed.")
+      case Nil =>
+        Context.error("Expected a single interface type, not an empty effect set.")
+        InterfaceType(ErrorBlockType(decl = tpe), Nil)
+      case _ =>
+        Context.error("Expected a single interface type, arbitrary effect aliases are not allowed.")
+        InterfaceType(ErrorBlockType(decl = tpe), Nil)
     }
   }
 
@@ -886,7 +903,7 @@ object Namer extends Phase[Parsed, NameResolved] {
       case source.TypeRef(id, args, span) => Context.resolveType(id) match {
         case EffectAlias(name, tparams, effs, _) =>
           if (tparams.size != args.size) {
-            Context.abort(pretty"Effect alias ${name} expects ${tparams.size} type arguments, but got ${args.size}.")
+            Context.error(pretty"Effect alias ${name} expects ${tparams.size} type arguments, but got ${args.size}.")
           }
           val targs = args.map(resolveValueType)
           val subst = Substitutions.types(tparams, targs.unspan)
@@ -1126,7 +1143,7 @@ trait NamerOps extends ContextOps { Context: Context =>
         if (blocks.isEmpty) {
           val ops = scope.lookupOperation(id.path, id.name).flatten
 
-          abort(pretty"Cannot find a function named `${id}`.") {
+          error(pretty"Cannot find a function named `${id}`.") {
             ops.foreach { op =>
               help(pretty"There is an equally named effect operation ${op} of interface ${op.interface}. Use syntax `do ${id}()` to call it.")
             }
@@ -1184,19 +1201,19 @@ trait NamerOps extends ContextOps { Context: Context =>
 
     val syms = scope.lookupOperation(id.path, id.name)
 
-    if (syms.isEmpty) {
-      abort(pretty"Cannot resolve effect operation ${id}")
+    if (syms.nonEmpty) {
+      val bsyms = syms.asInstanceOf[List[Set[BlockSymbol]]]
+      assignSymbol(id, CallTarget(bsyms, Some(scope.scope)))
+    } else {
+      error(pretty"Cannot resolve effect operation ${id}")
     }
-
-    val bsyms = syms.asInstanceOf[List[Set[BlockSymbol]]]
-    assignSymbol(id, CallTarget(bsyms, Some(scope.scope)))
   }
 
   /**
    * Variables have to be resolved uniquely
    */
   private[namer] def resolveVar(id: IdRef): TermSymbol = resolveTerm(id) match {
-    case b: BlockParam => b // abort("Blocks have to be fully applied and can't be used as values.")
+    case b: BlockParam => b
     case other         => other
   }
 

@@ -1,0 +1,17 @@
+[error] examples/neg/must_box_recovery.effekt:10:15: Expected a value, but action is a computation. [unbox]
+10    val first = action
+                  ^^^^^^
+
+    * help: Use `box action` to pass it as a value.
+    * help: Did you mean to call the function using `action()`?
+[error] examples/neg/must_box_recovery.effekt:11:16: Expected a value, but `new` creates a computation (an object instance). [unbox]
+11    val object = new Action {
+                   ^
+
+    * help: Use `box new Action[...] { ... }` to pass it as a value.
+[error] examples/neg/must_box_recovery.effekt:14:14: Expected a value, but action is a computation. [unbox]
+14    val last = action
+                 ^^^^^^
+
+    * help: Use `box action` to pass it as a value.
+    * help: Did you mean to call the function using `action()`?

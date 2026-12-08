@@ -1,0 +1,6 @@
+[error] examples/neg/namer/recovery/missing_function.effekt:2:3: Cannot find a function named `missingFirst`. [namer]
+2    missingFirst()
+     ^^^^^^^^^^^^
+[error] examples/neg/namer/recovery/missing_function.effekt:3:3: Cannot find a function named `missingSecond`. [namer]
+3    missingSecond()
+     ^^^^^^^^^^^^^

@@ -43,6 +43,7 @@ enum PhaseResult {
    * This might change in the future, when we switch to elaboration.
    *
    * On errors, the tree and the types inferred so far are retained for IDE support.
+   * Errors from earlier phases prevent type checking; in that case only the named tree is available.
    * The pipeline checks the context's diagnostics before continuing to subsequent phases.
    */
   case Typechecked(source: Source, tree: ModuleDecl, mod: symbols.Module)
@@ -198,26 +199,27 @@ trait Compiler[Executable] {
    *       will rewrite the tree, meaning some nodes change their original object identity.
    */
   val ParserUntilTyper = Phase.cached("parser-until-typer") {
-    /**
-     * Parses a file to a syntax tree
-     * [[Source]] --> [[Parsed]]
-     */
-    Parser `andThen`
-      /**
-       * Performs name analysis and associates Id-trees with symbols
-       * [[Parsed]] --> [[NameResolved]]
-       */
-      Namer `andThen`
-      /**
-       * Explicit box transformation
-       * [[NameResolved]] --> [[NameResolved]]
-       */
-      UnboxInference `andThen`
-      /**
-       * Type checking, retaining partial annotations on errors
-       * [[NameResolved]] --> [[Typechecked]]
-       */
-      Typer
+    val naming = Parser `andThen` Namer
+
+    new Phase.Composite[Source, Typechecked] {
+      val phaseName = s"${naming.phaseName} -> ${UnboxInference.phaseName} -> ${Typer.phaseName}"
+
+      def run(source: Source)(using C: Context): Option[Typechecked] = {
+        // Retain the latest tree for IDE queries without running phases that require error-free input.
+        def partial(input: NameResolved): Option[Typechecked] =
+          Some(Typechecked(input.source, input.tree, input.mod))
+
+        naming.runAsCurrent(source).flatMap { named =>
+          if (C.hasErrors) partial(named)
+          else {
+            UnboxInference.runAsCurrent(named).flatMap { unboxed =>
+              if (C.hasErrors) partial(unboxed)
+              else Typer.runAsCurrent(unboxed)
+            }
+          }
+        }
+      }
+    }
   }
 
   /**

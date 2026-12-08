@@ -1,0 +1,9 @@
+[error] examples/neg/namer/recovery/assign_constant.effekt:3:3: Can only assign to mutable variables, but value is a constant. [namer]
+3    value = missingRhs()
+     ^^^^^^^^^^^^^^^^^^^^
+[error] examples/neg/namer/recovery/assign_constant.effekt:3:11: Cannot find a function named `missingRhs`. [namer]
+3    value = missingRhs()
+             ^^^^^^^^^^
+[error] examples/neg/namer/recovery/assign_constant.effekt:4:3: Cannot find a function named `missingAfterAssignment`. [namer]
+4    missingAfterAssignment()
+     ^^^^^^^^^^^^^^^^^^^^^^

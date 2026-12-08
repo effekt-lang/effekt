@@ -1,0 +1,9 @@
+interface E[A] {
+  def op(value: A): Unit
+}
+
+effect Alias[A] = E[A]
+
+def f(): Unit / Alias[Int, String] = ()
+
+def main() = missingAfterEffectAlias()

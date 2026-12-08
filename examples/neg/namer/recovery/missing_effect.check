@@ -1,0 +1,6 @@
+[error] examples/neg/namer/recovery/missing_effect.effekt:2:6: Cannot resolve effect operation missingEffect [namer]
+2    do missingEffect()
+        ^^^^^^^^^^^^^
+[error] examples/neg/namer/recovery/missing_effect.effekt:3:3: Cannot find a function named `missingAfterEffect`. [namer]
+3    missingAfterEffect()
+     ^^^^^^^^^^^^^^^^^^

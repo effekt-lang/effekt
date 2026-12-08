@@ -1,0 +1,9 @@
+[error] examples/neg/namer/recovery/assign_block.effekt:4:3: Can only assign to mutable variables. [namer]
+4    f = missingRhs()
+     ^^^^^^^^^^^^^^^^
+[error] examples/neg/namer/recovery/assign_block.effekt:4:7: Cannot find a function named `missingRhs`. [namer]
+4    f = missingRhs()
+         ^^^^^^^^^^
+[error] examples/neg/namer/recovery/assign_block.effekt:5:3: Cannot find a function named `missingAfterAssignment`. [namer]
+5    missingAfterAssignment()
+     ^^^^^^^^^^^^^^^^^^^^^^

@@ -1,0 +1,6 @@
+[error] examples/neg/namer/recovery/invalid_region.effekt:3:3: Region needs to be a block. [namer]
+3    var cell: Int in r = 1
+     ^^^^^^^^^^^^^^^^^^^^^^
+[error] examples/neg/namer/recovery/invalid_region.effekt:5:3: Cannot find a function named `missingAfterRegion`. [namer]
+5    missingAfterRegion()
+     ^^^^^^^^^^^^^^^^^^

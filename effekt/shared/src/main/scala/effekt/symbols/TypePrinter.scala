@@ -50,6 +50,7 @@ object TypePrinter extends ParenPrettyPrinter {
 
   def toDoc(tpe: ValueType): Doc = tpe match {
     case BoxedType(tpe, capture)    => toDoc(tpe) <+> "at" <+> toDoc(capture)
+    case ValueTypeApp(_: ErrorValueType, _) => "?"
     case ValueTypeApp(tpe, Nil)     => tpe.name
     case ValueTypeApp(tpe, args)    => tpe.name <> brackets(hsep(args.map(toDoc), comma))
     case ValueTypeRef(x)            => toDoc(x)
