@@ -521,6 +521,7 @@ object Transformer {
     case machine.CType.Ptr => "coercePtrPos"
     case machine.CType.Obj => "coerceObjPos"
     case machine.CType.Integer(64, _) => "coerceIntPos"
+    case machine.CType.Integer(1, _) => "coerceBoolPos"
     case machine.CType.Integer(bits, signed) => s"coerce${if (signed) "I" else "U"}${bits}Pos"
     case machine.CType.Double => "coerceDoublePos"
     case machine.CType.Float => "coerceFloatPos"
@@ -531,6 +532,7 @@ object Transformer {
     case machine.CType.Ptr => "coercePosPtr"
     case machine.CType.Obj => "coercePosObj"
     case machine.CType.Integer(64, _) => "coercePosInt"
+    case machine.CType.Integer(1, _) => "coercePosBool"
     case machine.CType.Integer(bits, signed) => s"coercePos${if (signed) "I" else "U"}${bits}"
     case machine.CType.Double => "coercePosDouble"
     case machine.CType.Float => "coercePosFloat"
@@ -561,6 +563,7 @@ object Transformer {
   def transform(tpe: machine.CType): Type = tpe match {
     case machine.CType.Ptr => PointerType()
     case machine.CType.Obj => CObjectType
+    case machine.CType.Integer(1, _) => IntegerType1()
     case machine.CType.Integer(8, _) => IntegerType8()
     case machine.CType.Integer(16, _) => IntegerType16()
     case machine.CType.Integer(32, _) => IntegerType32()

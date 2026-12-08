@@ -848,6 +848,7 @@ namespace C {
   extern type UInt32 = c"uint32_t"
   extern type Int64 = c"int64_t"
   extern type UInt64 = c"uint64_t"
+  extern type Bool = c"bool"
   extern type Ptr = c"void*"
 
   /// An object managed by Effekt (`effekt_alloc` in C).
@@ -870,10 +871,7 @@ namespace C {
     %trunc = fptrunc %Double ${value} to float
     ret float %trunc
   """
-  extern def Bool(value: effekt::Bool) at {}: Int64 = llvm """
-    %int = zext %Bool ${value} to %Int
-    ret %Int %int
-  """
+  extern def Bool(value: effekt::Bool) at {}: Bool = llvm "ret i1 ${value}"
   extern def Null() at {}: Ptr = llvm "ret ptr null"
 
   extern def Int8(value: effekt::Int) at {}: Int8 = llvm """
@@ -952,15 +950,12 @@ namespace C {
     ret %Pos zeroinitializer
   """
 
-  extern def isNull(ptr: C::Ptr): Bool = llvm """
+  extern def isNull(ptr: C::Ptr): effekt::Bool = llvm """
     %cmp = icmp eq ptr ${ptr}, null
     ret %Bool %cmp
   """
 
-  extern def toBool(value: C::Int64): Bool = llvm """
-    %cmp = icmp ne %Int ${value}, 0
-    ret %Bool %cmp
-  """
+  extern def toBool(value: C::Bool) at {}: effekt::Bool = llvm "ret i1 ${value}"
 }
 
 def infixEq(v1: C::Int64, v2: C::Int64): Bool = C::toInt(v1) == C::toInt(v2)
