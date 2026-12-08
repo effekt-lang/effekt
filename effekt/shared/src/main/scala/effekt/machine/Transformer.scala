@@ -29,9 +29,7 @@ object Transformer {
 
   def transform(mainSymbol: TermSymbol, polymorphic: core.ModuleDecl)(using E: ErrorReporter): Program = {
 
-    // Bool is spliced as a Byte (i8), call sites coerce between %Pos and i8
-    val mod = core.ExternSplices.specialize(polymorphic, tpe => transform(tpe)(using core.DeclarationContext(polymorphic.declarations, polymorphic.externs)).toString,
-      { case core.Type.TBoolean => core.Type.TByte; case tpe => tpe })
+    val mod = core.ExternSplices.specialize(polymorphic, tpe => transform(tpe)(using core.DeclarationContext(polymorphic.declarations, polymorphic.externs)).toString)
     val mainName = transform(mainSymbol)
     given BC: BlocksParamsContext = BlocksParamsContext();
     given DC: DeclarationContext = core.DeclarationContext(mod.declarations, mod.externs)
@@ -277,9 +275,8 @@ object Transformer {
         val variable = Variable(transform(id), transform(core.Type.bindingType(app)))
         transform(rest).flatMap { rest =>
           transform(vargs, bargs).run { (values, blocks) =>
-            val (paramTypes, returnType) = externSignature(blockName, vparamTypes, resultType)
-            coerce(values, paramTypes).run { coerced =>
-              Trampoline.Done(foreignCall(variable, transform(blockName), coerced ++ blocks, returnType, rest))
+            coerce(values, vparamTypes map transformExtern).run { coerced =>
+              Trampoline.Done(foreignCall(variable, transform(blockName), coerced ++ blocks, transformExtern(core.Type.single(resultType)), rest))
             }
           }
         }
@@ -313,9 +310,9 @@ object Transformer {
                 case BlockInfo.Definition(freeParams, blockParams, true) =>
                   annotatedTpe match {
                     case core.BlockType.Function(_, _, vparamTypes, _, resultType) =>
-                      val (paramTypes, returnType) = externSignature(id, vparamTypes, resultType)
+                      val returnType = transformExtern(core.Type.single(resultType))
                       val expectedType = transform(core.Type.single(stmt.tpe))
-                      coerce(values, paramTypes).run { coerced =>
+                      coerce(values, vparamTypes map transformExtern).run { coerced =>
                         val jump = ForeignJump(transform(id), coerced ++ blocks ++ freeParams)
                         if returnType == expectedType then Trampoline.Done(jump)
                         else
@@ -591,9 +588,8 @@ object Transformer {
 
     case core.PureApp(core.BlockVar(blockName, core.BlockType.Function(_, _, vparamTypes, _, resultType), _), _, vargs) =>
       transform(vargs).flatMap { values =>
-        val (paramTypes, returnType) = externSignature(blockName, vparamTypes, resultType)
-        coerce(values, paramTypes).flatMap { coerced =>
-          shift { k => foreignCall(variable, transform(blockName), coerced, returnType, k(variable)) }
+        coerce(values, vparamTypes map transformExtern).flatMap { coerced =>
+          shift { k => foreignCall(variable, transform(blockName), coerced, transformExtern(core.Type.single(resultType)), k(variable)) }
         }
       }
 
@@ -657,16 +653,6 @@ object Transformer {
     case core.ValueType.Boxed(core.BlockType.Interface(_: symbols.ExternInterface, _), _) => Positive()
     case _ => transform(tpe)
   }
-
-  /**
-   * The machine types of an extern's parameters and result, taken from its declaration if known,
-   * since call sites of spliced externs carry the original (not the representative) types.
-   */
-  def externSignature(id: Id, vparamTypes: List[core.ValueType], resultType: List[core.ValueType])(using DC: DeclarationContext, E: ErrorReporter): (List[Type], Type) =
-    DC.externDefs.get(id) match {
-      case Some(d) => (d.vparams.map(p => transformExtern(p.tpe)), transformExtern(d.ret))
-      case None => (vparamTypes map transformExtern, transformExtern(core.Type.single(resultType)))
-    }
 
   def transform(tpe: core.BlockType)(using DeclarationContext, ErrorReporter): Type = tpe match {
     case core.Type.TState(stateType) => Type.Reference(transform(stateType))

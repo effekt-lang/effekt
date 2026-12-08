@@ -45,7 +45,7 @@ object ExternSplices {
         substitute(ret), capture, instanceBody)
   }
 
-  def specialize(m: ModuleDecl, key: ValueType => String, representative: ValueType => ValueType = identity): ModuleDecl = {
+  def specialize(m: ModuleDecl, key: ValueType => String): ModuleDecl = {
     val splicedExterns: Map[Id, (Extern.Def, List[Int])] = m.externs.collect {
       case d: Extern.Def if splicedPositions(d).nonEmpty => d.id -> (d, splicedPositions(d))
     }.toMap
@@ -55,12 +55,9 @@ object ExternSplices {
       splicedExterns.get(callee.id) match {
         case None => (callee, targs)
         case Some((extern, positions)) =>
-          val (originalTargs, unsplicedTargs) = partitionSpliced(targs, positions)
-          val splicedTargs = originalTargs.map(representative)
+          val (splicedTargs, unsplicedTargs) = partitionSpliced(targs, positions)
           val instance = instances.getOrElseUpdate((extern.id, splicedTargs.map(key)), instantiate(extern, positions, splicedTargs))
-          // the call site keeps the original types, code generators coerce to the instance's signature
-          val original = instantiate(extern, positions, originalTargs)
-          val tpe = BlockType.Function(original.tparams, original.cparams, original.vparams.map(_.tpe), original.bparams.map(_.tpe), List(original.ret))
+          val tpe = BlockType.Function(instance.tparams, instance.cparams, instance.vparams.map(_.tpe), instance.bparams.map(_.tpe), List(instance.ret))
           (BlockVar(instance.id, tpe, callee.annotatedCapt), unsplicedTargs)
       }
 
