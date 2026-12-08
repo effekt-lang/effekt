@@ -52,6 +52,7 @@ exit:
 @"array_erase.i32" = alias void (%Pos), ptr @freeObject
 @"array_erase.i16" = alias void (%Pos), ptr @freeObject
 @"array_erase.i8" = alias void (%Pos), ptr @freeObject
+@"array_erase.i1" = alias void (%Pos), ptr @freeObject
 @"array_erase.double" = alias void (%Pos), ptr @freeObject
 """
 

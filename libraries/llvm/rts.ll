@@ -258,6 +258,14 @@ define void @"erase.i8"(i8 %value) alwaysinline {
     ret void
 }
 
+define void @"share.i1"(i1 %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.i1"(i1 %value) alwaysinline {
+    ret void
+}
+
 define void @"share.double"(double %value) alwaysinline {
     ret void
 }
