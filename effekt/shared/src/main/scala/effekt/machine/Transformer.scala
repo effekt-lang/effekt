@@ -369,7 +369,7 @@ object Transformer {
         transform(cond).run { value =>
           transform(elseStmt).flatMap { elseStmt =>
             transform(thenStmt).map { thenStmt =>
-              Switch(value, List(0 -> Clause(List(), elseStmt), 1 -> Clause(List(), thenStmt)), None)
+              Switch(value, List(builtins.False -> Clause(List(), elseStmt), builtins.True -> Clause(List(), thenStmt)), None)
             }
           }
         }
@@ -565,9 +565,7 @@ object Transformer {
       }
 
     case core.Literal(value: Boolean, core.Type.TBoolean) =>
-      shift { k =>
-        Construct(variable, if (value) builtins.True else builtins.False, List(), k(variable))
-      }
+      shift { k => LiteralBool(variable, value, k(variable)) }
 
     case core.Literal(value: Long, core.Type.TInt) =>
       shift { k => LiteralInt(variable, value, k(variable)) }
@@ -639,6 +637,7 @@ object Transformer {
     case core.Type.TInt => Type.Int()
     case core.Type.TChar => Type.Int()
     case core.Type.TByte => Type.Byte()
+    case core.Type.TBoolean => Type.Bool()
     case core.Type.TDouble => Type.Double()
     case core.ValueType.Data(name, _) => parseExternCTpe(name).getOrElse(Positive())
     case core.ValueType.Boxed(_, _) => Negative()

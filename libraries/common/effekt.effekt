@@ -237,9 +237,7 @@ extern def infixEq(x: Int, y: Int) at {}: Bool =
   chez "(fx= ${x} ${y})"
   llvm """
     %z = icmp eq %Int ${x}, ${y}
-    %fat_z = zext i1 %z to i64
-    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
-    ret %Pos %adt_boolean
+    ret %Bool %z
   """
 
 extern def infixNeq(x: Int, y: Int) at {}: Bool =
@@ -247,9 +245,7 @@ extern def infixNeq(x: Int, y: Int) at {}: Bool =
   chez "(not (fx= ${x} ${y}))"
   llvm """
     %z = icmp ne %Int ${x}, ${y}
-    %fat_z = zext i1 %z to i64
-    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
-    ret %Pos %adt_boolean
+    ret %Bool %z
   """
 
 extern def infixEq(x: Char, y: Char) at {}: Bool =
@@ -257,9 +253,7 @@ extern def infixEq(x: Char, y: Char) at {}: Bool =
   chez "(fx= ${x} ${y})"
   llvm """
     %z = icmp eq %Int ${x}, ${y}
-    %fat_z = zext i1 %z to i64
-    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
-    ret %Pos %adt_boolean
+    ret %Bool %z
   """
 
 extern def infixNeq(x: Char, y: Char) at {}: Bool =
@@ -267,17 +261,15 @@ extern def infixNeq(x: Char, y: Char) at {}: Bool =
   chez "(not (fx= ${x} ${y}))"
   llvm """
     %z = icmp ne %Int ${x}, ${y}
-    %fat_z = zext i1 %z to i64
-    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
-    ret %Pos %adt_boolean
+    ret %Bool %z
   """
 
 extern def infixEq(x: String, y: String) at {}: Bool =
   js "${x} === ${y}"
   chez "(string=? ${x} ${y})"
   llvm """
-    %res = call %Pos @c_bytearray_equal(%Pos ${x}, %Pos ${y})
-    ret %Pos %res
+    %res = call %Bool @c_bytearray_equal(%Pos ${x}, %Pos ${y})
+    ret %Bool %res
   """
 
 def infixNeq(x: String, y: String): Bool = not(x == y)
@@ -286,24 +278,16 @@ extern def infixEq(x: Bool, y: Bool) at {}: Bool =
   js "${x} === ${y}"
   chez "(eq? ${x} ${y})"
   llvm """
-    %slim_x = extractvalue %Pos ${x}, 0
-    %slim_y = extractvalue %Pos ${y}, 0
-    %slim_z = icmp eq i64 %slim_x, %slim_y
-    %fat_z = zext i1 %slim_z to i64
-    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
-    ret %Pos %adt_boolean
+    %z = icmp eq %Bool ${x}, ${y}
+    ret %Bool %z
   """
 
 extern def infixNeq(x: Bool, y: Bool) at {}: Bool =
   js "${x} !== ${y}"
   chez "(not (eq? ${x} ${y}))"
   llvm """
-    %slim_x = extractvalue %Pos ${x}, 0
-    %slim_y = extractvalue %Pos ${y}, 0
-    %slim_z = icmp ne i64 %slim_x, %slim_y
-    %fat_z = zext i1 %slim_z to i64
-    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
-    ret %Pos %adt_boolean
+    %z = icmp ne %Bool ${x}, ${y}
+    ret %Bool %z
   """
 
 extern def infixEq(x: Byte, y: Byte) at {}: Bool =
@@ -311,9 +295,7 @@ extern def infixEq(x: Byte, y: Byte) at {}: Bool =
   chez "(fx= ${x} ${y})"
   llvm """
     %z = icmp eq %Byte ${x}, ${y}
-    %fat_z = zext i1 %z to i64
-    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
-    ret %Pos %adt_boolean
+    ret %Bool %z
   """
 
 extern def infixNeq(x: Byte, y: Byte) at {}: Bool =
@@ -321,9 +303,7 @@ extern def infixNeq(x: Byte, y: Byte) at {}: Bool =
   chez "(not (fx= ${x} ${y}))"
   llvm """
     %z = icmp ne %Byte ${x}, ${y}
-    %fat_z = zext i1 %z to i64
-    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
-    ret %Pos %adt_boolean
+    ret %Bool %z
   """
 
 // Math ops
@@ -570,9 +550,7 @@ extern def infixLt(x: Int, y: Int) at {}: Bool =
   chez "(fx< ${x} ${y})"
   llvm """
     %z = icmp slt %Int ${x}, ${y}
-    %fat_z = zext i1 %z to i64
-    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
-    ret %Pos %adt_boolean
+    ret %Bool %z
   """
 
 extern def infixLte(x: Int, y: Int) at {}: Bool =
@@ -580,9 +558,7 @@ extern def infixLte(x: Int, y: Int) at {}: Bool =
   chez "(fx<= ${x} ${y})"
   llvm """
     %z = icmp sle %Int ${x}, ${y}
-    %fat_z = zext i1 %z to i64
-    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
-    ret %Pos %adt_boolean
+    ret %Bool %z
   """
 
 extern def infixGt(x: Int, y: Int) at {}: Bool =
@@ -590,9 +566,7 @@ extern def infixGt(x: Int, y: Int) at {}: Bool =
   chez "(fx> ${x} ${y})"
   llvm """
     %z = icmp sgt %Int ${x}, ${y}
-    %fat_z = zext i1 %z to i64
-    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
-    ret %Pos %adt_boolean
+    ret %Bool %z
   """
 
 extern def infixGte(x: Int, y: Int) at {}: Bool =
@@ -600,9 +574,7 @@ extern def infixGte(x: Int, y: Int) at {}: Bool =
   chez "(fx>= ${x} ${y})"
   llvm """
     %z = icmp sge %Int ${x}, ${y}
-    %fat_z = zext i1 %z to i64
-    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
-    ret %Pos %adt_boolean
+    ret %Bool %z
   """
 
 extern def infixEq(x: Double, y: Double) at {}: Bool =
@@ -610,9 +582,7 @@ extern def infixEq(x: Double, y: Double) at {}: Bool =
   chez "(fl= ${x} ${y})"
   llvm """
     %z = fcmp oeq %Double ${x}, ${y}
-    %fat_z = zext i1 %z to i64
-    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
-    ret %Pos %adt_boolean
+    ret %Bool %z
   """
 
 extern def infixNeq(x: Double, y: Double) at {}: Bool =
@@ -620,9 +590,7 @@ extern def infixNeq(x: Double, y: Double) at {}: Bool =
   chez "(not (fl= ${x} ${y}))"
   llvm """
     %z = fcmp une %Double ${x}, ${y}
-    %fat_z = zext i1 %z to i64
-    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
-    ret %Pos %adt_boolean
+    ret %Bool %z
   """
 
 extern def infixLt(x: Double, y: Double) at {}: Bool =
@@ -630,9 +598,7 @@ extern def infixLt(x: Double, y: Double) at {}: Bool =
   chez "(fl< ${x} ${y})"
   llvm """
     %z = fcmp olt %Double ${x}, ${y}
-    %fat_z = zext i1 %z to i64
-    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
-    ret %Pos %adt_boolean
+    ret %Bool %z
   """
 
 extern def infixLte(x: Double, y: Double) at {}: Bool =
@@ -640,9 +606,7 @@ extern def infixLte(x: Double, y: Double) at {}: Bool =
   chez "(fl<= ${x} ${y})"
   llvm """
     %z = fcmp ole %Double ${x}, ${y}
-    %fat_z = zext i1 %z to i64
-    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
-    ret %Pos %adt_boolean
+    ret %Bool %z
   """
 
 extern def infixGt(x: Double, y: Double) at {}: Bool =
@@ -650,9 +614,7 @@ extern def infixGt(x: Double, y: Double) at {}: Bool =
   chez "(fl> ${x} ${y})"
   llvm """
     %z = fcmp ogt %Double ${x}, ${y}
-    %fat_z = zext i1 %z to i64
-    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
-    ret %Pos %adt_boolean
+    ret %Bool %z
   """
 
 extern def infixGte(x: Double, y: Double) at {}: Bool =
@@ -660,9 +622,7 @@ extern def infixGte(x: Double, y: Double) at {}: Bool =
   chez "(fl>= ${x} ${y})"
   llvm """
     %z = fcmp oge %Double ${x}, ${y}
-    %fat_z = zext i1 %z to i64
-    %adt_boolean = insertvalue %Pos zeroinitializer, i64 %fat_z, 0
-    ret %Pos %adt_boolean
+    ret %Bool %z
   """
 
 // TODO do we really need those? if yes, move to string.effekt
@@ -689,10 +649,8 @@ extern def not(b: Bool) at {}: Bool =
   js "!${b}"
   chez "(not ${b})"
   llvm """
-    %p = extractvalue %Pos ${b}, 0
-    %q = xor i64 1, %p
-    %adt_q = insertvalue %Pos zeroinitializer, i64 %q, 0
-    ret %Pos %adt_q
+    %q = xor %Bool ${b}, true
+    ret %Bool %q
   """
 
 def infixBarBar { first: => Bool } { second: => Bool }: Bool =
@@ -913,8 +871,8 @@ namespace C {
     ret float %trunc
   """
   extern def Bool(value: effekt::Bool) at {}: Int64 = llvm """
-    %bool = extractvalue %Pos ${value}, 0
-    ret i64 %bool
+    %int = zext %Bool ${value} to %Int
+    ret %Int %int
   """
   extern def Null() at {}: Ptr = llvm "ret ptr null"
 
@@ -996,16 +954,12 @@ namespace C {
 
   extern def isNull(ptr: C::Ptr): Bool = llvm """
     %cmp = icmp eq ptr ${ptr}, null
-    %ext = zext i1 %cmp to i64
-    %bool = insertvalue %Pos zeroinitializer, i64 %ext, 0
-    ret %Pos %bool
+    ret %Bool %cmp
   """
 
   extern def toBool(value: C::Int64): Bool = llvm """
     %cmp = icmp ne %Int ${value}, 0
-    %ext = zext i1 %cmp to i64
-    %bool = insertvalue %Pos zeroinitializer, i64 %ext, 0
-    ret %Pos %bool
+    ret %Bool %cmp
   """
 }
 

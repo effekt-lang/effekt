@@ -34,6 +34,7 @@ object PrettyPrinter extends ParenPrettyPrinter {
     case Type.Stack()        => "Stack"
     case Type.Int()          => "Int"
     case Type.Byte()         => "Byte"
+    case Type.Bool()         => "Bool"
     case Type.Double()       => "Double"
     case Type.Reference(tpe) => toDoc(tpe) <> "*"
     case Type.CTpe(name)    => s"CType(${name})" 
@@ -109,6 +110,9 @@ object PrettyPrinter extends ParenPrettyPrinter {
       "let" <+> name <+> "=" <+> "0x" <> value.toHexString.toUpperCase <> ";" <> line <> toDocStmts(rest)
 
     case LiteralDouble(name, value, rest) =>
+      "let" <+> name <+> "=" <+> value.toString <> ";" <> line <> toDocStmts(rest)
+
+    case LiteralBool(name, value, rest) =>
       "let" <+> name <+> "=" <+> value.toString <> ";" <> line <> toDocStmts(rest)
 
     case LiteralUTF8String(name, utf8, rest) =>

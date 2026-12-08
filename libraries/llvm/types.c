@@ -27,8 +27,6 @@ struct Neg {
 };
 
 static const struct Pos Unit = (struct Pos) { .tag = 0, .obj = NULL, };
-static const struct Pos BooleanFalse = (struct Pos) { .tag = 0, .obj = NULL, };
-static const struct Pos BooleanTrue = (struct Pos) { .tag = 1, .obj = NULL, };
 
 typedef struct Pos String;
 
