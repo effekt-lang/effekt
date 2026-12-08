@@ -644,20 +644,17 @@ object Namer extends Phase[Parsed, NameResolved] {
   def resolve(i: source.Implementation)(using Context): Unit = Context.focusing(i) {
     case source.Implementation(interface, clauses, _) =>
       // Resolve operation names when the interface is known.
-      Context.at(interface) {
-        resolveBlockRef(interface).typeConstructor match {
-          case eff: Interface =>
-            clauses.foreach { clause => Context.at(clause) {
-              val op = clause.id
-              eff.operations.find { o => o.name.toString == op.name } map { opSym =>
-                Context.assignSymbol(op, opSym)
-              } getOrElse {
-                Context.error(pretty"Operation ${op} is not part of interface ${eff}.")
-              }
-            }}
-          case _: ErrorBlockType => ()
-          case _ => Context.abort("Expected an interface")
-        }
+      resolveBlockRef(interface).typeConstructor match {
+        case eff: Interface =>
+          clauses.foreach { clause => Context.at(clause) {
+            val op = clause.id
+            eff.operations.find { o => o.name.toString == op.name } match {
+              case Some(opSym) => Context.assignSymbol(op, opSym)
+              case None => Context.error(pretty"Operation ${op} is not part of interface ${eff}.")
+            }
+          }}
+        case _: ErrorBlockType => ()
+        case _: ExternInterface => Context.at(interface) { Context.abort("Expected an interface") }
       }
 
       // Resolve parameters and bodies independently of interface resolution.
