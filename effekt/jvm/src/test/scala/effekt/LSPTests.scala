@@ -155,6 +155,109 @@ class LSPTests extends FunSuite {
   //
   //
 
+  test("type errors retain inferred types, IDE queries, and cached tree identity") {
+    withClientAndServer { (client, server) =>
+      val (textDoc, positions) = raw"""
+        |def identity[A](x: A): A = x
+        |def main(): Unit = {
+        |  val result = identity(41)
+        |               ↑
+        |  println(result)
+        |          ↑
+        |  val broken: Int = "not an integer"
+        |  ()
+        |}
+        |""".textDocumentAndPositions
+      server.didOpen(new DidOpenTextDocumentParams(textDoc))
+
+      val errors = client.receivedDiagnostics().flatMap(_.getDiagnostics.asScala)
+      assertEquals(errors.count(_.getSeverity == DiagnosticSeverity.Error), 1)
+      assert(errors.exists(_.getMessage.getLeft.contains("Expected Int but got String")))
+
+      given effekt.context.Context = server.context
+      val compiler = server.context.compiler
+      val src = server.sources(textDoc.getUri)
+      val checked = compiler.ParserUntilTyper(src).get
+      assert(checked.errors.nonEmpty)
+
+      val definitions = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, positions(0))).get().getLeft
+      assertEquals(definitions.size(), 1)
+      assertEquals(definitions.get(0).getRange.getStart, new Position(1, 4))
+      val hover = server.hover(new HoverParams(textDoc.versionedTextDocumentIdentifier, positions(1))).get()
+      assert(hover.getContents.getRight.getValue.contains("result: Int"))
+      val references = server.references(new ReferenceParams(textDoc.versionedTextDocumentIdentifier, positions(1), new ReferenceContext(false))).get()
+      assertEquals(references.size(), 1)
+
+      server.context.messaging.clear()
+      val cached = compiler.ParserUntilTyper(src).get
+      assert(checked.tree eq cached.tree)
+      assertEquals(server.context.messaging.get, checked.errors)
+      assert(compiler.Frontend(src).isEmpty)
+
+    }
+  }
+
+  test("a resolved overload remains selected after a later type error") {
+    withClientAndServer { (client, server) =>
+      val (textDoc, positions) = raw"""
+        |def f(x: Int): Int = x
+        |def f(x: Bool): Bool = x
+        |def main(): Unit = {
+        |  val result = f(41)
+        |               ↑
+        |  println(result)
+        |          ↑
+        |  val broken: Int = "not an integer"
+        |  ()
+        |}
+        |""".textDocumentAndPositions
+      server.didOpen(new DidOpenTextDocumentParams(textDoc))
+
+      val errors = client.receivedDiagnostics().flatMap(_.getDiagnostics.asScala)
+      assertEquals(errors.count(_.getSeverity == DiagnosticSeverity.Error), 1)
+      val definitions = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, positions(0))).get().getLeft
+      assertEquals(definitions.size(), 1)
+      assertEquals(definitions.get(0).getRange.getStart, new Position(1, 4))
+      val hover = server.hover(new HoverParams(textDoc.versionedTextDocumentIdentifier, positions(1))).get()
+      assert(hover.getContents.getRight.getValue.contains("result: Int"))
+    }
+  }
+
+  for ((outcome, overloads, argument) <- List(
+    ("failed", "def f(x: Int, y: Bool): Int = x\ndef f(x: Int, y: String): Int = x", "1, ()"),
+    ("ambiguous", "def f[A](x: A): A = x\ndef f(x: Int): Int = x", "if (true) { 1 } else { 2 }")
+  )) {
+    test(s"$outcome overload resolution retains earlier types without committing candidate annotations") {
+      withClientAndServer { (client, server) =>
+        val (textDoc, cursor) = s"""
+          |$overloads
+          |def main(): Unit = {
+          |  val before = 41
+          |  println(before)
+          |          ↑
+          |  f($argument)
+          |  ()
+          |}
+          |""".textDocumentAndPosition
+        server.didOpen(new DidOpenTextDocumentParams(textDoc))
+
+        val errors = client.receivedDiagnostics().flatMap(_.getDiagnostics.asScala)
+        assertEquals(errors.count(_.getSeverity == DiagnosticSeverity.Error), 1)
+        val message = errors.find(_.getSeverity == DiagnosticSeverity.Error).get.getMessage.getLeft
+        assert(message.contains(if (outcome == "failed") "Cannot typecheck call" else "Ambiguous overload"))
+        val hover = server.hover(new HoverParams(textDoc.versionedTextDocumentIdentifier, cursor)).get()
+        assert(hover.getContents.getRight.getValue.contains("before: Int"))
+
+        given effekt.context.Context = server.context
+        val checked = server.context.compiler.ParserUntilTyper(server.sources(textDoc.getUri)).get
+        assert(checked.errors.nonEmpty)
+        val trees = new server.EffektTree(checked.tree)
+        val literal = trees.nodes.collectFirst { case l: effekt.source.Literal if l.value == 1L => l }.get
+        assert(server.context.inferredTypeOption(literal).isEmpty)
+      }
+    }
+  }
+
   test("main function return type") {
     withClientAndServer { (client, server) =>
       val (textDoc, range) = raw"""

@@ -17,7 +17,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
   val phaseName = "transformer"
 
   def run(input: Typechecked)(using Context) =
-    val Typechecked(source, tree, mod) = input
+    val Typechecked(source, tree, mod, _) = input
     Context.initTransformerState()
 
     if (Context.messaging.hasErrors) {

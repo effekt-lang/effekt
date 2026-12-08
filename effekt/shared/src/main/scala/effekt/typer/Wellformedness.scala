@@ -32,7 +32,7 @@ object Wellformedness extends Phase[Typechecked, Typechecked], Visit[WFContext] 
   val phaseName = "wellformedness"
 
   def run(input: Typechecked)(using C: Context) =
-    val Typechecked(source, tree, mod) = input
+    val Typechecked(source, tree, mod, _) = input
     C.timed(phaseName, source.name) { check(mod, tree) }
 
     if (Context.messaging.hasErrors) { None }

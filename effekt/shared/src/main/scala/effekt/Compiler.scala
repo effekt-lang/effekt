@@ -8,7 +8,7 @@ import effekt.namer.Namer
 import effekt.source.{AnnotateCaptures, ExplicitCapabilities, ModuleDecl, ResolveExternDefs}
 import effekt.symbols.Module
 import effekt.typer.{UnboxInference, Typer, Wellformedness}
-import effekt.util.messages.{CompilerPanic, FatalPhaseError}
+import effekt.util.messages.{CompilerPanic, EffektMessages, FatalPhaseError}
 import effekt.util.paths
 import effekt.util.debug
 import kiama.output.PrettyPrinterTypes.Document
@@ -39,11 +39,13 @@ enum PhaseResult {
   /**
    * The result of [[Typer]] type checking a given syntax tree.
    *
-   * We can notice that [[NameResolved]] and [[Typechecked]] haave the same fields.
-   * Like, [[Namer]], [[Typer]] writes to the types of each tree into the DB, using [[effekt.context.Annotations]].
+   * Like [[Namer]], [[Typer]] writes annotations into the DB, using [[effekt.context.Annotations]].
    * This might change in the future, when we switch to elaboration.
+   *
+   * On errors, the tree and the types inferred so far are retained for IDE support.
+   * Subsequent phases must only run when [[errors]] is empty.
    */
-  case Typechecked(source: Source, tree: ModuleDecl, mod: symbols.Module)
+  case Typechecked(source: Source, tree: ModuleDecl, mod: symbols.Module, errors: EffektMessages)
 
   /**
    * The result of [[Transformer]] ANF transforming [[source.Tree]] into the core representation [[core.Tree]].
@@ -212,8 +214,8 @@ trait Compiler[Executable] {
        */
       UnboxInference `andThen`
       /**
-       * Wellformedness checks (exhaustivity, non-escape)
-       * [[Typechecked]] --> [[Typechecked]]
+       * Type checking, retaining partial annotations on errors
+       * [[NameResolved]] --> [[Typechecked]]
        */
       Typer
   }
@@ -222,7 +224,7 @@ trait Compiler[Executable] {
    * Frontend
    */
   val Frontend = Phase.cached("frontend") {
-    ParserUntilTyper `andThen`
+    ParserUntilTyper.filter(_.errors.isEmpty) `andThen`
       /**
        * Wellformedness checks (exhaustivity, non-escape)
        *   [[Typechecked]] --> [[Typechecked]]
