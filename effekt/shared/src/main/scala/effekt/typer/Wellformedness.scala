@@ -35,7 +35,7 @@ object Wellformedness extends Phase[Typechecked, Typechecked], Visit[WFContext] 
     val Typechecked(source, tree, mod) = input
     C.timed(phaseName, source.name) { check(mod, tree) }
 
-    if (Context.messaging.hasErrors) { None }
+    if (Context.hasErrors) { None }
     else { Some(input) }
 
   def check(mod: Module, tree: source.ModuleDecl)(using Context): Unit =

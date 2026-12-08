@@ -32,6 +32,7 @@ import scala.annotation.tailrec
  * All trees will be annotated with intermediate types (and effects). This is useful for
  * IDE support.
  * Also, after type checking, all definitions of the file will be annotated with their type.
+ * On errors, only the annotations produced before the failure are guaranteed to be available.
  *
  * Invariants:
  * -----------
@@ -58,42 +59,42 @@ object Typer extends Phase[NameResolved, Typechecked] {
   val phaseName = "typer"
 
   def run(input: NameResolved)(using Context) = Context.using(module = input.mod, focus = input.tree) {
+    val NameResolved(source, tree, mod) = input
+    Context.initTyperstate()
+
     try {
-      val NameResolved(source, tree, mod) = input
-
-      Context.initTyperstate()
-
-      Context.timed(phaseName, source.name) {
-        Context in {
-          Context.withUnificationScope {
-            flowingInto(builtins.toplevelCaptures) {
-              // We split the type-checking of definitions into "pre-check" and "check"
-              // to allow mutually recursive defs
-              tree.defs.foreach { d => precheckDef(d) }
-              tree.defs.foreach { d =>
-                val Result(_, effs) = synthDef(d)
-                val unhandled = effs.toEffects
-                if (unhandled.nonEmpty)
-                  Context.at(d) {
-                    Context.error(pretty"Unhandled effects ${unhandled}")
-                  }
+      try {
+        Context.timed(phaseName, source.name) {
+          Context in {
+            Context.withUnificationScope {
+              flowingInto(builtins.toplevelCaptures) {
+                // We split the type-checking of definitions into "pre-check" and "check"
+                // to allow mutually recursive defs
+                tree.defs.foreach { d => precheckDef(d) }
+                tree.defs.foreach { d =>
+                  val Result(_, effs) = synthDef(d)
+                  val unhandled = effs.toEffects
+                  if (unhandled.nonEmpty)
+                    Context.at(d) {
+                      Context.error(pretty"Unhandled effects ${unhandled}")
+                    }
+                }
               }
             }
           }
         }
+      } finally {
+        // Candidate searches restore their speculative state before unwinding here.
+        // Commit the surviving annotations even when type checking aborts.
+        Context.commitTypeAnnotations()
       }
-
-      if (Context.messaging.hasErrors) {
-        None
-      } else {
-        Some(Typechecked(source, tree, mod))
-      }
-    } finally {
-      // Store the backtrackable annotations into the global DB
-      // This is done regardless of errors, since
-      Context.commitTypeAnnotations()
-      checkMain(input.mod)
+      checkMain(mod)
+    } catch {
+      // Recover only after overload resolution has finished backtracking.
+      case FatalPhaseError(msg) => Context.report(msg)
     }
+
+    Some(Typechecked(source, tree, mod))
   }
 
   /**

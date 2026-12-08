@@ -14,7 +14,7 @@ object UnboxInference extends Phase[NameResolved, NameResolved] {
   def run(input: NameResolved)(using Context) = {
     val transformedTree = Context.timed(phaseName, input.source.name) { rewrite(input.tree) }
 
-    if (Context.messaging.hasErrors) { None }
+    if (Context.hasErrors) { None }
     else { Some(input.copy(tree = transformedTree)) }
   }
 

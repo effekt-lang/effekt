@@ -39,9 +39,11 @@ enum PhaseResult {
   /**
    * The result of [[Typer]] type checking a given syntax tree.
    *
-   * We can notice that [[NameResolved]] and [[Typechecked]] haave the same fields.
-   * Like, [[Namer]], [[Typer]] writes to the types of each tree into the DB, using [[effekt.context.Annotations]].
+   * Like [[Namer]], [[Typer]] writes annotations into the DB, using [[effekt.context.Annotations]].
    * This might change in the future, when we switch to elaboration.
+   *
+   * On errors, the tree and the types inferred so far are retained for IDE support.
+   * The pipeline checks the context's diagnostics before continuing to subsequent phases.
    */
   case Typechecked(source: Source, tree: ModuleDecl, mod: symbols.Module)
 
@@ -131,7 +133,7 @@ trait Compiler[Executable] {
         validate(source, mod)
         mod
       }
-      if C.messaging.hasErrors then None else res
+      if C.hasErrors then None else res
     } catch {
       case FatalPhaseError(msg) =>
         C.report(msg)
@@ -212,8 +214,8 @@ trait Compiler[Executable] {
        */
       UnboxInference `andThen`
       /**
-       * Wellformedness checks (exhaustivity, non-escape)
-       * [[Typechecked]] --> [[Typechecked]]
+       * Type checking, retaining partial annotations on errors
+       * [[NameResolved]] --> [[Typechecked]]
        */
       Typer
   }
@@ -222,7 +224,7 @@ trait Compiler[Executable] {
    * Frontend
    */
   val Frontend = Phase.cached("frontend") {
-    ParserUntilTyper `andThen`
+    ParserUntilTyper.filter(_ => !Context.hasErrors) `andThen`
       /**
        * Wellformedness checks (exhaustivity, non-escape)
        *   [[Typechecked]] --> [[Typechecked]]
