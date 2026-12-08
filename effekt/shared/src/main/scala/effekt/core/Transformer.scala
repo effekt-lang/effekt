@@ -20,7 +20,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
     val Typechecked(source, tree, mod) = input
     Context.initTransformerState()
 
-    if (Context.messaging.hasErrors) {
+    if (Context.hasErrors) {
       None
     } else {
       val transformed = Context.timed(phaseName, source.name) { transform(mod, tree) }

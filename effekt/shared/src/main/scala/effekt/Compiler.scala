@@ -133,7 +133,7 @@ trait Compiler[Executable] {
         validate(source, mod)
         mod
       }
-      if C.messaging.hasErrors then None else res
+      if C.hasErrors then None else res
     } catch {
       case FatalPhaseError(msg) =>
         C.report(msg)
@@ -224,7 +224,7 @@ trait Compiler[Executable] {
    * Frontend
    */
   val Frontend = Phase.cached("frontend") {
-    ParserUntilTyper.filter(_ => !Context.messaging.hasErrors) `andThen`
+    ParserUntilTyper.filter(_ => !Context.hasErrors) `andThen`
       /**
        * Wellformedness checks (exhaustivity, non-escape)
        *   [[Typechecked]] --> [[Typechecked]]

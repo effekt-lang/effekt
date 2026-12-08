@@ -469,5 +469,7 @@ object messages {
       at(t) { f(t) }
 
     def spanOf(t: Tree): Option[Span] = Option(t).map(_.span)
+
+    def hasErrors: Boolean = messaging.hasErrors
   }
 }
