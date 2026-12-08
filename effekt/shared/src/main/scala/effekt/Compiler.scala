@@ -187,6 +187,14 @@ trait Compiler[Executable] {
   // the (individual) full compiler pipeline.
 
   /**
+   * Retains the tree resolved so far for IDE queries, where type checking cannot run.
+   * [[NameResolved]] --> [[Typechecked]]
+   */
+  val Partial = Phase[NameResolved, Typechecked]("partial") {
+    case NameResolved(source, tree, mod) => Typechecked(source, tree, mod)
+  }
+
+  /**
    * @note The result of the phases Parser until Typer needs to be cached.
    *
    *       [[Intelligence]] uses both the results of [[getAST]] and [[runFrontend]].
@@ -199,27 +207,26 @@ trait Compiler[Executable] {
    *       will rewrite the tree, meaning some nodes change their original object identity.
    */
   val ParserUntilTyper = Phase.cached("parser-until-typer") {
-    val naming = Parser `andThen` Namer
-
-    new Phase.Composite[Source, Typechecked] {
-      val phaseName = s"${naming.phaseName} -> ${UnboxInference.phaseName} -> ${Typer.phaseName}"
-
-      def run(source: Source)(using C: Context): Option[Typechecked] = {
-        // Retain the latest tree for IDE queries without running phases that require error-free input.
-        def partial(input: NameResolved): Option[Typechecked] =
-          Some(Typechecked(input.source, input.tree, input.mod))
-
-        naming.runAsCurrent(source).flatMap { named =>
-          if (C.hasErrors) partial(named)
-          else {
-            UnboxInference.runAsCurrent(named).flatMap { unboxed =>
-              if (C.hasErrors) partial(unboxed)
-              else Typer.runAsCurrent(unboxed)
-            }
-          }
-        }
-      }
-    }
+    /**
+     * Parses a file to a syntax tree
+     * [[Source]] --> [[Parsed]]
+     */
+    Parser `andThen`
+      /**
+       * Performs name analysis and associates Id-trees with symbols
+       * [[Parsed]] --> [[NameResolved]]
+       */
+      Namer `andThen`
+      /**
+       * Explicit box transformation
+       * [[NameResolved]] --> [[NameResolved]]
+       */
+      UnboxInference `andThen`
+      /**
+       * Type checking, retaining partial annotations on errors
+       * [[NameResolved]] --> [[Typechecked]]
+       */
+      (Typer `unlessErrors` Partial)
   }
 
   /**

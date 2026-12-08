@@ -63,6 +63,18 @@ trait Phase[-In, +Out] { curr =>
     val phaseName = curr.phaseName
     def run(input: In)(using C: Context) = curr.runAsCurrent(input).filter(predicate)
   }
+
+  /**
+   * Runs [[fallback]] on the input instead of this phase, if errors have been reported before.
+   *
+   * This way, phases that require an error-free input can be skipped while still producing a result.
+   */
+  infix def unlessErrors[In2 <: In, Out2 >: Out](fallback: Phase[In2, Out2]): Phase[In2, Out2] =
+    new Phase.Composite[In2, Out2] {
+      val phaseName = curr.phaseName
+      def run(input: In2)(using C: Context) =
+        if C.hasErrors then fallback.runAsCurrent(input) else curr.runAsCurrent(input)
+    }
 }
 
 object Phase {
