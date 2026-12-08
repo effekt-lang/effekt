@@ -1,0 +1,10 @@
+interface E {
+  def known(): Unit
+}
+
+def main() = {
+  def impl = new E {
+    def missing() = missingInBody()
+  }
+  missingAfterOperation()
+}

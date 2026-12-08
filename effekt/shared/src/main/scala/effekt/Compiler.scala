@@ -43,6 +43,7 @@ enum PhaseResult {
    * This might change in the future, when we switch to elaboration.
    *
    * On errors, the tree and the types inferred so far are retained for IDE support.
+   * Errors from earlier phases prevent type checking; in that case only the named tree is available.
    * The pipeline checks the context's diagnostics before continuing to subsequent phases.
    */
   case Typechecked(source: Source, tree: ModuleDecl, mod: symbols.Module)
@@ -186,6 +187,14 @@ trait Compiler[Executable] {
   // the (individual) full compiler pipeline.
 
   /**
+   * Retains the tree resolved so far for IDE queries, where type checking cannot run.
+   * [[NameResolved]] --> [[Typechecked]]
+   */
+  val Partial = Phase[NameResolved, Typechecked]("partial") {
+    case NameResolved(source, tree, mod) => Typechecked(source, tree, mod)
+  }
+
+  /**
    * @note The result of the phases Parser until Typer needs to be cached.
    *
    *       [[Intelligence]] uses both the results of [[getAST]] and [[runFrontend]].
@@ -217,7 +226,7 @@ trait Compiler[Executable] {
        * Type checking, retaining partial annotations on errors
        * [[NameResolved]] --> [[Typechecked]]
        */
-      Typer
+      (Typer `unlessErrors` Partial)
   }
 
   /**

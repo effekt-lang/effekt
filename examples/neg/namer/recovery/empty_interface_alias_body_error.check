@@ -1,0 +1,6 @@
+[error] examples/neg/namer/recovery/empty_interface_alias_body_error.effekt:4:18: Expected a single interface type, not an empty effect set. [namer]
+4    def impl = new Empty {
+                    ^^^^^
+[error] examples/neg/namer/recovery/empty_interface_alias_body_error.effekt:5:27: Cannot find a function named `missingInBody`. [namer]
+5      def run(value: Int) = missingInBody(value)
+                             ^^^^^^^^^^^^^

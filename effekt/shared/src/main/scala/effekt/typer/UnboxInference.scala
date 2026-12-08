@@ -12,10 +12,10 @@ object UnboxInference extends Phase[NameResolved, NameResolved] {
   val phaseName = "unbox"
 
   def run(input: NameResolved)(using Context) = {
-    val transformedTree = Context.timed(phaseName, input.source.name) { rewrite(input.tree) }
+    val NameResolved(source, tree, mod) = input
+    val transformedTree = Context.timed(phaseName, source.name) { rewrite(tree) }
 
-    if (Context.hasErrors) { None }
-    else { Some(input.copy(tree = transformedTree)) }
+    Some(NameResolved(source, transformedTree, mod))
   }
 
 

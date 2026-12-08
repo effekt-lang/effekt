@@ -1,0 +1,6 @@
+[error] examples/neg/namer/recovery/unknown_operation_after_interface_error.effekt:7:20: Expected a single interface type, not an empty effect set. [namer]
+7    def broken = new Empty {
+                      ^^^^^
+[error] examples/neg/namer/recovery/unknown_operation_after_interface_error.effekt:11:5: Operation missing is not part of interface E. [namer]
+11      def missing() = ()
+        ^^^^^^^^^^^^^^^^^^

@@ -474,17 +474,17 @@ object Intelligence {
 
   import effekt.symbols.*
 
-  // the whole declaration of a symbol, including its documentation and modifiers
-  def getDefinitionOf(s: Symbol)(using C: Context): Option[Tree] = s match {
+  // the whole declaration of a symbol, including its documentation and modifiers, if it has a source position
+  def getDefinitionOf(s: Symbol)(using C: Context): Option[Tree] = (s match {
     case m: Module       => Some(m.decl)
     case t: TypeSymbol   => Some(t.decl)
     case t: TermSymbol   => Some(t.decl)
     case u => C.definitionTreeOption(u)
-  }
+  }).filterNot(_.span.isMissing)
 
-  // the name identifying a symbol's declaration, or the declaration if it has none
+  // the name identifying a symbol's declaration, or the declaration if the name has no source position
   def getDefinitionNameOf(s: Symbol)(using C: Context): Option[Tree] =
-    C.definitionTreeOption(s).orElse(getDefinitionOf(s))
+    C.definitionTreeOption(s).filterNot(_.span.isMissing).orElse(getDefinitionOf(s))
   case class HoleInfo(
      id: String,
      span: Span,

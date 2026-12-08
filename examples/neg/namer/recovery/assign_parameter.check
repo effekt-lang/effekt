@@ -1,0 +1,6 @@
+[error] examples/neg/namer/recovery/assign_parameter.effekt:2:3: Can only assign to mutable variables, but value is a constant. [namer]
+2    value = missingRhs()
+     ^^^^^^^^^^^^^^^^^^^^
+[error] examples/neg/namer/recovery/assign_parameter.effekt:2:11: Cannot find a function named `missingRhs`. [namer]
+2    value = missingRhs()
+             ^^^^^^^^^^

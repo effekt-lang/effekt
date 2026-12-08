@@ -115,6 +115,8 @@ case class Module(
  */
 sealed trait RefBinder extends BlockSymbol
 
+case class ErrorBlock(decl: source.Tree, name: Name) extends BlockSymbol
+
 sealed trait Param extends TermSymbol
 case class ValueParam(name: Name, tpe: Option[ValueType], isImplicit: Boolean, decl: source.Tree) extends Param, ValueSymbol
 
