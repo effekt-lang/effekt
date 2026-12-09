@@ -1,0 +1,15 @@
+import repr
+import examples/stdlib/repr/shapes
+
+// an instance of an imported type, written here
+def repr(c: Color): Unit / repr =
+  repr::literal("mine")
+
+def main() = {
+  // local instance is preferred over the imported derived instance here
+  println(toString { Red().repr })
+  // but `Pixel`'s instance was derived where `Pixel` is declared
+  println(toString { Pixel(Red(), 1).repr })
+  // the imported derived instance by its full path
+  println(toString { shapes::default::Color::repr(Red()) })
+}

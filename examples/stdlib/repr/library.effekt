@@ -21,7 +21,7 @@ def main() = {
   println(toString { true.repr })
   println(toString { 'x'.repr })
   println(toString { "hello".repr })
-  // strings and chars are shown as literals, escaped
+  // strings and chars are shown as escaped literals
   println(toString { "say \"hi\"\tand\\or\nnot".repr })
   println(toString { '\''.repr })
   println(toString { ().repr })

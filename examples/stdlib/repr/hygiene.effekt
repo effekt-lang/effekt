@@ -1,0 +1,11 @@
+import repr
+
+// uses names that the derived code / helpers use, trying to redefine them
+def constructor(s: String): String = s
+def field(s: String): String = s
+type Kind { Constructor(name: String); Field(name: String) }
+interface tree { def other(): Unit }
+
+record Wrapper(value: Int)
+
+def main() = println(toString { Wrapper(1).repr })
