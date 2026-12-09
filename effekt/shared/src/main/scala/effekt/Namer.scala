@@ -41,14 +41,16 @@ object Namer extends Phase[Parsed, NameResolved] {
   def run(input: Parsed)(using Context): Option[NameResolved] = {
     val Parsed(source, tree) = input
     val mod = Module(tree, source)
-    Context.using(module = mod, focus = tree) { resolve(mod) }
-    Some(NameResolved(source, tree, mod))
+    val resolved = Context.using(module = mod, focus = tree) { resolve(mod) }
+    Some(NameResolved(source, resolved, mod))
   }
 
   /** Shadow stack of modules currently named, for detection of cyclic imports */
   private val currentlyNaming: DynamicVariable[List[ModuleDecl]] = DynamicVariable(List())
   /** Current parent definition (if any) */
   private val parentDefinitions: DynamicVariable[List[Def]] = DynamicVariable(List())
+  /** Derivation of `repr` instances for the module being named, if the prelude supports it */
+  private val deriving: DynamicVariable[Option[DeriveRepr]] = DynamicVariable(None)
   /** Counter to disambiguate hole identifiers */
   private val holeCount: mutable.HashMap[String, Int] = mutable.HashMap[String, Int]()
 
@@ -118,14 +120,18 @@ object Namer extends Phase[Parsed, NameResolved] {
         mod
     }
 
-    holeCount.clear()
-    Context.timed(phaseName, src.name) { resolve(decl) }
-
     // We only want to import each dependency once.
     val allIncludes = (processedPreludes ++ includes).distinct
 
+    // derived instances refer to the prelude's `rose` and `Repr::Label`
+    val prelude = allIncludes.find(_.name == QualifiedName(Nil, "effekt"))
+    def derivation = DeriveRepr(if (Context.module.name == QualifiedName(Nil, "effekt")) scope.exports else prelude.map(_.exports).getOrElse(Bindings.empty)) // TODO(jiribenes): match?
+
+    holeCount.clear()
+    val derived = Context.timed(phaseName, src.name) { resolve(decl, derivation) }
+
     Context.module.exports(allIncludes, scope.exports, scope.ownDefaults)
-    decl
+    decl.copy(defs = decl.defs ++ derived)
   }
 
   /**
@@ -284,14 +290,23 @@ object Namer extends Phase[Parsed, NameResolved] {
       }
   }
 
-  def resolve(m: source.ModuleDecl)(using Context): Unit = Context.focusing(m) {
+  /** Resolves the module, returning the derived definitions */
+  def resolve(m: source.ModuleDecl, derivation: => Option[DeriveRepr])(using Context): List[Def] = Context.focusing(m) {
     case source.ModuleDecl(path, includes, definitions, doc, span) =>
       definitions foreach { preresolve }
 
       // Allow `<module>::foo()` to stand for `foo()` by importing current module `m` as `<module>`
       Context.importSelfAs(path.split("/").toList)
 
-      definitions.foreach { resolve }
+      // the types are bound now, which the signatures of derived instances need (also when naming the prelude)
+      val derive = derivation
+      deriving.withValue(derive) {
+        definitions.foreach { d =>
+          resolve(d)
+          derive.foreach(_.bindDerived())
+        }
+      }
+      derive.toList.flatMap { d => d.resolveReferences(); d.definitions.toList }
   }
 
   def resolve(s: source.Stmt)(using Context): Unit = Context.focusing(s) {
@@ -447,6 +462,7 @@ object Namer extends Phase[Parsed, NameResolved] {
       constructors.foreach { c => Context.bind(c) }
 
       data.constructors = constructors
+      deriving.value.foreach(_.derive(data, constructors, Context.namespacePath, d))
 
     // The record has been resolved as part of the preresolution step
     case d @ source.RecordDef(id, tparams, fs, doc, span) =>
@@ -457,10 +473,12 @@ object Namer extends Phase[Parsed, NameResolved] {
       Context.define(id.clone, constructor)
       record.constructor = constructor
       constructor.fields = resolveFields(fs.unspan, constructor, true)
+      deriving.value.foreach(_.derive(record, List(constructor), Context.namespacePath, d))
 
     case source.TypeDef(id, tparams, tpe, doc, span)     => ()
     case source.EffectDef(id, tparams, effs, doc, span)  => ()
-    case source.ExternType(id, tparams, body, doc, span) => ()
+    case d @ source.ExternType(id, tparams, body, doc, span) =>
+      deriving.value.foreach(_.deriveOpaque(d.symbol, Context.namespacePath, d))
     case source.ExternInterface(id, tparams, bodies, doc, span) => ()
     case source.ExternResource(id, tpe, doc, span)       => ()
     case source.ExternInclude(ff, path, _, _, doc, span) => ()
@@ -1011,6 +1029,9 @@ trait NamerOps extends ContextOps { Context: Context =>
       then LocalName(id.name)
       else QualifiedName(fullPath, id.name)
   }
+
+  /** The namespaces we are currently in */
+  private[namer] def namespacePath: List[String] = scope.path.toList.flatten.drop(module.namespace.size) // TODO(jiribenes): revamp
 
   private[namer] def requireToplevel(kind: String): Unit =
     if (scope.path.isEmpty) {
