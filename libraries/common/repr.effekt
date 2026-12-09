@@ -1,0 +1,124 @@
+module repr
+
+import effekt
+import list
+import string
+import stringbuffer
+
+/// A `repr`esenation reified as data
+type Tree {
+  Leaf(value: repr::Leaf)
+  Node(kind: repr::Kind, children: List[Tree])
+}
+
+/// Convert `Tree` data into the `repr` effect
+/// Dual to `reify`.
+def reflect(tree: Tree): Unit / repr = tree match {
+  case Leaf(value)          => do repr::leaf(value)
+  case Node(kind, children) => do repr::node(kind) { children.foreach { c => reflect(c) } }
+}
+
+/// Fold `repr` a repr by handling the `repr::Leaf` with `onLeaf` and `repr::Kind` with `onNode` without building a `Tree`
+/// If there are multiple "top-level" values, they get bundled into a tuple.
+def fold[B] { program: () => Unit / repr } { onLeaf: repr::Leaf => B } { onNode: (repr::Kind, List[B]) => B }: B = {
+  var results: List[B] = Nil()
+
+  // TODO(jiribenes): bug: can't use `with repr {`
+  try program() with repr::tree[repr::Leaf, repr::Kind, Unit] {
+    def leaf(value) = {
+      results = Cons(onLeaf(value), results)
+      resume(())
+    }
+    def node(kind) = resume { {children} =>
+      val siblings = results
+      results = Nil()
+      children()
+      results = Cons(onNode(kind, results.reverse), siblings)
+    }
+  }
+
+  results match {
+    case Cons(result, Nil()) => result
+    case _ => onNode(repr::Kind::Tuple(), results.reverse)
+  }
+}
+
+/// Convert a computation with a `repr` effect into a `Tree`
+def reify { program: () => Unit / repr }: Tree =
+  program.fold { value => Leaf(value) } { (kind, children) => Node(kind, children) }
+
+/// Prints a tree as `toString` prints an announcement
+def toString(tree: Tree): String = tree match {
+  case Leaf(value)          => internal::print(value)
+  case Node(kind, children) => internal::print(kind, children.map { c => toString(c) })
+}
+
+namespace internal {
+  // TODO(jiribenes): I don't think this belongs _here_...
+  def escape(text: String, quote: Char): String = {
+    def replacement(c: Char): String =
+      if (c == '\\') "\\\\"
+      else if (c == quote) "\\" ++ quote.show
+      else if (c == '\n') "\\n"
+      else if (c == '\t') "\\t"
+      else ""
+
+    val n = text.length
+    def firstEscaped(i: Int): Int =
+      if (i >= n || replacement(text.unsafeCharAt(i)).length > 0) i else firstEscaped(i + 1)
+    val first = firstEscaped(0)
+    if (first == n) {
+      text
+    } else {
+      with stringBuffer
+      var kept = 0
+      each(first, n) { i =>
+        val r = replacement(text.unsafeCharAt(i))
+        if (r.length > 0) {
+          do write(text.substring(kept, i))
+          do write(r)
+          kept = i + 1
+        }
+      }
+      do write(text.substring(kept, n))
+    }
+  }
+
+  def print(value: repr::Leaf): String = value match {
+    case repr::Leaf::Int(n) => n.show
+    case repr::Leaf::Double(d) => d.show
+    case repr::Leaf::Bool(b) => b.show
+    case repr::Leaf::Byte(b) => b.show
+    case repr::Leaf::Char(c) => "'" ++ escape(c.show, '\'') ++ "'"
+    case repr::Leaf::String(s) => "\"" ++ escape(s, '"') ++ "\""
+    case repr::Leaf::Literal(text) => text
+  }
+
+  def open(kind: repr::Kind, hasChildren: Bool): String = kind match {
+    case repr::Kind::Constructor(name) => name ++ "("
+    case repr::Kind::Tuple() => "("
+    case repr::Kind::List() => "["
+    case repr::Kind::Opaque(name) and hasChildren => "<" ++ name ++ "("
+    case repr::Kind::Assoc(name) => "<" ++ name ++ "("
+    case _ => ""
+  }
+  def close(kind: repr::Kind, hasChildren: Bool): String = kind match {
+    case repr::Kind::Constructor(_) => ")"
+    case repr::Kind::Tuple() => ")"
+    case repr::Kind::List() => "]"
+    case repr::Kind::Opaque(_) and hasChildren => ")>"
+    case repr::Kind::Assoc(_) => ")>"
+    case _ => ""
+  }
+
+  def print(kind: repr::Kind, children: List[String]): String = kind match {
+    case repr::Kind::Field(name) => name ++ " = " ++ children.join(", ")
+    case repr::Kind::Entry() => children.join(" -> ")
+    case repr::Kind::Opaque(name) and children.isEmpty => "<" ++ name ++ ">"
+    case _ => open(kind, true) ++ children.join(", ") ++ close(kind, true)
+  }
+}
+
+/// The value `repr`esented by a program as a string: `toString { x.repr }`
+def toString { program: () => Unit / repr }: String =
+  program.fold { value => internal::print(value) } { (kind, children) => internal::print(kind, children) }

@@ -1010,3 +1010,111 @@ namespace C {
 }
 
 def infixEq(v1: C::Int64, v2: C::Int64): Bool = C::toInt(v1) == C::toInt(v2)
+
+// Compile-time reflection
+// ==========
+
+namespace repr {
+  /// A streamed rose tree:
+  /// - each `leaf` has a value of type `L`
+  /// - each `node` has a value of type `K` plus the children as a block.
+  interface tree[L, K, R] {
+    def leaf(value: L): R
+    def node(kind: K) { children: => R }: R
+  }
+
+  type Leaf {
+    Int(n: Int)
+    Double(d: Double)
+    Bool(b: Bool)
+    Byte(b: Byte)
+    Char(c: Char)
+    String(s: String)
+    /// Text shown as-is
+    Literal(text: String)
+  }
+
+  type Kind {
+    /// A constructor applied to its fields
+    Constructor(name: String)
+    /// A field and its value in a constructor or an opaque value
+    Field(name: String)
+    /// A tuple of its children
+    Tuple()
+    /// A list of its children
+    List()
+    /// An opaque value of type `name` without source syntax, described by its children (fields, a literal, or elements).
+    Opaque(name: String)
+    /// An association of entries, such as a map
+    Assoc(name: String)
+    /// A key and its value
+    Entry()
+  }
+
+  // Helpers for writing `repr` instances: please use these instead of emitting `node`/`leaf` directly
+
+  def constructor(name: String) { fields: => Unit / tree[Leaf, Kind, Unit] }: Unit / tree[Leaf, Kind, Unit] =
+    do node[Leaf, Kind, Unit](Kind::Constructor(name)) { fields() }
+
+  def field(name: String) { value: => Unit / tree[Leaf, Kind, Unit] }: Unit / tree[Leaf, Kind, Unit] =
+    do node[Leaf, Kind, Unit](Kind::Field(name)) { value() }
+
+  def tuple { values: => Unit / tree[Leaf, Kind, Unit] }: Unit / tree[Leaf, Kind, Unit] =
+    do node[Leaf, Kind, Unit](Kind::Tuple()) { values() }
+
+  def list { values: => Unit / tree[Leaf, Kind, Unit] }: Unit / tree[Leaf, Kind, Unit] =
+    do node[Leaf, Kind, Unit](Kind::List()) { values() }
+
+  def opaque(name: String): Unit / tree[Leaf, Kind, Unit] =
+    do node[Leaf, Kind, Unit](Kind::Opaque(name)) { () }
+
+  def opaque(name: String) { description: => Unit / tree[Leaf, Kind, Unit] }: Unit / tree[Leaf, Kind, Unit] =
+    do node[Leaf, Kind, Unit](Kind::Opaque(name)) { description() }
+
+  def collection(name: String) { elements: => Unit / tree[Leaf, Kind, Unit] }: Unit / tree[Leaf, Kind, Unit] =
+    opaque(name) { elements() }
+
+  def literal(text: String): Unit / tree[Leaf, Kind, Unit] =
+    do leaf[Leaf, Kind, Unit](Leaf::Literal(text))
+
+  def assoc(name: String) { entries: => Unit / tree[Leaf, Kind, Unit] }: Unit / tree[Leaf, Kind, Unit] =
+    do node[Leaf, Kind, Unit](Kind::Assoc(name)) { entries() }
+
+  def entry { key: => Unit / tree[Leaf, Kind, Unit] } { value: => Unit / tree[Leaf, Kind, Unit] }: Unit / tree[Leaf, Kind, Unit] =
+    do node[Leaf, Kind, Unit](Kind::Entry()) { key(); value() }
+}
+
+/// A `repr`esentation of a value: a `repr::tree`.
+///
+/// Example: `def Color::repr(c: Color): Unit / repr`
+effect repr = repr::tree[repr::Leaf, repr::Kind, Unit]
+
+def Int::repr(n: Int): Unit / repr = do repr::leaf(repr::Leaf::Int(n))
+def Double::repr(d: Double): Unit / repr = do repr::leaf(repr::Leaf::Double(d))
+def Bool::repr(b: Bool): Unit / repr = do repr::leaf(repr::Leaf::Bool(b))
+def Char::repr(c: Char): Unit / repr = do repr::leaf(repr::Leaf::Char(c))
+def String::repr(s: String): Unit / repr = do repr::leaf(repr::Leaf::String(s))
+def Byte::repr(b: Byte): Unit / repr = do repr::leaf(repr::Leaf::Byte(b))
+def Unit::repr(u: Unit): Unit / repr = repr::tuple { () }
+
+def Tuple2::repr[A, B](t: Tuple2[A, B])
+    { ?first::repr: A => Unit / repr } { ?second::repr: B => Unit / repr }: Unit / repr =
+  repr::tuple { first::repr(t.first); second::repr(t.second) }
+def Tuple3::repr[A, B, C](t: Tuple3[A, B, C])
+    { ?first::repr: A => Unit / repr } { ?second::repr: B => Unit / repr } { ?third::repr: C => Unit / repr }: Unit / repr =
+  repr::tuple { first::repr(t.first); second::repr(t.second); third::repr(t.third) }
+def Tuple4::repr[A, B, C, D](t: Tuple4[A, B, C, D])
+    { ?first::repr: A => Unit / repr } { ?second::repr: B => Unit / repr } { ?third::repr: C => Unit / repr }
+    { ?fourth::repr: D => Unit / repr }: Unit / repr =
+  repr::tuple { first::repr(t.first); second::repr(t.second); third::repr(t.third); fourth::repr(t.fourth) }
+def Tuple5::repr[A, B, C, D, E](t: Tuple5[A, B, C, D, E])
+    { ?first::repr: A => Unit / repr } { ?second::repr: B => Unit / repr } { ?third::repr: C => Unit / repr }
+    { ?fourth::repr: D => Unit / repr } { ?fifth::repr: E => Unit / repr }: Unit / repr =
+  repr::tuple { first::repr(t.first); second::repr(t.second); third::repr(t.third); fourth::repr(t.fourth); fifth::repr(t.fifth) }
+def Tuple6::repr[A, B, C, D, E, F](t: Tuple6[A, B, C, D, E, F])
+    { ?first::repr: A => Unit / repr } { ?second::repr: B => Unit / repr } { ?third::repr: C => Unit / repr }
+    { ?fourth::repr: D => Unit / repr } { ?fifth::repr: E => Unit / repr } { ?sixth::repr: F => Unit / repr }: Unit / repr =
+  repr::tuple {
+    first::repr(t.first); second::repr(t.second); third::repr(t.third);
+    fourth::repr(t.fourth); fifth::repr(t.fifth); sixth::repr(t.sixth)
+  }

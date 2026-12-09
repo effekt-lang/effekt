@@ -628,6 +628,9 @@ def Array::show[A](arr: Array[A]) { ?show: A => String }: String = {
 }
 
 
+def Array::repr[A](array: Array[A]) { ?repr: A => Unit / repr }: Unit / repr =
+  repr::collection("Array") { array.foreach { a => repr(a) } }
+
 // Streaming
 // ---------
 
