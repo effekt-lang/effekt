@@ -1,0 +1,18 @@
+import repr
+
+import seq
+import dequeue
+import resizable_array
+import heap
+
+// abstract stdlib containers are shown semantically, not by their internal representation
+def main() = {
+  println(toString { cons(1, cons(2, consRight(Empty(), 3))).repr })
+  println(toString { emptyQueue[Int]().pushBack(2).pushFront(1).pushBack(3).repr })
+
+  val arr = resizable_array::resizableArray[Int]()
+  arr.add(1); arr.add(2); ()
+  println(toString { arr.repr })
+
+  println(toString { heap::empty[String]().insert("b", 2.0).insert("a", 1.0).repr })
+}
