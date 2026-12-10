@@ -234,7 +234,7 @@ def lastIndexOf(str: String, sub: String, from: Int): Option[Int] = {
 /// > "say \"hi\" to \${x}".quote
 /// "say \"hi\" to \${x}"
 /// ```
-def quote(str: String): String = "\"" ++ internal::escape(str, '"') ++ "\""
+def String::quote(str: String): String = "\"" ++ internal::escape(str, '"') ++ "\""
 
 /// Quote the given character as a character literal.
 ///
@@ -243,26 +243,28 @@ def quote(str: String): String = "\"" ++ internal::escape(str, '"') ++ "\""
 /// > '\''.quote
 /// '\''
 /// ```
-def quote(char: Char): String = "'" ++ internal::escape(char.toString, '\'') ++ "'"
+def Char::quote(char: Char): String = "'" ++ internal::escape(char.toString, '\'') ++ "'"
 
 namespace internal {
-  def escaped(str: String, i: Int, delimiter: Char): String = str.unsafeCharAt(i) match {
-    case '\\' => "\\\\"
-    case '\n' => "\\n"
-    case '\r' => "\\r"
-    case '\t' => "\\t"
-    case '$' and delimiter == '"' and str.isSubstringAt("{", i + 1) => "\\$"
-    case c and c == delimiter => "\\" ++ c.toString
-    case _ => ""
-  }
-
   def escape(str: String, delimiter: Char): String = {
+    // how the character at `i` is written, fails if it is written as itself
+    def escaped(i: Int): String / fail = str.unsafeCharAt(i) match {
+      case '\\' => "\\\\"
+      case '\n' => "\\n"
+      case '\r' => "\\r"
+      case '\t' => "\\t"
+      // only lookahead: a `$` is escaped only before a `{`
+      case '$' and delimiter == '"' and str.isSubstringAt("{", i + 1) => "\\$"
+      case c and c == delimiter => "\\" ++ c.toString
+      case _ => do fail()
+    }
+
     def go(i: Int, kept: Int, done: String): String =
       if (i >= str.length) {
         if (kept == 0) str else done ++ str.substring(kept)
-      } else escaped(str, i, delimiter) match {
-        case "" => go(i + 1, kept, done)
-        case e => go(i + 1, i + 1, done ++ str.substring(kept, i) ++ e)
+      } else {
+        val (nextKept, nextDone) = try { (i + 1, done ++ str.substring(kept, i) ++ escaped(i)) } with fail { (kept, done) }
+        go(i + 1, nextKept, nextDone)
       }
 
     go(0, 0, "")
