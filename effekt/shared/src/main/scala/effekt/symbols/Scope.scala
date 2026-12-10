@@ -215,11 +215,18 @@ object scopes {
     def defineDefault(path: List[String], name: String, sym: TermSymbol)(using E: ErrorReporter): Unit = scope match {
       case g: Scope.Global =>
         requireValueOrBlock(name, sym, g.defaults.terms.getOrElse(name, Set.empty))
-        def add(ns: Bindings) = path.tails.foldLeft(ns) { (ns, suffix) => Bindings.within(ns, suffix)(_.addTerm(name, sym)) }
-        scope = g.copy(defaults = add(g.defaults))
-        ownDefaults = add(ownDefaults)
+        scope = g.copy(defaults = within(path, g.defaults)(_.addTerm(name, sym)))
+        exportDefault(path, name, sym)
       case _ => E.abort(pp"A default must be declared at the top level of a module.")
     }
+
+    /** Exports `sym` as a default of this module without declaring it here: a re-export */
+    def exportDefault(path: List[String], name: String, sym: TermSymbol): Unit =
+      ownDefaults = within(path, ownDefaults)(_.addTerm(name, sym))
+
+    // under every suffix of `path`
+    private def within(path: List[String], ns: Bindings)(f: Bindings => Bindings): Bindings =
+      path.tails.foldLeft(ns) { (ns, suffix) => Bindings.within(ns, suffix)(f) }
 
     // TODO check shadowing etc. Also here concrete functions will *always* shadow imports,
     //   regardless of the order of importing / defining.

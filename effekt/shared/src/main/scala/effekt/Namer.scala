@@ -211,7 +211,8 @@ object Namer extends Phase[Parsed, NameResolved] {
         TypeAlias(name, tps, resolveValueType(tpe), d)
       }
       Context.define(id, alias)
-      Context.reexportDefaults(alias.tpe)
+      // an exported alias (at the top level or in a namespace) re-exports
+      if (Context.isToplevel) Context.reexportDefaults(alias.tpe)
 
     case d @ source.EffectDef(id, tparams, effs, doc, span) =>
       Context.requireToplevel("Effect")
@@ -1061,7 +1062,7 @@ trait NamerOps extends ContextOps { Context: Context =>
           val path = "default" :: (constructor.name.path.drop(home.namespace.size) :+ constructor.name.name)
           val instances = path.foldLeft(Option(home.defaults)) { (bindings, segment) => bindings.flatMap(_.getNamespace(segment)) }
           instances.foreach { bindings =>
-            bindings.terms.foreach { (name, syms) => syms.foreach { sym => scope.defineDefault(path, name, sym) } }
+            bindings.terms.foreach { (name, syms) => syms.foreach { sym => scope.exportDefault(path, name, sym) } }
           }
         case _ => ()
       }
