@@ -3,6 +3,7 @@ module repr
 import effekt
 import list
 import string
+import partial
 
 /// A `repr`esentation reified as data
 type Tree {
@@ -69,28 +70,23 @@ namespace internal {
     case repr::Leaf::Literal(text) => text
   }
 
-  def open(kind: repr::Kind): String = kind match {
-    case repr::Kind::Constructor(name) => name ++ "("
-    case repr::Kind::Tuple() => "("
-    case repr::Kind::List() => "["
-    case repr::Kind::Opaque(name) => "<" ++ name ++ "("
-    case repr::Kind::Assoc(name) => "<" ++ name ++ "("
-    case _ => ""
-  }
-  def close(kind: repr::Kind): String = kind match {
-    case repr::Kind::Constructor(_) => ")"
-    case repr::Kind::Tuple() => ")"
-    case repr::Kind::List() => "]"
-    case repr::Kind::Opaque(_) => ")>"
-    case repr::Kind::Assoc(_) => ")>"
-    case _ => ""
+  def brackets(kind: repr::Kind): (String, String) / fail = kind match {
+    case repr::Kind::Constructor(name) => (name ++ "(", ")")
+    case repr::Kind::Tuple() => ("(", ")")
+    case repr::Kind::List() => ("[", "]")
+    case repr::Kind::Opaque(name) => ("<" ++ name ++ "(", ")>")
+    case repr::Kind::Assoc(name) => ("<" ++ name ++ "(", ")>")
+    case repr::Kind::Field(_) => do fail()
+    case repr::Kind::Entry() => do fail()
   }
 
   def print(kind: repr::Kind, children: List[String]): String = kind match {
     case repr::Kind::Field(name) => name ++ " = " ++ children.join(", ")
     case repr::Kind::Entry() => children.join(" -> ")
     case repr::Kind::Opaque(name) and children.isEmpty => "<" ++ name ++ ">"
-    case _ => open(kind) ++ children.join(", ") ++ close(kind)
+    case _ =>
+      val (open, close) = try { brackets(kind) } with fail { <"repr::print: Only fields and entries have no brackets"> }
+      open ++ children.join(", ") ++ close
   }
 }
 
