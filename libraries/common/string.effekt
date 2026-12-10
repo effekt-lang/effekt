@@ -247,24 +247,23 @@ def Char::quote(char: Char): String = "'" ++ internal::escape(char.toString, '\'
 
 namespace internal {
   def escape(str: String, delimiter: Char): String = {
-    // how the character at `i` is written, fails if it is written as itself
-    def escaped(i: Int): String / fail = str.unsafeCharAt(i) match {
-      case '\\' => "\\\\"
-      case '\n' => "\\n"
-      case '\r' => "\\r"
-      case '\t' => "\\t"
+    // how the character at `i` is written: given to `escaped`, or `kept` if it is kept as-is
+    def escaping[R](i: Int) { escaped: String => R } { kept: () => R }: R = str.unsafeCharAt(i) match {
+      case '\\' => escaped("\\\\")
+      case '\n' => escaped("\\n")
+      case '\r' => escaped("\\r")
+      case '\t' => escaped("\\t")
       // only lookahead: a `$` is escaped only before a `{`
-      case '$' and delimiter == '"' and str.isSubstringAt("{", i + 1) => "\\$"
-      case c and c == delimiter => "\\" ++ c.toString
-      case _ => do fail()
+      case '$' and delimiter == '"' and str.isSubstringAt("{", i + 1) => escaped("\\$")
+      case c and c == delimiter => escaped("\\" ++ c.toString)
+      case _ => kept()
     }
 
-    def go(i: Int, kept: Int, done: String): String =
+    def go(i: Int, kept: Int, acc: String): String =
       if (i >= str.length) {
-        if (kept == 0) str else done ++ str.substring(kept)
+        if (kept == 0) str else acc ++ str.substring(kept)
       } else {
-        val (nextKept, nextDone) = try { (i + 1, done ++ str.substring(kept, i) ++ escaped(i)) } with fail { (kept, done) }
-        go(i + 1, nextKept, nextDone)
+        escaping(i) { e => go(i + 1, i + 1, acc ++ str.substring(kept, i) ++ e) } { go(i + 1, kept, acc) }
       }
 
     go(0, 0, "")
