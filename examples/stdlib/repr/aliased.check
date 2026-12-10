@@ -1,2 +1,2 @@
-Box(thing = Thing(n = 1), count = 2)
+Box(thing = Thing(n = 1), wrapped = Thing(n = 2), count = 3)
 Thing(n = 3)
