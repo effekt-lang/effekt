@@ -211,6 +211,7 @@ object Namer extends Phase[Parsed, NameResolved] {
         TypeAlias(name, tps, resolveValueType(tpe), d)
       }
       Context.define(id, alias)
+      Context.reexportDefaults(alias.tpe)
 
     case d @ source.EffectDef(id, tparams, effs, doc, span) =>
       Context.requireToplevel("Effect")
@@ -1044,6 +1045,29 @@ trait NamerOps extends ContextOps { Context: Context =>
     if fullPath.isEmpty
       then LocalName(id.name)
       else QualifiedName(fullPath, id.name)
+  }
+
+  /**
+   * Re-exports the defaults of every type that `tpe` mentions, from the module declaring it:
+   * an importer can name such a type through the alias without importing that module,
+   * and its default instances (such as a derived `repr`) come along.
+   */
+  private[namer] def reexportDefaults(tpe: ValueType): Unit = tpe match {
+    case ValueTypeApp(constructor, args) =>
+      constructor.decl match {
+        // built-in types (`NoSource`) and the module's own types have no defaults to bring along
+        case decl if decl != source.NoSource && decl.span.source != module.source =>
+          val home = moduleOf(decl.span.source)
+          val path = "default" :: (constructor.name.path.drop(home.namespace.size) :+ constructor.name.name)
+          val instances = path.foldLeft(Option(home.defaults)) { (bindings, segment) => bindings.flatMap(_.getNamespace(segment)) }
+          instances.foreach { bindings =>
+            bindings.terms.foreach { (name, syms) => syms.foreach { sym => scope.defineDefault(path, name, sym) } }
+          }
+        case _ => ()
+      }
+      args.foreach(reexportDefaults)
+    case ValueTypeRef(_) => ()
+    case BoxedType(_, _) => ()
   }
 
   /** Whether we are at the top level of the module or in a namespace */
