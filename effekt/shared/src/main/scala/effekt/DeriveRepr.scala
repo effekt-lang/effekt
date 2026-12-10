@@ -38,17 +38,26 @@ object DeriveRepr {
     case TypeConstructor.ErrorValueType(name, tparams, decl) => Context.panic("Cannot derive `repr` for an erroneous type")
   }
 
+  // [[ type T[A] { C(x: A, ...); ... } ]]
+  //   =
+  // def default::T::repr[A](value: T[A]) { ?A::repr: A => Unit / repr }: Unit / repr =
+  //   value match {
+  //     case T::C(x, ...) => repr::constructor("C") { repr::field("x") { repr(x) }; ... }
+  //     ...
+  //   }
   private def structural(tpe: TypeConstructor, constructors: List[Constructor])(using Span, Context): source.FunDef =
-    instanceOf(tpe, requiring = requiredTypeParams(tpe, constructors)) { value =>
-      matching(value) {
+    instanceOf(tpe, requiring = requiredTypeParams(tpe, constructors)) { value => // def default::T::repr[A](value: T[A]) { ?A::repr: ... }: Unit / repr =
+      matching(value) { // value match {
         constructors.map { c =>
-          caseOf(c) { binders =>
-            repr.constructor(c.name.name) {
+          caseOf(c) { binders => // case T::C(x, ...) =>
+            repr.constructor(c.name.name) { // repr::constructor("C") {
               c.fields.zip(binders).map { (f, x) =>
                 given Span = f.decl.span.synthesized
 
-                repr.field(f.name.name) {
-                  if f.isOpaque then repr.opaque(TypePrinter.show(f.returnType)) else repr(x)
+                repr.field(f.name.name) { // repr::field("x") {
+                  if f.isOpaque 
+                    then repr.opaque(TypePrinter.show(f.returnType)) // repr::opaque("() => Int at {}")
+                    else repr(x)  // repr(x)
                 }
               }
             }
