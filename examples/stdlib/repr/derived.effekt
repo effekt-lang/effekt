@@ -49,6 +49,16 @@ record Pixel(color: Color, x: Int)
 // a type declared in a namespace gets `default::Geometry::Size::repr`
 namespace Geometry { record Size(width: Int, height: Int) }
 
+// a data type in a namespace + two types with a constructor of the same name
+namespace Shapes { type Kind { Square(); Round(radius: Int) } }
+namespace Twins {
+  type A { Same(n: Int) }
+  type B { Same(s: String) }
+}
+
+// a field called like the instances
+record Odd(repr: Int, value: Int)
+
 def main() = {
   println(toString { Point(1, 2).repr })
   println(toString { Circle(Point(0, 0), 1.5).repr })
@@ -66,4 +76,8 @@ def main() = {
   println(toString { Options(None(), 1).repr })
   println(toString { Pair((1, "a")).repr })
   println(toString { ().repr })
+  println(toString { Shapes::Kind::Round(3).repr })
+  println(toString { Twins::A::Same(1).repr })
+  println(toString { Twins::B::Same("x").repr })
+  println(toString { Odd(1, 2).repr })
 }

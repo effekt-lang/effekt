@@ -6,7 +6,7 @@ import bytearray
 
 type Color { Red(); Green() }
 
-// a custom instance by a user's
+// a custom user-written instance
 def repr(c: Color): Unit / repr = c match {
   case Red()   => repr::literal("red")
   case Green() => repr::literal("green")
