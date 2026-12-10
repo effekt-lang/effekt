@@ -3,7 +3,6 @@ module repr
 import effekt
 import list
 import string
-import stringbuffer
 
 /// A `repr`esenation reified as data
 type Tree {
@@ -54,43 +53,13 @@ def toString(tree: Tree): String = tree match {
 }
 
 namespace internal {
-  // TODO(jiribenes): I don't think this belongs _here_...
-  def escape(text: String, quote: Char): String = {
-    def replacement(c: Char): String =
-      if (c == '\\') "\\\\"
-      else if (c == quote) "\\" ++ quote.show
-      else if (c == '\n') "\\n"
-      else if (c == '\t') "\\t"
-      else ""
-
-    val n = text.length
-    def firstEscaped(i: Int): Int =
-      if (i >= n || replacement(text.unsafeCharAt(i)).length > 0) i else firstEscaped(i + 1)
-    val first = firstEscaped(0)
-    if (first == n) {
-      text
-    } else {
-      with stringBuffer
-      var kept = 0
-      each(first, n) { i =>
-        val r = replacement(text.unsafeCharAt(i))
-        if (r.length > 0) {
-          do write(text.substring(kept, i))
-          do write(r)
-          kept = i + 1
-        }
-      }
-      do write(text.substring(kept, n))
-    }
-  }
-
   def print(value: repr::Leaf): String = value match {
     case repr::Leaf::Int(n) => n.show
     case repr::Leaf::Double(d) => d.show
     case repr::Leaf::Bool(b) => b.show
     case repr::Leaf::Byte(b) => b.show
-    case repr::Leaf::Char(c) => "'" ++ escape(c.show, '\'') ++ "'"
-    case repr::Leaf::String(s) => "\"" ++ escape(s, '"') ++ "\""
+    case repr::Leaf::Char(c) => c.quote
+    case repr::Leaf::String(s) => s.quote
     case repr::Leaf::Literal(text) => text
   }
 
