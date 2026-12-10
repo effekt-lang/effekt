@@ -518,9 +518,13 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
   def transform(impl: source.Implementation, prompt: Option[core.BlockVar])(using Context): core.Implementation = {
     val members = impl.clauses
     val clauses = members.map { cl => (cl.definition, cl) }.toMap
-    val sig = impl.definition
+    val tpe = Context.inferredBlockTypeOf(impl)
+    val sig = tpe.asInterfaceType match {
+      case InterfaceType(i: Interface, _) => i
+      case _ => Context.panic("Should be an interface type.")
+    }
 
-    val coreType = transform(Context.inferredBlockTypeOf(impl)) match {
+    val coreType = transform(tpe) match {
       case i: core.BlockType.Interface => i
       case _ => Context.panic("Should be an interface type.")
     }
