@@ -1,0 +1,11 @@
+module examples/stdlib/repr/aliased_reexport
+
+import examples/stdlib/repr/aliased_home
+
+// importers can name `Thing` through the alias without importing `aliased_home`
+type Alias = aliased_home::Thing
+type Count = Int
+
+def make(n: Int): Alias = Thing(n)
+
+def main() = ()

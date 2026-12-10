@@ -1,0 +1,10 @@
+import repr
+import examples/stdlib/repr/aliased_reexport
+
+// `Thing`'s derived instance comes along with the alias, though `aliased_home` is not imported here
+record Box(thing: Alias, count: Count)
+
+def main() = {
+  println(toString { Box(make(1), 2).repr })
+  println(toString { make(3).repr })
+}

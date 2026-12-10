@@ -1,0 +1,2 @@
+Box(thing = Thing(n = 1), count = 2)
+Thing(n = 3)
