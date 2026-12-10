@@ -201,29 +201,32 @@ object Namer extends Phase[Parsed, NameResolved] {
 
     case d @ source.TypeDef(id, tparams, tpe, doc, span) =>
       Context.requireToplevel("Type")
+      val name = Context.nameFor(id)
       val tps = Context scoped { tparams map resolve }
       val alias = Context scoped {
         tps.foreach { t => Context.bind(t) }
-        TypeAlias(Context.nameFor(id), tps, resolveValueType(tpe), d)
+        TypeAlias(name, tps, resolveValueType(tpe), d)
       }
       Context.define(id, alias)
 
     case d @ source.EffectDef(id, tparams, effs, doc, span) =>
       Context.requireToplevel("Effect")
+      val name = Context.nameFor(id)
       val tps = Context scoped { tparams map resolve }
       val alias = Context scoped {
         tps.foreach { t => Context.bind(t) }
-        EffectAlias(Context.nameFor(id), tps, resolveTypes(effs), d)
+        EffectAlias(name, tps, resolveTypes(effs), d)
       }
       Context.define(id, alias)
 
     case d @ source.DataDef(id, tparams, ctors, doc, span) =>
       Context.requireToplevel("Datatype")
+      val name = Context.nameFor(id)
       val typ = Context scoped {
         val tps = tparams `map` resolve
         // we do not resolve the constructors here to allow them to refer to types that are defined
         // later in the file
-        DataType(Context.nameFor(id), tps.unspan, List(), d)
+        DataType(name, tps.unspan, List(), d)
       }
       Context.define(id, typ)
 
@@ -239,16 +242,18 @@ object Namer extends Phase[Parsed, NameResolved] {
 
     case d @source.ExternType(id, tparams, body, doc, span) =>
       Context.requireToplevel("Extern type")
+      val name = Context.nameFor(id)
       Context.define(id, Context scoped {
         val tps = tparams `map` resolve
-        ExternType(Context.nameFor(id), tps.unspan, d)
+        ExternType(name, tps.unspan, d)
       })
 
     case decl @ source.ExternInterface(id, tparams, bodies, doc, span) =>
       Context.requireToplevel("Extern interface")
+      val name = Context.nameFor(id)
       Context.define(id, Context scoped {
         val tps = tparams map resolve
-        ExternInterface(Context.nameFor(id), tps, decl)
+        ExternInterface(name, tps, decl)
       })
 
     case d @ source.ExternDef(id, tparams, vparams, bparams, captures, ret, bodies, doc, span) =>
@@ -446,8 +451,8 @@ object Namer extends Phase[Parsed, NameResolved] {
       val data = d.symbol
       val constructors = ctors map {
         case c @ source.Constructor(id, tparams, ps, doc, span) =>
+          val name = Context.nameFor(id)
           val constructor = Context scoped {
-            val name = Context.nameFor(id)
             val tps = tparams `map` resolve
             Constructor(name, data.tparams ++ tps.unspan, Nil, data, c)
           }
