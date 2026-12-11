@@ -101,6 +101,8 @@ object Namer extends Phase[Parsed, NameResolved] {
       scope.importDefaultsAs(included.defaults, included.namespace)
       scope.importDefaultsAs(included.defaults, List(included.name.name))
       scope.importDefaultsAs(included.defaults, Nil)
+
+      aliases(included.exports).foreach { alias => Context.importDefaultsOf(alias.tpe) }
       included
 
     // process the prelude (but don't if we are processing the prelude already)
@@ -211,8 +213,6 @@ object Namer extends Phase[Parsed, NameResolved] {
         TypeAlias(name, tps, resolveValueType(tpe), d)
       }
       Context.define(id, alias)
-      // an exported alias (at the top level or in a namespace) re-exports
-      if (Context.isToplevel) Context.reexportDefaults(alias.tpe)
 
     case d @ source.EffectDef(id, tparams, effs, doc, span) =>
       Context.requireToplevel("Effect")
@@ -299,6 +299,10 @@ object Namer extends Phase[Parsed, NameResolved] {
         d.contents = None
       }
   }
+
+  // the type aliases in `bindings`, also in its namespaces
+  private def aliases(bindings: Bindings): List[TypeAlias] =
+    bindings.types.values.collect { case a: TypeAlias => a }.toList ++ bindings.namespaces.values.flatMap(aliases)
 
   /** Resolves the module, returning the derived definitions */
   def resolve(m: source.ModuleDecl, derives: => Boolean)(using Context): List[Def] = Context.focusing(m) {
@@ -1049,11 +1053,10 @@ trait NamerOps extends ContextOps { Context: Context =>
   }
 
   /**
-   * Re-exports the defaults of every type that `tpe` mentions, from the module declaring it:
-   * an importer can name such a type through the alias without importing that module,
-   * and its default instances (such as a derived `repr`) come along.
+   * Imports the defaults of every type that `tpe` names, from the module declaring it:
+   * an importer can name such a type through an alias without importing that module.
    */
-  private[namer] def reexportDefaults(tpe: ValueType): Unit = tpe match {
+  private[namer] def importDefaultsOf(tpe: ValueType): Unit = tpe match {
     case ValueTypeApp(constructor, args) =>
       constructor.decl match {
         // built-in types (`NoSource`) and the module's own types have no defaults to bring along
@@ -1062,11 +1065,11 @@ trait NamerOps extends ContextOps { Context: Context =>
           val path = "default" :: (constructor.name.path.drop(home.namespace.size) :+ constructor.name.name)
           val instances = path.foldLeft(Option(home.defaults)) { (bindings, segment) => bindings.flatMap(_.getNamespace(segment)) }
           instances.foreach { bindings =>
-            bindings.terms.foreach { (name, syms) => syms.foreach { sym => scope.exportDefault(path, name, sym) } }
+            bindings.terms.foreach { (name, syms) => syms.foreach { sym => scope.importDefault(path, name, sym) } }
           }
         case _ => ()
       }
-      args.foreach(reexportDefaults)
+      args.foreach(importDefaultsOf)
     case ValueTypeRef(_) => ()
     case BoxedType(_, _) => ()
   }
