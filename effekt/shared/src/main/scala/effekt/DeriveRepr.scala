@@ -103,8 +103,11 @@ object DeriveRepr {
       Maybe.Some(source.Effectful(unit, reprEffect, span), span), returning(body(variable("value"))), source.Info.empty(span), span)
   }
 
-  // names of this module as written at the module's top level
-  private def namespaces(name: Name)(using C: Context): List[String] = name.path.drop(C.module.namespace.size)
+  // names of this module as written at the module's top level, where the instance is placed
+  private def namespaces(name: Name)(using C: Context): List[String] = name match {
+    case QualifiedName(path, _) if path.startsWith(C.module.namespace) => path.drop(C.module.namespace.size)
+    case _ => C.panic(s"Cannot derive `repr` for `${name}`, which cannot be named at the top level of the module")
+  }
   private def written(name: Name)(using Context): String = (namespaces(name) :+ name.name).mkString("::")
   private def relative(name: Name)(using span: Span, C: Context): IdRef = IdRef(namespaces(name), name.name, span)
 

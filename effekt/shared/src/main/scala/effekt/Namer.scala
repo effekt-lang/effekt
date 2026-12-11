@@ -328,6 +328,7 @@ object Namer extends Phase[Parsed, NameResolved] {
   }
 
   // a derived instance is a default, so only for a type declared where a default can be: at the top level or in a namespace
+  // (it is placed at the top level and names the type from there)
   private def derive(tpe: TypeConstructor)(using Context): Unit =
     if (Context.isToplevel) derived.value.foreach(_ += DeriveRepr.instance(tpe))
 
