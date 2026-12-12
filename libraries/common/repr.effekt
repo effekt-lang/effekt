@@ -26,8 +26,7 @@ def reflect(tree: Tree): Unit / repr = tree match {
 def fold[B] { program: () => Unit / repr } { onLeaf: repr::Leaf => B } { onNode: (repr::Kind, List[B]) => B }: B = {
   var results: List[B] = Nil()
 
-  // TODO(jiribenes): bug: can't use `with repr {`
-  try program() with repr::tree[repr::Leaf, repr::Kind, Unit] {
+  try program() with repr {
     def leaf(value) = {
       results = Cons(onLeaf(value), results)
       resume(())
