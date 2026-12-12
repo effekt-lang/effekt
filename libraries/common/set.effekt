@@ -236,6 +236,9 @@ def intersection[A](s1: Set[A], s2: Set[A], ?compare: (A, A) => Ordering at {}):
 def intersection[A](s1: Set[A], s2: Set[A]): Set[A] =
   s1.intersection(s2, s1.compare)
 
+def Set::repr[A](set: Set[A]) { ?repr: A => Unit / repr }: Unit / repr =
+  repr::collection("Set") { set.foreach { a => repr(a) } }
+
 
 // Streaming
 // ---------

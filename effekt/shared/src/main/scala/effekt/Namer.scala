@@ -41,14 +41,16 @@ object Namer extends Phase[Parsed, NameResolved] {
   def run(input: Parsed)(using Context): Option[NameResolved] = {
     val Parsed(source, tree) = input
     val mod = Module(tree, source)
-    Context.using(module = mod, focus = tree) { resolve(mod) }
-    Some(NameResolved(source, tree, mod))
+    val resolved = Context.using(module = mod, focus = tree) { resolve(mod) }
+    Some(NameResolved(source, resolved, mod))
   }
 
   /** Shadow stack of modules currently named, for detection of cyclic imports */
   private val currentlyNaming: DynamicVariable[List[ModuleDecl]] = DynamicVariable(List())
   /** Current parent definition (if any) */
   private val parentDefinitions: DynamicVariable[List[Def]] = DynamicVariable(List())
+  /** The `repr` instances derived in the current definition, if the prelude has `repr` */
+  private val derived: DynamicVariable[Option[mutable.ListBuffer[source.FunDef]]] = DynamicVariable(None)
   /** Counter to disambiguate hole identifiers */
   private val holeCount: mutable.HashMap[String, Int] = mutable.HashMap[String, Int]()
 
@@ -99,6 +101,8 @@ object Namer extends Phase[Parsed, NameResolved] {
       scope.importDefaultsAs(included.defaults, included.namespace)
       scope.importDefaultsAs(included.defaults, List(included.name.name))
       scope.importDefaultsAs(included.defaults, Nil)
+
+      aliases(included.exports).foreach { alias => Context.importDefaultsOf(alias.tpe) }
       included
 
     // process the prelude (but don't if we are processing the prelude already)
@@ -118,14 +122,21 @@ object Namer extends Phase[Parsed, NameResolved] {
         mod
     }
 
-    holeCount.clear()
-    Context.timed(phaseName, src.name) { resolve(decl) }
-
     // We only want to import each dependency once.
     val allIncludes = (processedPreludes ++ includes).distinct
 
+    // derived instances refer to the prelude's `repr` (the module's own, when naming the prelude)
+    val prelude = allIncludes.find(_.name == QualifiedName(Nil, "effekt"))
+    def derives = prelude match {
+      case Some(prelude) => DeriveRepr.supported(prelude.exports)
+      case None => Context.module.name == QualifiedName(Nil, "effekt") && DeriveRepr.supported(scope.exports)
+    }
+
+    holeCount.clear()
+    val instances = Context.timed(phaseName, src.name) { resolve(decl, derives) }
+
     Context.module.exports(allIncludes, scope.exports, scope.ownDefaults)
-    decl
+    decl.copy(defs = decl.defs ++ instances)
   }
 
   /**
@@ -195,29 +206,32 @@ object Namer extends Phase[Parsed, NameResolved] {
 
     case d @ source.TypeDef(id, tparams, tpe, doc, span) =>
       Context.requireToplevel("Type")
+      val name = Context.nameFor(id)
       val tps = Context scoped { tparams map resolve }
       val alias = Context scoped {
         tps.foreach { t => Context.bind(t) }
-        TypeAlias(Context.nameFor(id), tps, resolveValueType(tpe), d)
+        TypeAlias(name, tps, resolveValueType(tpe), d)
       }
       Context.define(id, alias)
 
     case d @ source.EffectDef(id, tparams, effs, doc, span) =>
       Context.requireToplevel("Effect")
+      val name = Context.nameFor(id)
       val tps = Context scoped { tparams map resolve }
       val alias = Context scoped {
         tps.foreach { t => Context.bind(t) }
-        EffectAlias(Context.nameFor(id), tps, resolveTypes(effs), d)
+        EffectAlias(name, tps, resolveTypes(effs), d)
       }
       Context.define(id, alias)
 
     case d @ source.DataDef(id, tparams, ctors, doc, span) =>
       Context.requireToplevel("Datatype")
+      val name = Context.nameFor(id)
       val typ = Context scoped {
         val tps = tparams `map` resolve
         // we do not resolve the constructors here to allow them to refer to types that are defined
         // later in the file
-        DataType(Context.nameFor(id), tps.unspan, List(), d)
+        DataType(name, tps.unspan, List(), d)
       }
       Context.define(id, typ)
 
@@ -233,16 +247,18 @@ object Namer extends Phase[Parsed, NameResolved] {
 
     case d @source.ExternType(id, tparams, body, doc, span) =>
       Context.requireToplevel("Extern type")
+      val name = Context.nameFor(id)
       Context.define(id, Context scoped {
         val tps = tparams `map` resolve
-        ExternType(Context.nameFor(id), tps.unspan, d)
+        ExternType(name, tps.unspan, d)
       })
 
     case decl @ source.ExternInterface(id, tparams, bodies, doc, span) =>
       Context.requireToplevel("Extern interface")
+      val name = Context.nameFor(id)
       Context.define(id, Context scoped {
         val tps = tparams map resolve
-        ExternInterface(Context.nameFor(id), tps, decl)
+        ExternInterface(name, tps, decl)
       })
 
     case d @ source.ExternDef(id, tparams, vparams, bparams, captures, ret, bodies, doc, span) =>
@@ -284,15 +300,37 @@ object Namer extends Phase[Parsed, NameResolved] {
       }
   }
 
-  def resolve(m: source.ModuleDecl)(using Context): Unit = Context.focusing(m) {
+  // the type aliases in `bindings`, also in its namespaces
+  private def aliases(bindings: Bindings): List[TypeAlias] =
+    bindings.types.values.collect { case a: TypeAlias => a }.toList ++ bindings.namespaces.values.flatMap(aliases)
+
+  /** Resolves the module, returning the derived definitions */
+  def resolve(m: source.ModuleDecl, derives: => Boolean)(using Context): List[Def] = Context.focusing(m) {
     case source.ModuleDecl(path, includes, definitions, doc, span) =>
       definitions foreach { preresolve }
 
       // Allow `<module>::foo()` to stand for `foo()` by importing current module `m` as `<module>`
       Context.importSelfAs(path.split("/").toList)
 
-      definitions.foreach { resolve }
+      // the types are bound now, which derived instances need (also when naming the prelude)
+      val deriving = derives
+      val instances = mutable.ListBuffer.empty[source.FunDef]
+      definitions.foreach { d =>
+        val instancesOfD = mutable.ListBuffer.empty[source.FunDef]
+        derived.withValue(if (deriving) Some(instancesOfD) else None) { resolve(d) }
+
+        // a derived instance is a default, defined at the top level (after the namespace of a type declared in one)
+        instancesOfD.foreach(preresolve)
+        instances ++= instancesOfD
+      }
+      instances.foreach(resolve)
+      instances.toList
   }
+
+  // a derived instance is a default, so only for a type declared where a default can be: at the top level or in a namespace
+  // (it is placed at the top level and names the type from there)
+  private def derive(tpe: TypeConstructor)(using Context): Unit =
+    if (Context.isToplevel) derived.value.foreach(_ += DeriveRepr.instance(tpe))
 
   def resolve(s: source.Stmt)(using Context): Unit = Context.focusing(s) {
 
@@ -431,8 +469,8 @@ object Namer extends Phase[Parsed, NameResolved] {
       val data = d.symbol
       val constructors = ctors map {
         case c @ source.Constructor(id, tparams, ps, doc, span) =>
+          val name = Context.nameFor(id)
           val constructor = Context scoped {
-            val name = Context.nameFor(id)
             val tps = tparams `map` resolve
             Constructor(name, data.tparams ++ tps.unspan, Nil, data, c)
           }
@@ -447,6 +485,7 @@ object Namer extends Phase[Parsed, NameResolved] {
       constructors.foreach { c => Context.bind(c) }
 
       data.constructors = constructors
+      derive(data)
 
     // The record has been resolved as part of the preresolution step
     case d @ source.RecordDef(id, tparams, fs, doc, span) =>
@@ -457,10 +496,12 @@ object Namer extends Phase[Parsed, NameResolved] {
       Context.define(id.clone, constructor)
       record.constructor = constructor
       constructor.fields = resolveFields(fs.unspan, constructor, true)
+      derive(record)
 
     case source.TypeDef(id, tparams, tpe, doc, span)     => ()
     case source.EffectDef(id, tparams, effs, doc, span)  => ()
-    case source.ExternType(id, tparams, body, doc, span) => ()
+    case d @ source.ExternType(id, tparams, body, doc, span) =>
+      derive(d.symbol)
     case source.ExternInterface(id, tparams, bodies, doc, span) => ()
     case source.ExternResource(id, tpe, doc, span)       => ()
     case source.ExternInclude(ff, path, _, _, doc, span) => ()
@@ -1012,13 +1053,38 @@ trait NamerOps extends ContextOps { Context: Context =>
       else QualifiedName(fullPath, id.name)
   }
 
+  /**
+   * Imports the defaults of every type that `tpe` names, from the module declaring it:
+   * an importer can name such a type through an alias without importing that module.
+   */
+  private[namer] def importDefaultsOf(tpe: ValueType): Unit = tpe match {
+    case ValueTypeApp(constructor, args) =>
+      constructor.decl match {
+        // built-in types (`NoSource`) and the module's own types have no defaults to bring along
+        case decl if decl != source.NoSource && decl.span.source != module.source =>
+          val home = moduleOf(decl.span.source)
+          val path = "default" :: (constructor.name.path.drop(home.namespace.size) :+ constructor.name.name)
+          val instances = path.foldLeft(Option(home.defaults)) { (bindings, segment) => bindings.flatMap(_.getNamespace(segment)) }
+          instances.foreach { bindings =>
+            bindings.terms.foreach { (name, syms) => syms.foreach { sym => scope.importDefault(path, name, sym) } }
+          }
+        case _ => ()
+      }
+      args.foreach(importDefaultsOf)
+    case ValueTypeRef(_) => ()
+    case BoxedType(_, _) => ()
+  }
+
+  /** Whether we are at the top level of the module or in a namespace */
+  private[namer] def isToplevel: Boolean = scope.path.isDefined
+
   private[namer] def requireToplevel(kind: String): Unit =
-    if (scope.path.isEmpty) {
+    if (!isToplevel) {
       Context.error(s"${kind} declarations are only allowed on the toplevel of a module or in a namespace.")
     }
 
   private[namer] def requireNotToplevel(kind: String): Unit =
-    if (scope.path.isDefined) {
+    if (isToplevel) {
       Context.error(s"${kind} declarations are not allowed on the toplevel of a module or in a namespace.")
     }
 

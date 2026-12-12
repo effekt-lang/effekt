@@ -1,5 +1,6 @@
 module union_find
 import resizable_array
+import array
 
 /// Classic mutable union-find data structure on integer indices,
 /// with union-by-rank and path compression.
@@ -111,3 +112,36 @@ def union(u: UnionFind, a: Int, b: Int): Int / Exception[MissingValue] = {
   val y = u.find(b)
   u.unionRoots(x, y)
 }
+
+/// Emit each set of `u` as its elements in ascending order, the sets ordered by their smallest element.
+/// Unlike `find`, it does not compress paths, so `u` is unchanged.
+///
+/// O(n log n)
+def sets(u: UnionFind): Unit / emit[List[Int]] = {
+  val n = u.rawElements.size
+  with on[MissingValue].default { <"union_find::sets: every index below the size is a node"> }
+
+  def root(s: Int): Int = if (u.internal::isRoot(s)) s else root(u.internal::parent(s))
+
+  // the members of each set in ascending order
+  val members: Array[List[Int]] = array(n, Nil())
+  each(0, n) { j =>
+    val i = n - 1 - j
+    val r = root(i)
+    members.set(r, Cons(i, members.get(r)))
+  }
+  each(0, n) { i =>
+    val set = members.get(root(i))
+    set match {
+      case Cons(smallest, _) and smallest == i => do emit(set)
+      case _ => ()
+    }
+  }
+}
+
+def UnionFind::repr(u: UnionFind): Unit / repr =
+  repr::collection("UnionFind") {
+    for {u.sets} { s => 
+      repr::collection("Set") { s.foreach { m => repr(m) } } 
+    }
+  }

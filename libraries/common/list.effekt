@@ -987,6 +987,9 @@ def tails[A](list: List[A]): Unit / emit[List[A]] =
     case Cons(head, tail) => do emit(list); tails(tail)
   }
 
+def List::repr[A](list: List[A]) { ?repr: A => Unit / repr }: Unit / repr =
+  repr::list { list.foreach { a => repr(a) } }
+
 /// Connects `list` as a producer to a given pull stream `driver` acting as a consumer.
 def feed[T, R](list: List[T]) { driver: () => R / next[T] }: R = {
   var l = list

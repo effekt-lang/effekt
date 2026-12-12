@@ -260,3 +260,6 @@ namespace returning {
     }
   }
 }
+
+def ResizableArray::repr[T](arr: ResizableArray[T]) { ?repr: T => Unit / repr }: Unit / repr =
+  repr::collection("ResizableArray") { arr.foreach { a => repr(a) } }

@@ -1,0 +1,83 @@
+import repr
+import array
+import ref
+
+record Point(x: Int, y: Int)
+
+type Shape {
+  Circle(center: Point, radius: Double)
+  Rect(corner: Point, width: Int, height: Int)
+  Nothing()
+}
+
+// recursive and generic: the element's instance is an implicit of the derived one
+type MyList[A] { MyNil(); MyCons(head: A, tail: MyList[A]) }
+
+// mutually recursive
+type Tree { Node(label: String, children: Forest) }
+type Forest { Done(); More(tree: Tree, rest: Forest) }
+
+// a boxed field is opaque
+record Callback(name: String, run: () => Int at {})
+
+// fields of extern types use their instances: a display, or opaque
+record Holder(values: Array[Int], cell: Ref[Int])
+
+// a phantom parameter asks for no instance
+record Proxy[A](tag: String)
+
+// an empty type has an instance too
+type Void {}
+def describeVoid(v: Void): String = toString { v.repr }
+
+// an extern type without a written instance is opaque
+extern type Handle
+record Resource(handle: Handle)
+
+// a field whose type mentions a box anywhere is opaque as a whole
+record Options(callback: Option[() => Unit at {}], count: Int)
+
+// tuples are shown as tuples
+record Pair(both: (Int, String))
+
+// a written instance of a field's type, next to the type that contains it
+type Color { Red(); Green() }
+def repr(c: Color): Unit / repr =
+  repr::literal("color")
+record Pixel(color: Color, x: Int)
+
+// a type declared in a namespace gets `default::Geometry::Size::repr`
+namespace Geometry { record Size(width: Int, height: Int) }
+
+// a data type in a namespace + two types with a constructor of the same name
+namespace Shapes { type Kind { Square(); Round(radius: Int) } }
+namespace Twins {
+  type A { Same(n: Int) }
+  type B { Same(s: String) }
+}
+
+// a field called like the instances
+record Odd(repr: Int, value: Int)
+
+def main() = {
+  println(toString { Point(1, 2).repr })
+  println(toString { Circle(Point(0, 0), 1.5).repr })
+  println(toString { Rect(Point(1, 1), 2, 3).repr })
+  println(toString { Nothing().repr })
+  println(toString { MyCons(1, MyCons(2, MyNil())).repr })
+  println(toString { MyCons("a", MyNil()).repr })
+  println(toString { Node("root", More(Node("leaf", Done()), Done())).repr })
+  println(toString { Callback("c", box { () => 1 }).repr })
+  println(toString { Holder(array::fromList([1, 2]), ref(3)).repr })
+  println(toString { Proxy[() => Unit at {}]("phantom").repr })
+  println(toString { Pixel(Red(), 7).repr })
+  println(toString { [Point(1, 2), Point(3, 4)].repr })
+  println(toString { Geometry::Size(3, 4).repr })
+  println(toString { Options(None(), 1).repr })
+  println(toString { Pair((1, "a")).repr })
+  println(toString { ().repr })
+  println(toString { Shapes::Kind::Round(3).repr })
+  println(toString { Twins::A::Same(1).repr })
+  println(toString { Twins::B::Same("x").repr })
+  println(toString { Odd(1, 2).repr })
+}

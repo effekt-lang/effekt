@@ -1,0 +1,17 @@
+def main() = {
+  // escaped: each of these prints the literal as written
+  println("say \"hi\"".quote)
+  println("back\\slash".quote)
+  println("two\nlines\r\n\tand a tab".quote)
+  println("\${interpolation}".quote)
+
+  // kept: a lone `$`, other quotes, non-ASCII characters, other control characters
+  println("costs $5, isn't it".quote)
+  println("é😀".quote)
+  println("\u{1}".quote)
+  println("".quote)
+  println('"'.quote)
+  println('\''.quote)
+  println('$'.quote)
+  println('\n'.quote)
+}

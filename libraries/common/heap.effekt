@@ -119,3 +119,6 @@ def collectHeap[A] { stream: () => Unit / emit[Weighted[A]] }: Heap[A] = {
   }
   heap
 }
+
+def Heap::repr[A](heap: Heap[A]) { ?repr: A => Unit / repr }: Unit / repr =
+  repr::collection("Heap") { for { heap.each } { w => w.repr } }
