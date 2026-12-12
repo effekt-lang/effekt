@@ -152,7 +152,7 @@ object ExplicitCapabilities extends Phase[Typechecked, Typechecked], Rewrite {
       source.BlockLiteral(tps, vps, bps ++ capParams, rewrite(body), span)
   }
 
-  override def rewrite(body: ExternBody[Term, Stmt])(using context.Context): ExternBody[Term, Stmt] =
+  override def rewrite(body: ExternBody[ExternSplice, Stmt])(using context.Context): ExternBody[ExternSplice, Stmt] =
     body match {
       case b @ source.ExternBody.StringExternBody(ff, body, span) =>
         val rewrittenTemplate =

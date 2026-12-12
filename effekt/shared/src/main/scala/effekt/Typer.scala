@@ -968,7 +968,10 @@ object Typer extends Phase[NameResolved, Typechecked] {
           val expectedReturnType = d.symbol.annotatedType.get.result
           bodies.foreach {
             case source.ExternBody.StringExternBody(ff, body, span) =>
-              body.args.foreach { arg => checkExpr(arg, None) }
+              body.args.foreach {
+                case source.ExternSplice.Value(arg) => checkExpr(arg, None)
+                case source.ExternSplice.TypeArg(_) => ()
+              }
             case source.ExternBody.EffektExternBody(ff, body, span) =>
               checkStmt(body, Some(Expectation(expectedReturnType)))
             case u: source.ExternBody.Unsupported => u

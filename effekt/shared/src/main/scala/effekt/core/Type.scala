@@ -82,6 +82,14 @@ object Type {
   val TString = ValueType.Data(symbols.builtins.StringSymbol, Nil)
   val TDouble = ValueType.Data(symbols.builtins.DoubleSymbol, Nil)
 
+  /** The text of a type splice `${T}` in the JS and Chez backends */
+  def spliceName(tpe: ValueType): String = tpe match {
+    case TInt => "Int"
+    case TDouble => "Double"
+    case TByte => "Byte"
+    case _ => "Object"
+  }
+
 
   val TRegion = BlockType.Interface(symbols.builtins.RegionSymbol, Nil)
 
@@ -248,7 +256,7 @@ object Type {
       externs.foreach {
         case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, bparams, ret, annotatedCapture, body) =>
           val splices = body match {
-            case ExternBody.StringExternBody(featureFlag, contents) => contents.args
+            case ExternBody.StringExternBody(featureFlag, contents) => contents.args.collect { case ExternSplice.Value(e) => e }
             case ExternBody.Unsupported(_) => Nil
           }
           all(splices, splice => splice.typing).check()
