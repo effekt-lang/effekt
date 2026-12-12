@@ -95,6 +95,7 @@
 %Int = type i64
 %Double = type double
 %Byte = type i8
+%Bool = type i1
 %Char = type i64
 
 ; Foreign imports
@@ -220,6 +221,83 @@ define void @eraseNegative(%Neg %value) alwaysinline {
     %boxed.1 = insertvalue %Pos undef, i64 %tag, 0
     %boxed = insertvalue %Pos %boxed.1, %Object %object, 1
     tail call void @erasePositive(%Pos %boxed)
+    ret void
+}
+
+; Sharing and erasing by representation, for type splices: `call void @"share.${T}"(${T} %value)`
+
+define void @"share.i64"(i64 %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.i64"(i64 %value) alwaysinline {
+    ret void
+}
+
+define void @"share.i32"(i32 %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.i32"(i32 %value) alwaysinline {
+    ret void
+}
+
+define void @"share.i16"(i16 %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.i16"(i16 %value) alwaysinline {
+    ret void
+}
+
+define void @"share.i8"(i8 %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.i8"(i8 %value) alwaysinline {
+    ret void
+}
+
+define void @"share.i1"(i1 %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.i1"(i1 %value) alwaysinline {
+    ret void
+}
+
+define void @"share.double"(double %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.double"(double %value) alwaysinline {
+    ret void
+}
+
+define void @"share.%Pos"(%Pos %value) alwaysinline {
+    tail call void @sharePositive(%Pos %value)
+    ret void
+}
+
+define void @"erase.%Pos"(%Pos %value) alwaysinline {
+    tail call void @erasePositive(%Pos %value)
+    ret void
+}
+
+define void @"share.%Neg"(%Neg %value) alwaysinline {
+    tail call void @shareNegative(%Neg %value)
+    ret void
+}
+
+define void @"erase.%Neg"(%Neg %value) alwaysinline {
+    tail call void @eraseNegative(%Neg %value)
+    ret void
+}
+
+; Eraser of an object whose fields need no erasing
+define void @freeObject(%Pos %value) {
+    %object = extractvalue %Pos %value, 1
+    call void @free(ptr %object)
     ret void
 }
 
@@ -989,6 +1067,19 @@ define ccc %Byte @coercePosByte(%Pos %input) {
     %unboxed = extractvalue %Pos %input, 0
     %truncated = trunc i64 %unboxed to i8
     ret i8 %truncated
+}
+
+define ccc %Pos @coerceBoolPos(%Bool %input) {
+    %extended = zext i1 %input to i64
+    %boxed1 = insertvalue %Pos zeroinitializer, i64 %extended, 0
+    %boxed2 = insertvalue %Pos %boxed1, %Object null, 1
+    ret %Pos %boxed2
+}
+
+define ccc %Bool @coercePosBool(%Pos %input) {
+    %unboxed = extractvalue %Pos %input, 0
+    %truncated = trunc i64 %unboxed to i1
+    ret i1 %truncated
 }
 
 define ccc %Pos @coerceI8Pos(i8 %input) {

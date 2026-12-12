@@ -50,6 +50,8 @@ def freeVariables(statement: Statement): ListSet[Variable] =
       freeVariables(rest) - name
     case LiteralDouble(name, value, rest) =>
       freeVariables(rest) - name
+    case LiteralBool(name, value, rest) =>
+      freeVariables(rest) - name
     case LiteralUTF8String(name, utf8, rest) =>
       freeVariables(rest) - name
     case ForeignCall(name, builtin, arguments, rest) =>

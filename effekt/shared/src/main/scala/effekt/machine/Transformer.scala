@@ -27,8 +27,9 @@ object Transformer {
     }
   }
 
-  def transform(mainSymbol: TermSymbol, mod: core.ModuleDecl)(using E: ErrorReporter): Program = {
+  def transform(mainSymbol: TermSymbol, polymorphic: core.ModuleDecl)(using E: ErrorReporter): Program = {
 
+    val mod = core.ExternSplices.specialize(polymorphic, tpe => transform(tpe)(using core.DeclarationContext(polymorphic.declarations, polymorphic.externs)).toString)
     val mainName = transform(mainSymbol)
     given BC: BlocksParamsContext = BlocksParamsContext();
     given DC: DeclarationContext = core.DeclarationContext(mod.declarations, mod.externs)
@@ -127,6 +128,7 @@ object Transformer {
     case "double"   => Some(CType.Double)
     case "float"    => Some(CType.Float)
     case "void"     => Some(CType.Void)
+    case "bool"     => Some(CType.Integer(1, false))
     case "int8_t"   => Some(CType.Integer(8, true))
     case "uint8_t"  => Some(CType.Integer(8, false))
     case "int16_t"  => Some(CType.Integer(16, true))
@@ -174,12 +176,13 @@ object Transformer {
   /** Whether `name` is a valid C identifier */
   def isCName(name: String): Boolean = name.matches("[A-Za-z_][A-Za-z0-9_]*")
 
-  def transform(body: core.ExternBody[core.Expr])(using DeclarationContext, ErrorReporter): machine.ExternBody[Variable] = body match {
+  def transform(body: core.ExternBody[core.ExternSplice])(using DeclarationContext, ErrorReporter): machine.ExternBody[ExternSplice] = body match {
     case core.ExternBody.StringExternBody(ff, Template(strings, _)) if ff.matches("c") =>
       ExternBody.StringExternBody(ff, Template(strings, Nil))
     case core.ExternBody.StringExternBody(ff, Template(strings, args)) =>
       ExternBody.StringExternBody(ff, Template(strings, args map {
-        case core.ValueVar(id, tpe) => Variable(transform(id), transformExtern(tpe))
+        case core.ExternSplice.Value(core.ValueVar(id, tpe)) => ExternSplice.Value(Variable(transform(id), transformExtern(tpe)))
+        case core.ExternSplice.TypeArg(tpe) => ExternSplice.TypeArg(transform(tpe))
         case _ => ErrorReporter.abort("In the LLVM backend, only variables are allowed in templates")
       }))
     case core.ExternBody.Unsupported(missing) =>
@@ -367,7 +370,7 @@ object Transformer {
         transform(cond).run { value =>
           transform(elseStmt).flatMap { elseStmt =>
             transform(thenStmt).map { thenStmt =>
-              Switch(value, List(0 -> Clause(List(), elseStmt), 1 -> Clause(List(), thenStmt)), None)
+              Switch(value, List(builtins.False -> Clause(List(), elseStmt), builtins.True -> Clause(List(), thenStmt)), None)
             }
           }
         }
@@ -563,9 +566,7 @@ object Transformer {
       }
 
     case core.Literal(value: Boolean, core.Type.TBoolean) =>
-      shift { k =>
-        Construct(variable, if (value) builtins.True else builtins.False, List(), k(variable))
-      }
+      shift { k => LiteralBool(variable, value, k(variable)) }
 
     case core.Literal(value: Long, core.Type.TInt) =>
       shift { k => LiteralInt(variable, value, k(variable)) }
@@ -637,6 +638,7 @@ object Transformer {
     case core.Type.TInt => Type.Int()
     case core.Type.TChar => Type.Int()
     case core.Type.TByte => Type.Byte()
+    case core.Type.TBoolean => Type.Bool()
     case core.Type.TDouble => Type.Double()
     case core.ValueType.Data(name, _) => parseExternCTpe(name).getOrElse(Positive())
     case core.ValueType.Boxed(_, _) => Negative()

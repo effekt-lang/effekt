@@ -88,6 +88,8 @@ ${indentedLines(instructions.map(show).mkString("\n"))}
       s"${localName(result)} = add ${show(operand0)}, $n"
     case Add(result, operand0, ConstantByte(n)) =>
       s"${localName(result)} = add ${show(operand0)}, $n"
+    case Add(result, operand0, ConstantBool(b)) =>
+      s"${localName(result)} = add ${show(operand0)}, $b"
     case Add(result, LocalReference(t1, n1), LocalReference(t2, n2)) =>
       assert(t1 == t2)
       s"${localName(result)} = add ${show(t1)} ${localName(n1)}, ${localName(n2)}"
@@ -121,7 +123,8 @@ ${indentedLines(instructions.map(show).mkString("\n"))}
     case Ret(operand) =>
       s"ret ${show(operand)}"
     case Switch(operand, defaultDest, dests) =>
-      def destAsFragment(dest: (Int, String)) = s"i64 ${dest._1}, label ${localName(dest._2)}";
+      val (tpe, _) = showOperand(operand)
+      def destAsFragment(dest: (Int, String)) = s"${show(tpe)} ${dest._1}, label ${localName(dest._2)}";
       s"switch ${show(operand)}, label ${localName(defaultDest)} [${spaceSeparated(dests.map(destAsFragment))}]"
     case CondBr(condition, trueDest, falseDest) =>
       s"br ${show(condition)}, label ${localName(trueDest)}, label ${localName(falseDest)}"
@@ -134,6 +137,7 @@ ${indentedLines(instructions.map(show).mkString("\n"))}
     case ConstantGlobal(name)               => (PointerType(), globalName(name))
     case ConstantInt(n)                     => (IntegerType64(), s"$n")
     case ConstantByte(n)                    => (IntegerType8(), s"$n")
+    case ConstantBool(b)                    => (IntegerType1(), s"$b")
     case ConstantDouble(n)                  => (DoubleType(), s"$n")
     case ConstantAggregateZero(tpe)         => (tpe, "zeroinitializer")
     case ConstantNull(tpe)                  => (tpe, "null")

@@ -98,7 +98,7 @@ object Transformer {
     case machine.CType.Ptr | machine.CType.Obj | machine.CType.Double | machine.CType.Float | machine.CType.Void => None
   }
 
-  def transform(body: machine.ExternBody[machine.Variable])(using ErrorReporter): String = body match {
+  def transform(body: machine.ExternBody[machine.ExternSplice])(using ErrorReporter): String = body match {
     case machine.ExternBody.StringExternBody(_, contents) =>
       "; declaration extern\n    " ++ transform(contents)
     case machine.ExternBody.Unsupported(missing) =>
@@ -108,8 +108,9 @@ object Transformer {
         |""".stripMargin
     }
 
-  def transform(template: Template[machine.Variable]): String = "; variable\n    " ++ template.fill {
-    case machine.Variable(name, tpe) => PrettyPrinter.localName(name)
+  def transform(template: Template[machine.ExternSplice]): String = "; variable\n    " ++ template.fill {
+    case machine.ExternSplice.Value(machine.Variable(name, tpe)) => PrettyPrinter.localName(name)
+    case machine.ExternSplice.TypeArg(tpe) => PrettyPrinter.show(transform(tpe))
   }
 
   def transform(definition: machine.Definition)(using ModuleContext): Unit = definition match {
@@ -150,18 +151,24 @@ object Transformer {
         val freeInClauses = ListSet.from(clauses.flatMap(freeVariables)) ++ default.map(freeVariables).getOrElse(ListSet.empty)
         shareValues(List(value), freeInClauses)
 
-        val tagName = freshName("tag")
-        val objectName = freshName("fields")
-        emit(ExtractValue(tagName, transform(value), 0))
-        emit(ExtractValue(objectName, transform(value), 1))
+        // a `Bool` is its own tag (in range by its type) and has no fields
+        val (tag, fields) = value.tpe match {
+          case machine.Type.Bool() => (transform(value), None)
+          case _ =>
+            val tagName = freshName("tag")
+            val objectName = freshName("fields")
+            emit(ExtractValue(tagName, transform(value), 0))
+            emit(ExtractValue(objectName, transform(value), 1))
 
-        // Assumption: no default ~> the clauses cover every tag the scrutinee can have
-        // In debug mode, the default checks this, so we cannot let LLVM assume it
-        if (default.isEmpty && !MC.debug) {
-          val cmpName = freshName("tagInRange")
-          val numTags = clauses.iterator.map(_._1).max + 1 // TODO: carry this on the switch / data type?
-          emit(Icmp(cmpName, "ult", IntegerType64(), LocalReference(IntegerType64(), tagName), ConstantInt(numTags)))
-          emit(Call("_", Ccc(), VoidType(), assume, List(LocalReference(IntegerType1(), cmpName))))
+            // Assumption: no default ~> the clauses cover every tag the scrutinee can have
+            // In debug mode, the default checks this, so we cannot let LLVM assume it
+            if (default.isEmpty && !MC.debug) {
+              val cmpName = freshName("tagInRange")
+              val numTags = clauses.iterator.map(_._1).max + 1 // TODO: carry this on the switch / data type?
+              emit(Icmp(cmpName, "ult", IntegerType64(), LocalReference(IntegerType64(), tagName), ConstantInt(numTags)))
+              emit(Call("_", Ccc(), VoidType(), assume, List(LocalReference(IntegerType1(), cmpName))))
+            }
+            (LocalReference(IntegerType64(), tagName), Some(LocalReference(objectType, objectName)))
         }
 
         val stack = getStack()
@@ -171,7 +178,10 @@ object Transformer {
           BC.stack = stack
           BC.stackPointer = stackPointer
 
-          consumeObject(LocalReference(objectType, objectName), clause.parameters, freeVariables(clause.body));
+          fields match {
+            case Some(fields) => consumeObject(fields, clause.parameters, freeVariables(clause.body))
+            case None => assert(clause.parameters.isEmpty, "A `Bool` has no fields")
+          }
           eraseValues(freeInClauses.toList, freeVariables(clause));
           if (isDefault) eraseValue(value)
 
@@ -200,7 +210,13 @@ object Transformer {
           case (tag, clause) => (tag, labelClause(clause, isDefault = false))
         }
 
-        Switch(LocalReference(IntegerType64(), tagName), defaultLabel, labels)
+        // a `Bool` branches with `br`, as LLVM does on an `i1`
+        value.tpe match {
+          case machine.Type.Bool() =>
+            def destination(b: Int) = labels.collectFirst { case (`b`, label) => label }.getOrElse(defaultLabel)
+            CondBr(tag, destination(machine.builtins.True), destination(machine.builtins.False))
+          case _ => Switch(tag, defaultLabel, labels)
+        }
 
       case machine.New(variable, clauses, rest) =>
         val closureEnvironment = freeVariables(clauses).toList;
@@ -394,6 +410,11 @@ object Transformer {
         emit(Add(name, ConstantByte(n), ConstantByte(0)));
         transform(rest)
 
+      case machine.LiteralBool(machine.Variable(name, _), b, rest) =>
+        emit(Comment(s"literalBool $name, b=$b"))
+        emit(Add(name, ConstantBool(b), ConstantBool(false)));
+        transform(rest)
+
       case machine.LiteralDouble(machine.Variable(name, _), x, rest) =>
         emit(Comment(s"literalDouble $name, x=$x"))
         emit(FAdd(name, ConstantDouble(x), ConstantDouble(0)));
@@ -461,6 +482,8 @@ object Transformer {
               case (machine.Type.Positive(), machine.Type.Int()) => "coercePosInt"
               case (machine.Type.Byte(), machine.Type.Positive()) => "coerceBytePos"
               case (machine.Type.Positive(), machine.Type.Byte()) => "coercePosByte"
+              case (machine.Type.Bool(), machine.Type.Positive()) => "coerceBoolPos"
+              case (machine.Type.Positive(), machine.Type.Bool()) => "coercePosBool"
               case (machine.Type.Double(), machine.Type.Positive()) => "coerceDoublePos"
               case (machine.Type.Positive(), machine.Type.Double()) => "coercePosDouble"
               case (machine.Type.CTpe(tpe), machine.Type.Positive()) => coerceCTpePos(tpe)
@@ -498,6 +521,7 @@ object Transformer {
     case machine.CType.Ptr => "coercePtrPos"
     case machine.CType.Obj => "coerceObjPos"
     case machine.CType.Integer(64, _) => "coerceIntPos"
+    case machine.CType.Integer(1, _) => "coerceBoolPos"
     case machine.CType.Integer(bits, signed) => s"coerce${if (signed) "I" else "U"}${bits}Pos"
     case machine.CType.Double => "coerceDoublePos"
     case machine.CType.Float => "coerceFloatPos"
@@ -508,6 +532,7 @@ object Transformer {
     case machine.CType.Ptr => "coercePosPtr"
     case machine.CType.Obj => "coercePosObj"
     case machine.CType.Integer(64, _) => "coercePosInt"
+    case machine.CType.Integer(1, _) => "coercePosBool"
     case machine.CType.Integer(bits, signed) => s"coercePos${if (signed) "I" else "U"}${bits}"
     case machine.CType.Double => "coercePosDouble"
     case machine.CType.Float => "coercePosFloat"
@@ -538,6 +563,7 @@ object Transformer {
   def transform(tpe: machine.CType): Type = tpe match {
     case machine.CType.Ptr => PointerType()
     case machine.CType.Obj => CObjectType
+    case machine.CType.Integer(1, _) => IntegerType1()
     case machine.CType.Integer(8, _) => IntegerType8()
     case machine.CType.Integer(16, _) => IntegerType16()
     case machine.CType.Integer(32, _) => IntegerType32()
@@ -555,6 +581,7 @@ object Transformer {
       case machine.Type.Stack()        => resumptionType
       case machine.Type.Int()          => IntegerType64()
       case machine.Type.Byte()         => IntegerType8()
+      case machine.Type.Bool()         => IntegerType1()
       case machine.Type.Double()       => DoubleType()
       case machine.Type.Reference(tpe) => referenceType
       case machine.Type.CTpe(ctpe)     => transform(ctpe)
@@ -574,6 +601,7 @@ object Transformer {
       case machine.Type.Stack() => 8
       case machine.Type.Int() => 8
       case machine.Type.Byte() => 8 // rounded up to full word
+      case machine.Type.Bool() => 8 // rounded up to full word
       case machine.Type.Double() => 8
       case machine.Type.Reference(_) => 16
       case CT@machine.Type.CTpe(_) => typeSize(CT)

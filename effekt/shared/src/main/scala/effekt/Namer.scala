@@ -377,7 +377,10 @@ object Namer extends Phase[Parsed, NameResolved] {
         Context.bindValues(sym.vparams)
         Context.bindBlocks(sym.bparams)
         bodies.foreach {
-          case source.ExternBody.StringExternBody(ff, body, span) => body.args.foreach(resolve)
+          case source.ExternBody.StringExternBody(ff, body, span) => body.args.foreach {
+            case source.ExternSplice.Value(arg) => resolve(arg)
+            case source.ExternSplice.TypeArg(tpe) => resolveValueType(tpe)
+          }
           case source.ExternBody.EffektExternBody(ff, body, span) => resolve(body)
           case u: source.ExternBody.Unsupported => u
         }

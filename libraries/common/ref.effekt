@@ -10,7 +10,7 @@ extern js """
 """
 
 extern llvm """
-define void @c_ref_erase_field(%Pos %ref) {
+define void @"ref_erase.%Pos"(%Pos %ref) {
   %object = extractvalue %Pos %ref, 1
   %fieldPointer = getelementptr %Header, ptr %object, i64 1
   %field = load %Pos, ptr %fieldPointer, align 8
@@ -18,6 +18,22 @@ define void @c_ref_erase_field(%Pos %ref) {
   musttail call void @erasePositive(%Pos %field)
   ret void
 }
+
+; a %Neg field is erased like a %Pos field (see `eraseNegative`)
+@"ref_erase.%Neg" = alias void (%Pos), ptr @"ref_erase.%Pos"
+@"ref_erase.i64" = alias void (%Pos), ptr @freeObject
+@"ref_erase.i32" = alias void (%Pos), ptr @freeObject
+@"ref_erase.i16" = alias void (%Pos), ptr @freeObject
+@"ref_erase.i8" = alias void (%Pos), ptr @freeObject
+@"ref_erase.i1" = alias void (%Pos), ptr @freeObject
+@"ref_erase.double" = alias void (%Pos), ptr @freeObject
+"""
+
+extern chez """
+(define-syntax ref-allocate (syntax-rules (Double) [(_ Double) (make-flvector 1 0.0)] [(_ T) (box #f)]))
+(define-syntax ref-make (syntax-rules (Double) [(_ Double x) (make-flvector 1 x)] [(_ T x) (box x)]))
+(define-syntax ref-get (syntax-rules (Double) [(_ Double r) (flvector-ref r 0)] [(_ T r) (unbox r)]))
+(define-syntax ref-set (syntax-rules (Double) [(_ Double r x) (flvector-set! r 0 x)] [(_ T r x) (set-box! r x)]))
 """
 
 /// Global, mutable references
@@ -32,24 +48,24 @@ extern type Ref[T] =
  *   +--[ Header ]--------------+------------+
  *   | ReferenceCount  | Eraser | Field      |
  *   +--------------------------+------------+
+ *
+ *  The field is stored in the representation of `T`, e.g. `i64` for `Ref[Int]`.
  */
 
 /// Allocates a new reference, keeping its value _undefined_.
 /// Prefer using `ref` constructor instead to ensure that the value is defined.
 extern def unsafeAllocate[T]() at global: Ref[T] =
   js "{ value: undefined }"
-  chez "(box #f)"
+  chez "(ref-allocate ${T})"
   llvm """
-    ; sizeof Header + sizeof Pos = 32
-    %ref = tail call noalias ptr @calloc(i64 noundef 32, i64 1)
+    %fieldEnd = getelementptr ${T}, ptr null, i64 1
+    %fieldSize = ptrtoint ptr %fieldEnd to i64
+    %size = add i64 %fieldSize, 16
+    %ref = tail call noalias ptr @calloc(i64 noundef %size, i64 1)
     %refEraser = getelementptr ptr, ptr %ref, i64 1
-    %fieldTag = getelementptr ptr, ptr %ref, i64 2
-    %fieldData_pointer = getelementptr ptr, ptr %ref, i64 3
 
     store i64 0, ptr %ref, align 8
-    store ptr @c_ref_erase_field, ptr %refEraser, align 8
-    store i64 0, ptr %fieldTag, align 8
-    store ptr null, ptr %fieldData_pointer, align 8
+    store ptr @"ref_erase.${T}", ptr %refEraser, align 8
 
     %refWrap = insertvalue %Pos { i64 0, ptr poison }, ptr %ref, 1
     ret %Pos %refWrap
@@ -58,18 +74,18 @@ extern def unsafeAllocate[T]() at global: Ref[T] =
 /// Creates a new reference with the initial value `init`.
 extern def ref[T](init: T) at global: Ref[T] =
   js "{ value: ${init} }"
-  chez "(box ${init})"
+  chez "(ref-make ${T} ${init})"
   llvm """
-    %initTag = extractvalue %Pos ${init}, 0
-    %initObject_pointer = extractvalue %Pos ${init}, 1
-    ; sizeof Header + sizeof Pos = 32
-    %ref = tail call noalias ptr @malloc(i64 noundef 32)
+    %fieldEnd = getelementptr ${T}, ptr null, i64 1
+    %fieldSize = ptrtoint ptr %fieldEnd to i64
+    %size = add i64 %fieldSize, 16
+    %ref = tail call noalias ptr @malloc(i64 noundef %size)
     %refEraser = getelementptr ptr, ptr %ref, i64 1
     %refField = getelementptr ptr, ptr %ref, i64 2
 
     store i64 0, ptr %ref, align 8
-    store ptr @c_ref_erase_field, ptr %refEraser, align 8
-    store %Pos ${init}, ptr %refField, align 8
+    store ptr @"ref_erase.${T}", ptr %refEraser, align 8
+    store ${T} ${init}, ptr %refField
 
     %refWrap = insertvalue %Pos { i64 0, ptr poison }, ptr %ref, 1
 
@@ -79,30 +95,30 @@ extern def ref[T](init: T) at global: Ref[T] =
 /// Gets the referenced element of the `ref` in constant time.
 extern def get[T](ref: Ref[T]) at global: T =
   js "${ref}.value"
-  chez "(unbox ${ref})"
+  chez "(ref-get ${T} ${ref})"
 llvm """
     %ref_pointer = extractvalue %Pos ${ref}, 1
     %refField_pointer = getelementptr inbounds ptr, ptr %ref_pointer, i64 2
-    %refField = load %Pos, ptr %refField_pointer, align 8
+    %refField = load ${T}, ptr %refField_pointer
 
-    tail call void @sharePositive(%Pos %refField)
+    tail call void @"share.${T}"(${T} %refField)
     tail call void @erasePositive(%Pos ${ref})
 
-    ret %Pos %refField
+    ret ${T} %refField
   """
 
 /// Sets the referenced element of the `ref` to `value` in constant time.
 extern def set[T](ref: Ref[T], value: T) at global: Unit =
   js "ref$set(${ref}, ${value})"
-  chez "(set-box! ${ref} ${value})"
+  chez "(ref-set ${T} ${ref} ${value})"
   llvm """
     %refField_pointer = extractvalue %Pos ${ref}, 1
 
     %field_pointer = getelementptr ptr, ptr %refField_pointer, i64 2
-    %field = load %Pos, ptr %field_pointer, align 8
+    %field = load ${T}, ptr %field_pointer
 
-    tail call void @erasePositive(%Pos %field)
-    store %Pos ${value}, ptr %field_pointer
+    tail call void @"erase.${T}"(${T} %field)
+    store ${T} ${value}, ptr %field_pointer
     tail call void @erasePositive(%Pos ${ref})
 
     ret %Pos zeroinitializer
