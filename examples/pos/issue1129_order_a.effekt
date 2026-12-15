@@ -8,7 +8,7 @@ def each[T](arr: Array[T]) { action: T => Unit }: Unit = ()
 
 def epp[L](ls: List[SomeLocation], here: Location[L]): Unit =
   ls.each {
-    case Exists(l) and eq(l, here) => ()
+    case Exists[K](l) and eq(l, here) => ()
     case _ => ()
   }
 

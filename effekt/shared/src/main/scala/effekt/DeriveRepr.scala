@@ -149,14 +149,15 @@ object DeriveRepr {
 
   private def matching(scrutinee: Term)(clauses: List[source.MatchClause])(using span: Span): Term = source.Match(List(scrutinee), clauses, None, span)
 
-  // case C(x, ...) => body(x, ...), binding the fields by their names, except that none may shadow `repr`, the one name
-  // the body looks up in the module
+  // case C[E, ...](x, ...) => body(x, ...), binding the existentials and the fields by their names, except that no field
+  // may shadow `repr`, the one name the body looks up in the module
   private def caseOf(c: Constructor)(body: List[Term] => Term)(using span: Span, C: Context): source.MatchClause = {
     val names = c.fields.map(_.name.name)
     def fresh = Iterator.from(0).map { i => s"repr${i}" }.find { n => !names.contains(n) }.get
     val binders = names.map { n => if (n == "repr") fresh else n }
+    val existentials = c.tparams.drop(c.tpe.tparams.size).map { p => IdDef(Nil, p.name.name, span) }
 
-    source.MatchClause(source.TagPattern(constructorRef(c), binders.map { x => source.AnyPattern(IdDef(Nil, x, span), span) }, span), Nil,
+    source.MatchClause(source.TagPattern(constructorRef(c), existentials, binders.map { x => source.AnyPattern(IdDef(Nil, x, span), span) }, span), Nil,
       returning(body(binders.map(variable))), span)
   }
 

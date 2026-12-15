@@ -450,8 +450,6 @@ object Typer extends Phase[NameResolved, Typechecked] {
           }
           val existentials = existentialParams.map(ValueTypeRef.apply)
 
-          Context.annotateTypeParameters(d, existentialParams)
-
           // the captures of this clause's capabilities, in the order the declared effects are passed
           def freshCparamsForEffects() = declared.effects.toList.map { tpe => CaptureParam(tpe.name) }
 
@@ -646,7 +644,7 @@ object Typer extends Phase[NameResolved, Typechecked] {
     case p @ source.LiteralPattern(lit, _) =>
       Context.requireSubtype(sc, lit.tpe, ErrorContext.PatternMatch(sc, lit.tpe, p))
       Map.empty
-    case p @ source.TagPattern(id, patterns, _) =>
+    case p @ source.TagPattern(id, tparams, patterns, _) =>
 
       // symbol of the constructor we match against
       val sym: Constructor = p.definition
@@ -656,12 +654,20 @@ object Typer extends Phase[NameResolved, Typechecked] {
 
       // create fresh unification variables
       val freshUniversals   = universals.map { t => Context.freshTypeVar(t, pattern) }
-      // create fresh **bound** variables
-      val freshExistentials = existentials.map { t => TypeVar.TypeParam(t.name, t.decl) }
 
-      Context.annotateTypeParameters(p, freshExistentials)
+      if (tparams.size != existentials.size) {
+        if (existentials.isEmpty)
+          Context.abort(pretty"Constructor ${sym.name} does not have existential type parameters, but the pattern binds ${tparams.size}.")
+        else {
+          val expected = existentials.map(t => util.show(t)).mkString("[", ", ", "]")
+          Context.abort(pretty"Pattern needs to bind the existential type parameters ${expected} of constructor ${sym.name}, but it binds ${tparams.size}.")
+        }
+      }
 
-      val targs = (freshUniversals ++ freshExistentials).map { t => ValueTypeRef(t) }
+      // the existentials are **bound** by the pattern
+      val boundExistentials = tparams.map { tparam => tparam.symbol.asTypeParam }
+
+      val targs = (freshUniversals ++ boundExistentials).map { t => ValueTypeRef(t) }
 
       // (4) Compute blocktype of this constructor with rigid type vars
       // i.e. Cons : `(?t1, List[?t1]) => List[?t1]`
@@ -1011,6 +1017,11 @@ object Typer extends Phase[NameResolved, Typechecked] {
 
       // (2) Check wellformedness (that type, value, block params and args align)
       assertArgsParamsAlign(name = None, Aligned(tparams, tps), Aligned(vparams, vps), Aligned(bparams, bps.map(_.tpe)))
+
+      if (tparams.isEmpty && tps.nonEmpty) {
+        val missing = tps.map(t => util.show(t)).mkString("[", ", ", "]")
+        Context.abort(pretty"Block argument needs to bind the type parameters ${missing}.")
+      }
 
       // (3) Substitute type parameters
       val typeParams = tparams.map { p => p.symbol.asTypeParam }
@@ -2044,9 +2055,6 @@ trait TyperOps extends ContextOps { self: Context =>
   private[typer] def annotateInferredEffects(t: Tree, e: Effects) =
     annotations.update(Annotations.InferredEffect, t, e)
 
-  private[typer] def annotateTypeParameters(t: source.TagPattern | source.OpClause, tparams: List[TypeVar]): Unit =
-    annotations.update(Annotations.TypeParameters, t, tparams)
-
   private[typer] def annotateTypeArgs(call: source.CallLike, targs: List[symbols.ValueType]): Unit = {
     // apply what we know before saving
     annotations.update(Annotations.TypeArguments, call, targs map this.unification)
@@ -2094,7 +2102,6 @@ trait TyperOps extends ContextOps { self: Context =>
     annotations.updateAndCommit(Annotations.BlockType) { case (t, tpe) => subst.substitute(tpe) }
     annotations.updateAndCommit(Annotations.Captures) { case (t, capt) => subst.substitute(capt) }
     annotations.updateAndCommit(Annotations.ShouldCoerce) { case (t, coercion) => coercion }
-    annotations.updateAndCommit(Annotations.TypeParameters) { case (t, tparams) => tparams }
 
     // Update and write out all inferred types and captures for LSP support
     // This info is currently also used by Transformer!

@@ -11,7 +11,7 @@ def typeTag[X](){ ?typeTag: => TypeTag[X] }: TypeTag[List[X]] = List[List[X], X]
 def showType[X](t: TypeTag[X]): String = t match {
   case Int() => "Int"
   case String() => "String"
-  case List(els) => s"List[${showType(els)}]"
+  case List[E](els) => s"List[${showType(els)}]"
 }
 
 def main() = {
