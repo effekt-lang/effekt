@@ -587,6 +587,7 @@ class ParserTests extends munit.FunSuite {
           MatchClause(
             TagPattern(
               IdRef(List("effekt"),"Tuple2",Span(source,pos(0),pos(5),Synthesized)),
+              Nil,
               List(AnyPattern(IdDef("left", Span(source,pos(1),pos(2))), Span(source,pos(1),pos(2))),
                 AnyPattern(IdDef("right",Span(source,pos(3),pos(4))), Span(source,pos(3),pos(4)))),
               Span(source,pos(0),pos(5))
@@ -621,6 +622,7 @@ class ParserTests extends munit.FunSuite {
           MatchClause(
             TagPattern(
               IdRef(List("effekt"), "Tuple2", Span(source, pos(0), pos(5), Synthesized)),
+              Nil,
               List(
                 AnyPattern(IdDef("left", Span(source, pos(1), pos(2))), Span(source, pos(1), pos(2))),
                 AnyPattern(IdDef("right", Span(source, pos(3), pos(4))), Span(source, pos(3), pos(4)))
@@ -701,9 +703,11 @@ class ParserTests extends munit.FunSuite {
       assertEquals(
         parseMatchPattern(source.content),
         TagPattern(IdRef(List("effekt"), "Tuple2", Span(source, pos(0), pos.last, Synthesized)),
+          Nil,
           List(AnyPattern(IdDef("left", Span(source, pos(1), pos(2))), Span(source, pos(1), pos(2))),
             TagPattern(
               IdRef(List(), "Cons", Span(source, pos(3), pos(4))),
+              Nil,
               List(AnyPattern(IdDef("x", Span(source, pos(5), pos(6))), Span(source, pos(5), pos(6))),
                 AnyPattern(IdDef("right", Span(source, pos(7), pos(8))), Span(source, pos(7), pos(8)))),
               Span(source, pos(3), pos(9))
@@ -712,6 +716,17 @@ class ParserTests extends munit.FunSuite {
         )
       )
     }
+  }
+
+  test("Pattern matching with existential type parameters") {
+    parseMatchPattern("Wrap[A](x)")
+    parseMatchPattern("Pair[A, B](x, y)")
+    parseMatchPattern("dynamic::Wrap[A](x)")
+    parseMatchPattern("(Wrap[A](x), Wrap[B](_))")
+
+    intercept[Throwable] { parseMatchPattern("Wrap[A]") }
+    intercept[Throwable] { parseMatchPattern("Wrap[](x)") }
+    intercept[Throwable] { parseMatchPattern("Wrap[List[A]](x)") }
   }
 
   test("Block arguments") {

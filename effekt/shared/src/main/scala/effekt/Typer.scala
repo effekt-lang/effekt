@@ -646,7 +646,7 @@ object Typer extends Phase[NameResolved, Typechecked] {
     case p @ source.LiteralPattern(lit, _) =>
       Context.requireSubtype(sc, lit.tpe, ErrorContext.PatternMatch(sc, lit.tpe, p))
       Map.empty
-    case p @ source.TagPattern(id, patterns, _) =>
+    case p @ source.TagPattern(id, tparams, patterns, _) =>
 
       // symbol of the constructor we match against
       val sym: Constructor = p.definition
@@ -656,12 +656,22 @@ object Typer extends Phase[NameResolved, Typechecked] {
 
       // create fresh unification variables
       val freshUniversals   = universals.map { t => Context.freshTypeVar(t, pattern) }
-      // create fresh **bound** variables
-      val freshExistentials = existentials.map { t => TypeVar.TypeParam(t.name, t.decl) }
 
-      Context.annotateTypeParameters(p, freshExistentials)
+      if (tparams.size != existentials.size) {
+        if (existentials.isEmpty)
+          Context.abort(pretty"Constructor ${sym.name} does not have existential type parameters, but the pattern binds ${tparams.size}.")
+        else {
+          val expected = existentials.map(t => util.show(t)).mkString("[", ", ", "]")
+          Context.abort(pretty"Pattern needs to bind the existential type parameters ${expected} of constructor ${sym.name}, but it binds ${tparams.size}.")
+        }
+      }
 
-      val targs = (freshUniversals ++ freshExistentials).map { t => ValueTypeRef(t) }
+      // the existentials are **bound** by the pattern
+      val boundExistentials = tparams.map { tparam => tparam.symbol.asTypeParam }
+
+      Context.annotateTypeParameters(p, boundExistentials)
+
+      val targs = (freshUniversals ++ boundExistentials).map { t => ValueTypeRef(t) }
 
       // (4) Compute blocktype of this constructor with rigid type vars
       // i.e. Cons : `(?t1, List[?t1]) => List[?t1]`
@@ -1011,6 +1021,11 @@ object Typer extends Phase[NameResolved, Typechecked] {
 
       // (2) Check wellformedness (that type, value, block params and args align)
       assertArgsParamsAlign(name = None, Aligned(tparams, tps), Aligned(vparams, vps), Aligned(bparams, bps.map(_.tpe)))
+
+      if (tparams.isEmpty && tps.nonEmpty) {
+        val missing = tps.map(t => util.show(t)).mkString("[", ", ", "]")
+        Context.abort(pretty"Block argument needs to bind the type parameters ${missing}.")
+      }
 
       // (3) Substitute type parameters
       val typeParams = tparams.map { p => p.symbol.asTypeParam }

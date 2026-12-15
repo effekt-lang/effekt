@@ -645,7 +645,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
 
     def boundInPattern(p: source.MatchPattern): List[core.ValueParam] = p match {
       case p @ source.AnyPattern(id, _) => List(ValueParam(p.symbol))
-      case source.TagPattern(id, patterns, _) => patterns.flatMap(boundInPattern)
+      case source.TagPattern(id, _, patterns, _) => patterns.flatMap(boundInPattern)
       case _: source.LiteralPattern | _: source.IgnorePattern => Nil
       case source.MultiPattern(patterns, _) => patterns.flatMap(boundInPattern)
     }
@@ -655,7 +655,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
     }
     def boundTypesInPattern(p: source.MatchPattern): List[Id] = p match {
       case source.AnyPattern(id, _) => List()
-      case p @ source.TagPattern(id, patterns, _) => Context.annotation(Annotations.TypeParameters, p) ++ patterns.flatMap(boundTypesInPattern)
+      case p @ source.TagPattern(id, _, patterns, _) => Context.annotation(Annotations.TypeParameters, p) ++ patterns.flatMap(boundTypesInPattern)
       case _: source.LiteralPattern | _: source.IgnorePattern => Nil
       case source.MultiPattern(patterns, _) => patterns.flatMap(boundTypesInPattern)
     }
@@ -687,7 +687,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
     def transformPattern(p: source.MatchPattern): Pattern = p match {
       case source.AnyPattern(id, _) =>
         Pattern.Any(id.symbol)
-      case p @ source.TagPattern(id, patterns, _) =>
+      case p @ source.TagPattern(id, _, patterns, _) =>
         val tparams = Context.annotation(Annotations.TypeParameters, p)
 
         val allVariants: List[Id] = id.symbol match {
