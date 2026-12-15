@@ -70,11 +70,11 @@ def solveEasy(regions: List[Region]): Int =
 
 def generate(n: Int): String = stringBuffer {
   with minstd(42)
-  each(0, 6) { shape =>
+  repeat(6) { shape =>
     do write(show(shape))
     do write(":\n")
-    each(0, 3) { row =>
-      each(0, 3) { column =>
+    repeat(3) { row =>
+      repeat(3) { column =>
         if ((row == 1 && column == 1) || randomInt(0, 2) != 0) { do write("#") } else { do write(".") }
       }
       do write("\n")

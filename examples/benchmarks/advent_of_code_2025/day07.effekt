@@ -39,7 +39,7 @@ def solveEasy(position: Position, grid: Array[Array[Field]]): Int = {
 
   grid.foreach { splitters =>
     val next = array(beams.size, false)
-    each(0, next.size) { i =>
+    repeat(next.size) { i =>
       if (beams.get(i) && not(splitters.get(i))) {
         next.set(i, true)
       }
@@ -61,7 +61,7 @@ def solveHard(position: Position, grid: Array[Array[Field]]): Int = {
 
   grid.foreach { splitters =>
     val next = array(beams.size, 0)
-    each(0, next.size) { i =>
+    repeat(next.size) { i =>
       if (splitters.get(i)) {
         next.add(i - 1, beams.get(i))
         next.add(i + 1, beams.get(i))
@@ -78,10 +78,10 @@ def solveHard(position: Position, grid: Array[Array[Field]]): Int = {
 def generate(n: Int): String = stringBuffer {
   with minstd(42)
   val width = n
-  each(0, width) { i => if (i == width / 2) { do write("S") } else { do write(".") } }
+  repeat(width) { i => if (i == width / 2) { do write("S") } else { do write(".") } }
   do write("\n")
   each(1, n) { row =>
-    each(0, width) { i =>
+    repeat(width) { i =>
       if (row.mod(2) == 0 && i > 0 && i < width - 1 && randomInt(0, 2) == 0) {
         do write("^")
       } else {

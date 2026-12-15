@@ -44,20 +44,29 @@ def isEmpty[A](heap: Heap[A]): Bool = heap match {
 }
 
 /// Merge two heaps.
+/// Among elements with the same weight, those of the first heap come first.
 ///
 /// O(1)
 def meld[A](heap1: Heap[A], heap2: Heap[A]): Heap[A] = (heap1, heap2) match {
   case (internal::Empty(), heap2) => heap2
   case (heap1, internal::Empty()) => heap1
   case (internal::Node(x1, w1, subheaps1), internal::Node(x2, w2, subheaps2)) =>
-    if (w1 < w2) {
+    if (w1 <= w2) {
       internal::Node(x1, w1, Cons(heap2, subheaps1))
     } else {
       internal::Node(x2, w2, Cons(heap1, subheaps2))
     }
 }
 
+/// Merge two heaps.
+/// Among elements with the same weight, those of the first heap come first.
+///
+/// O(1)
+def infixPlusPlus[A](heap1: Heap[A], heap2: Heap[A]): Heap[A] =
+  meld(heap1, heap2)
+
 /// Insert a value with the given weight.
+/// Among elements with the same weight, the one inserted last comes first.
 ///
 /// O(1)
 def insert[A](heap: Heap[A], value: A, weight: Double): Heap[A] =
@@ -83,7 +92,7 @@ def extract[A](heap: Heap[A]): Option[(Weighted[A], Heap[A])] = heap match {
 }
 
 /// Insert the given value and remove the element with the smallest weight.
-/// Returns the given value and the unchanged heap if its weight is not larger than all others.
+/// Returns the given value and the unchanged heap if its weight is not larger than any other.
 ///
 /// O(log n) amortized
 def exchange[A](heap: Heap[A], value: A, weight: Double): (Weighted[A], Heap[A]) = heap match {
@@ -109,7 +118,7 @@ def each[A](heap: Heap[A]): Unit / emit[Weighted[A]] = extract(heap) match {
 /// Collect all emitted elements into a heap.
 ///
 /// O(n)
-def collectHeap[A] { stream: () => Unit / emit[Weighted[A]] }: Heap[A] = {
+def collect[A] { stream: () => Unit / emit[Weighted[A]] }: Heap[A] = {
   var heap: Heap[A] = empty()
   try {
     stream()

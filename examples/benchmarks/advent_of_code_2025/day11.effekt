@@ -78,7 +78,7 @@ def generate(n: Int): String = stringBuffer {
     else if (i == size - 1) { "out" }
     else { fresh() }
   }
-  each(0, size - 1) { i =>
+  repeat(size - 1) { i =>
     do write(names.get(i))
     do write(":")
     val window = min(8, size - 1 - i)
