@@ -1388,6 +1388,54 @@ class ParserTests extends munit.FunSuite {
     assertEquals(recDef.span, span)
   }
 
+  test("Actor definition parses with correct span") {
+    val (source, span) =
+      raw"""actor A / {} = {}
+           |↑               ↑
+           |""".sourceAndSpan
+
+    assertEquals(parseToplevel(source.content).span, span)
+  }
+
+  test("Actor definition") {
+    val d = parseToplevel(
+      """actor Counter[T] / { emit[T], Log } = {
+        |  var count = 0
+        |  val step: Int = 1
+        |  def inc(): Unit / emit[T] = count = count + step
+        |  init { println("start") }
+        |}""".stripMargin)
+    d match {
+      case ActorDef(id, tps, Effects(effs, _), members, init, _, _) =>
+        assertEquals(id.name, "Counter")
+        assertEquals(tps.unspan.map(_.name), List("T"))
+        assertEquals(effs.size, 2)
+        assertEquals(members.map(_.getClass.getSimpleName), List("VarDef", "ValDef", "FunDef"))
+        assert(init.unspan.isDefined)
+      case other => fail(s"Expected ActorDef but got $other")
+    }
+  }
+
+  test("Actor definition: init anywhere, ';' separators, no effects, no init") {
+    parseToplevel("actor A = { init { () }; val x = 1; def f() = x }")
+    parseToplevel("actor B = { var x in global = 0 }")
+    parseStmts("{ actor A = {}; () }")
+    parseToplevel("actor C = {}") match {
+      case ActorDef(_, _, Effects(Nil, _), Nil, init, _, _) => assert(init.unspan.isEmpty)
+      case other => fail(s"Expected empty ActorDef but got $other")
+    }
+  }
+
+  test("Actor definition errors") {
+    assert(intercept[Throwable] { parseToplevel("actor A = { init { () } init { () } }") }.getMessage.contains("at most one init block"))
+    assert(intercept[Throwable] { parseToplevel("actor A = { type T = Int }") }.getMessage.contains("Expected val, var, def or init"))
+    intercept[Throwable] { parseToplevel("actor A = { actor B = {} }") }
+  }
+
+  test("init is still an identifier") {
+    parseDefinition("def f(init: Int) = init")
+  }
+
   test("Type alias definition parses with correct span") {
     val (source, span) =
       raw"""type Matrix[T] = List[List[T]]

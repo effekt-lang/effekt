@@ -510,7 +510,7 @@ class Parser(tokens: Seq[Token], source: Source) {
     someSep(ident, `/`).mkString("/") `labelled` "module name"
 
   def isToplevel: Boolean = peek.kind match {
-    case `val` | `def` | `type` | `effect` | `namespace` | `interface` | `type` | `record` | `var` | `include` | `extern` => true
+    case `val` | `def` | `type` | `effect` | `namespace` | `interface` | `type` | `record` | `var` | `include` | `extern` | `actor` => true
     case _ => false
   }
 
@@ -526,6 +526,7 @@ class Parser(tokens: Seq[Token], source: Source) {
         case `interface` => interfaceDef(info)
         case `type`      => typeOrAliasDef(info)
         case `record`    => recordDef(info)
+        case `actor`     => actorDef(info)
         case `effect`    => effectOrOperationDef(info)
         case `namespace` => namespaceDef(info)
         case `var`       => varDef(info)
@@ -639,6 +640,27 @@ class Parser(tokens: Seq[Token], source: Source) {
 
   def recordDef(info: Info): Def =
     RecordDef(`record` ~> idDef(), maybeTypeParams(), valueParams(), info, span())
+
+  def actorDef(info: Info): Def =
+    val id ~ tps ~ effs = (`actor` ~> idDef()) ~ maybeTypeParams() ~ maybeEffects()
+    val start = pos()
+    val (members, inits) = (`=` ~> braces { manyUntil({ actorMember() <~ semi() }, `}`) }).partitionMap(identity)
+    val init = inits match {
+      case Nil => Maybe.None(Span(source, start, start, Synthesized))
+      case body :: Nil => Maybe.Some(body, body.span)
+      case _ => fail("An actor can have at most one init block")
+    }
+    ActorDef(id, tps, effs, members, init, info, span())
+
+  private def actorMember(): Either[Def, Stmt] =
+    documented: info =>
+      peek.kind match {
+        case `val`  => Left(valDef(info))
+        case `var`  => Left(varDef(info))
+        case `def`  => Left(defDef(info))
+        case `init` => Right(`init` ~> BlockStmt(braces { stmts(inBraces = true) }, span()))
+        case _      => fail("Expected val, var, def or init in actor body")
+      }
 
   def constructor(): Constructor =
     documented: info =>

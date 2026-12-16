@@ -144,6 +144,7 @@ object Namer extends Phase[Parsed, NameResolved] {
       Context.requireNotToplevel("Mutable variable in a region")
 
     case d: source.ActorDef =>
+      Context.requireToplevel("Actor")
       Context.abort("Actors are not supported yet")
 
     case source.NamespaceDef(id, definitions, doc, span) =>
