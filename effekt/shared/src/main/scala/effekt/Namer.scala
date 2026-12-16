@@ -143,6 +143,9 @@ object Namer extends Phase[Parsed, NameResolved] {
     case d @ source.RegDef(id, annot, region, binding, doc, span) =>
       Context.requireNotToplevel("Mutable variable in a region")
 
+    case d: source.ActorDef =>
+      Context.abort("Actors are not supported yet")
+
     case source.NamespaceDef(id, definitions, doc, span) =>
       Context.requireToplevel("Namespace")
       if (id.name == "default") {
@@ -419,6 +422,9 @@ object Namer extends Phase[Parsed, NameResolved] {
           opSym
         }
       }
+
+    case d: source.ActorDef =>
+      Context.abort("Actors are not supported yet")
 
     case source.NamespaceDef(id, definitions, doc, span) =>
       Context.namespace(id.name) {

@@ -110,6 +110,8 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
     case d @ source.NamespaceDef(name, defs, doc, span) =>
       defs.flatMap(transformToplevel)
 
+    case d: source.ActorDef => Context.panic("Actors are not supported yet")
+
     case e @ source.ExternType(id, _, bodies, _, _) =>
       val tBody = bodies.unspan match {
         case source.ExternBody.StringExternBody(ff, body, span) :: Nil =>
@@ -192,6 +194,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
       case d: source.Def.Extern => Context.panic("Only allowed on the toplevel")
       case d: source.Def.Declaration => Context.panic("Only allowed on the toplevel")
       case d: source.Def.NamespaceDef => Context.panic("Only allowed on the toplevel")
+      case d: source.Def.ActorDef => Context.panic("Only allowed on the toplevel")
 
       // For now we forget about all of the following definitions in core:
       case d: source.Def.Alias => transform(rest)

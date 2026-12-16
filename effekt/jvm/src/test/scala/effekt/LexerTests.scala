@@ -52,6 +52,11 @@ class LexerTests extends munit.FunSuite {
     )
   }
 
+  test("actor keyword") {
+    assertTokensEq("actor A", `actor`, Ident("A"), EOF)
+    assertTokensEq("init", Ident("init"), EOF)
+  }
+
   test("braces") {
     // only rejected in the parser!
     assertSuccess("${}")

@@ -165,6 +165,7 @@ enum TokenKind {
   case `and`
   case `is`
   case `namespace`
+  case `actor`
 
   case `module`
   case `import`
@@ -178,6 +179,7 @@ object TokenKind {
   val `resume` = TokenKind.Ident("resume")
   val `in` = TokenKind.Ident("in")
   val `at` = TokenKind.Ident("at")
+  val `init` = TokenKind.Ident("init")
   val `__` = Ident("_")
 
   def explain(kind: TokenKind): String = kind match {
@@ -203,7 +205,7 @@ object TokenKind {
     `let`, `true`, `false`, `val`, `var`, `if`, `else`, `while`, `type`, `effect`, `interface`,
     `try`, `with`, `case`, `do`, `match`, `def`, `module`, `import`, `export`, `extern`,
     `include`, `record`, `box`, `unbox`, `return`, `region`, `resource`, `new`, `and`, `is`,
-    `namespace`, `private`
+    `namespace`, `private`, `actor`
   )
 
   val keywordMap: immutable.HashMap[String, TokenKind] =
