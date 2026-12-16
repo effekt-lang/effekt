@@ -435,7 +435,7 @@ enum Def extends Definition {
   case InterfaceDef(id: IdDef, tparams: Many[Id], ops: List[Operation], info: Info, span: Span)
   case DataDef(id: IdDef, tparams: Many[Id], ctors: List[Constructor], info: Info, span: Span)
   case RecordDef(id: IdDef, tparams: Many[Id], fields: Many[ValueParam], info: Info, span: Span)
-  case ActorDef(id: IdDef, tparams: Many[Id], effects: Effects, members: List[Def], init: Maybe[Stmt], info: Info, span: Span)
+  case ActorDef(id: IdDef, tparams: Many[Id], vparams: Many[ValueParam], effects: Effects, members: List[Def], init: Maybe[Stmt], info: Info, span: Span)
 
   /**
    * Type aliases like `type Matrix[T] = List[List[T]]`

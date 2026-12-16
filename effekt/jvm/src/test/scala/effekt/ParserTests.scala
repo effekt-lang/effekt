@@ -1399,16 +1399,17 @@ class ParserTests extends munit.FunSuite {
 
   test("Actor definition") {
     val d = parseToplevel(
-      """actor Counter[T] / { emit[T], Log } = {
+      """actor Counter[T](start: Int, step: Int) / { emit[T], Log } = {
         |  var count = 0
         |  val step: Int = 1
         |  def inc(): Unit / emit[T] = count = count + step
         |  init { println("start") }
         |}""".stripMargin)
     d match {
-      case ActorDef(id, tps, Effects(effs, _), members, init, _, _) =>
+      case ActorDef(id, tps, vps, Effects(effs, _), members, init, _, _) =>
         assertEquals(id.name, "Counter")
         assertEquals(tps.unspan.map(_.name), List("T"))
+        assertEquals(vps.unspan.map(_.id.name), List("start", "step"))
         assertEquals(effs.size, 2)
         assertEquals(members.map(_.getClass.getSimpleName), List("VarDef", "ValDef", "FunDef"))
         assert(init.unspan.isDefined)
@@ -1420,8 +1421,9 @@ class ParserTests extends munit.FunSuite {
     parseToplevel("actor A = { init { () }; val x = 1; def f() = x }")
     parseToplevel("actor B = { var x in global = 0 }")
     parseStmts("{ actor A = {}; () }")
+    parseToplevel("actor D() = {}")
     parseToplevel("actor C = {}") match {
-      case ActorDef(_, _, Effects(Nil, _), Nil, init, _, _) => assert(init.unspan.isEmpty)
+      case ActorDef(_, _, _, Effects(Nil, _), Nil, init, _, _) => assert(init.unspan.isEmpty)
       case other => fail(s"Expected empty ActorDef but got $other")
     }
   }
@@ -1430,6 +1432,7 @@ class ParserTests extends munit.FunSuite {
     assert(intercept[Throwable] { parseToplevel("actor A = { init { () } init { () } }") }.getMessage.contains("at most one init block"))
     assert(intercept[Throwable] { parseToplevel("actor A = { type T = Int }") }.getMessage.contains("Expected val, var, def or init"))
     intercept[Throwable] { parseToplevel("actor A = { actor B = {} }") }
+    assert(intercept[Throwable] { parseToplevel("actor A = { def x = 1 }") }.getMessage.contains("Only functions can be defined in an actor"))
   }
 
   test("init is still an identifier") {
