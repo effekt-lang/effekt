@@ -813,6 +813,8 @@ object Typer extends Phase[NameResolved, Typechecked] {
     case d: source.TypeDef => wellformed(d.symbol.tpe)
     case d: source.EffectDef => d.symbol.effs.foreach { wellformed }
 
+    case d: source.ActorDef => Context.abort("Actors are not supported yet")
+
     case _ => ()
   }
 
@@ -1305,6 +1307,7 @@ object Typer extends Phase[NameResolved, Typechecked] {
       Context.annotateSymbol(target.id, value)
       checkCallOfExpr(call, UnboxInference.unboxCallee(target), targs, vargs, bargs, expected)
     case block: BlockSymbol => checkCallToBlock(call, block, targs, vargs, bargs, expected, scope)
+    case actor: Actor => Context.abort(pretty"Actor ${actor.name} cannot be called like a function.")
   }
 
   def checkCallToBlock(
@@ -1350,6 +1353,7 @@ object Typer extends Phase[NameResolved, Typechecked] {
     case x: ValueSymbol => Context.lookup(x)
     case x: RefBinder => TState.extractType(Context.lookup(x)._1)
     case b: BlockSymbol => findFunctionTypeFor(b)._1
+    case a: Actor => Context.abort(pretty"Actor ${a.name} cannot be called like a function.")
   }
 
   private def resolveOverloadedCall(

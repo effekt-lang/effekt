@@ -232,7 +232,7 @@ trait DocumentationGenerator {
       "span" -> generate(span),
     ))
 
-    case Def.ActorDef(id, tparams, vparams, effects, members, init, info, span) => obj(HashMap(
+    case Def.ActorDef(id, tparams, vparams, effects, members, inits, info, span) => obj(HashMap(
       "kind" -> str("ActorDef"),
       "id" -> generate(id),
       "tparams" -> generateTparams(tparams.unspan),

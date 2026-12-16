@@ -169,6 +169,15 @@ case class UserFunction(
   decl: FunDef
 ) extends Callable
 
+case class Actor(
+  name: Name,
+  tparams: List[TypeParam],
+  vparams: List[ValueParam],
+  effects: Effects,
+  var functions: List[UserFunction] = Nil,
+  decl: source.ActorDef
+) extends TermSymbol
+
 /**
  * Anonymous symbols used to represent scopes / regions in the region checker
  */

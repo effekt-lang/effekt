@@ -1,0 +1,3 @@
+actor C() = {}
+
+def main() = { C(); () } // ERROR Actor C cannot be called like a function

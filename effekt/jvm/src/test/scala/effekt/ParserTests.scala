@@ -1406,13 +1406,13 @@ class ParserTests extends munit.FunSuite {
         |  init { println("start") }
         |}""".stripMargin)
     d match {
-      case ActorDef(id, tps, vps, Effects(effs, _), members, init, _, _) =>
+      case ActorDef(id, tps, vps, Effects(effs, _), members, inits, _, _) =>
         assertEquals(id.name, "Counter")
         assertEquals(tps.unspan.map(_.name), List("T"))
         assertEquals(vps.unspan.map(_.id.name), List("start", "step"))
         assertEquals(effs.size, 2)
         assertEquals(members.map(_.getClass.getSimpleName), List("VarDef", "ValDef", "FunDef"))
-        assert(init.unspan.isDefined)
+        assertEquals(inits.size, 1)
       case other => fail(s"Expected ActorDef but got $other")
     }
   }
@@ -1423,16 +1423,25 @@ class ParserTests extends munit.FunSuite {
     parseStmts("{ actor A = {}; () }")
     parseToplevel("actor D() = {}")
     parseToplevel("actor C = {}") match {
-      case ActorDef(_, _, _, Effects(Nil, _), Nil, init, _, _) => assert(init.unspan.isEmpty)
+      case ActorDef(_, _, _, Effects(Nil, _), Nil, inits, _, _) => assert(inits.isEmpty)
       case other => fail(s"Expected empty ActorDef but got $other")
     }
   }
 
   test("Actor definition errors") {
-    assert(intercept[Throwable] { parseToplevel("actor A = { init { () } init { () } }") }.getMessage.contains("at most one init block"))
     assert(intercept[Throwable] { parseToplevel("actor A = { type T = Int }") }.getMessage.contains("Expected val, var, def or init"))
     intercept[Throwable] { parseToplevel("actor A = { actor B = {} }") }
-    assert(intercept[Throwable] { parseToplevel("actor A = { def x = 1 }") }.getMessage.contains("Only functions can be defined in an actor"))
+  }
+
+  test("Actor definition: duplicate init and def x = ... are left to Namer") {
+    parseToplevel("actor A = { init { () }; init { () } }") match {
+      case ActorDef(_, _, _, _, _, inits, _, _) => assertEquals(inits.size, 2)
+      case other => fail(s"Expected ActorDef but got $other")
+    }
+    parseToplevel("actor A = { def x = 1 }") match {
+      case ActorDef(_, _, _, _, List(_: DefDef), _, _, _) => ()
+      case other => fail(s"Expected ActorDef with one DefDef but got $other")
+    }
   }
 
   test("init is still an identifier") {

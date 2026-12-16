@@ -1,0 +1,5 @@
+actor C() = {
+  def inc(): Unit = ()
+}
+
+def main() = inc() // ERROR Cannot find a function named `inc`

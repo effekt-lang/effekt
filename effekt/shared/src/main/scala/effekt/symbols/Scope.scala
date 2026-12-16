@@ -378,6 +378,7 @@ object scopes {
           if (termsInScope.exists(_.isInstanceOf[ValueSymbol])) {
             E.abort(s"Block ${name} has the same name as a value definition in the same scope, which is not allowed.")
           }
+        case _: Actor => ()
       }
 
     def define(name: String, sym: TypeSymbol)(using E: ErrorReporter): Unit =

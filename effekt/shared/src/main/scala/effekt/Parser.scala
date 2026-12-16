@@ -643,24 +643,15 @@ class Parser(tokens: Seq[Token], source: Source) {
 
   def actorDef(info: Info): Def =
     val id ~ tps ~ vps ~ effs = (`actor` ~> idDef()) ~ maybeTypeParams() ~ maybeValueParams() ~ maybeEffects()
-    val start = pos()
     val (members, inits) = (`=` ~> braces { manyUntil({ actorMember() <~ semi() }, `}`) }).partitionMap(identity)
-    val init = inits match {
-      case Nil => Maybe.None(Span(source, start, start, Synthesized))
-      case body :: Nil => Maybe.Some(body, body.span)
-      case _ => fail("An actor can have at most one init block")
-    }
-    ActorDef(id, tps, vps, effs, members, init, info, span())
+    ActorDef(id, tps, vps, effs, members, inits, info, span())
 
   private def actorMember(): Either[Def, Stmt] =
     documented: info =>
       peek.kind match {
         case `val`  => Left(valDef(info))
         case `var`  => Left(varDef(info))
-        case `def`  => defDef(info) match {
-          case d: DefDef => fail("Only functions can be defined in an actor")
-          case d         => Left(d)
-        }
+        case `def`  => Left(defDef(info))
         case `init` => Right(`init` ~> BlockStmt(braces { stmts(inBraces = true) }, span()))
         case _      => fail("Expected val, var, def or init in actor body")
       }

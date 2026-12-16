@@ -1,0 +1,6 @@
+actor A(x: Int) = {
+  def early() = later // ERROR Could not resolve term later
+  var later = x
+}
+
+def main() = ()

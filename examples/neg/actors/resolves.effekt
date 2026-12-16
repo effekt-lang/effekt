@@ -1,0 +1,15 @@
+interface Emit[T] { def emit(x: T): Unit }
+
+actor Counter[T](start: Int) / { Emit[T] } = {
+  var count = start
+  val step: Int = 1
+  def inc(): Unit / Emit[T] = count = count + step
+  init { count = start }
+}
+
+actor Other() = {
+  var count = 0
+  def inc(): Unit = count = count + 1
+}
+
+def main() = ()

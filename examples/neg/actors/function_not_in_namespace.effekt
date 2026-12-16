@@ -1,0 +1,5 @@
+actor C() = {
+  def inc(): Unit = ()
+}
+
+def main() = C::inc() // ERROR Cannot find a function named `C::inc`

@@ -143,9 +143,15 @@ object Namer extends Phase[Parsed, NameResolved] {
     case d @ source.RegDef(id, annot, region, binding, doc, span) =>
       Context.requireNotToplevel("Mutable variable in a region")
 
-    case d: source.ActorDef =>
+    case d @ source.ActorDef(id, tparams, vparams, effects, members, inits, doc, span) =>
       Context.requireToplevel("Actor")
-      Context.abort("Actors are not supported yet")
+      val uniqueId = Context.nameFor(id)
+      val sym = Context scoped {
+        val tps = tparams `map` resolve
+        val vps = vparams `map` resolve
+        Actor(uniqueId, tps.unspan, vps.unspan, resolve(effects), Nil, d)
+      }
+      Context.define(id, sym)
 
     case source.NamespaceDef(id, definitions, doc, span) =>
       Context.requireToplevel("Namespace")
@@ -424,8 +430,20 @@ object Namer extends Phase[Parsed, NameResolved] {
         }
       }
 
-    case d: source.ActorDef =>
-      Context.abort("Actors are not supported yet")
+    case d @ source.ActorDef(id, tparams, vparams, effects, members, inits, doc, span) =>
+      checkImplicitParams(vparams.unspan)
+      val sym = d.symbol
+      Context.scopedWithName(id.name) {
+        sym.tparams.foreach { p => Context.bind(p) }
+        Context.bindValues(sym.vparams)
+        members.foreach {
+          case m: source.DefDef => Context.at(m) { Context.error("Only functions can be defined in an actor") }
+          case m => preresolve(m); resolve(m)
+        }
+        if (inits.size > 1) inits.tail.foreach { i => Context.at(i) { Context.error("An actor can have at most one init block") } }
+        inits.foreach(resolve)
+      }
+      sym.functions = members.collect { case f: source.FunDef => f.symbol }
 
     case source.NamespaceDef(id, definitions, doc, span) =>
       Context.namespace(id.name) {
@@ -1180,6 +1198,9 @@ trait NamerOps extends ContextOps { Context: Context =>
         } else {
           abort(pretty"Multiple values with the same name $id in one scope. Values cannot be overloaded.")
         }
+
+      case terms :: rest if terms.exists(_.isInstanceOf[Actor]) =>
+        abort(pretty"Actor ${id} cannot be called like a function.")
 
       case _ => panic("Should not happen")
     }

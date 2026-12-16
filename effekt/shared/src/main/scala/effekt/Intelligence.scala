@@ -248,6 +248,7 @@ trait Intelligence {
         case sym: TypeSymbol => List(TypeBinding(path, name, origin, signature, signatureHtml, definitionLocation = definitionLocation))
         case sym: ValueSymbol => List(TermBinding(path, name, origin, signature, signatureHtml, definitionLocation = definitionLocation))
         case sym: BlockSymbol => List(TermBinding(path, name, origin, signature, signatureHtml, definitionLocation = definitionLocation))
+        case sym: Actor => List(TermBinding(path, name, origin, signature, signatureHtml, definitionLocation = definitionLocation))
       }
       sym match {
         case Interface(name, tparams, ops, decl) if !(ops.length == 1 && ops.head.name.name == name.name) => {

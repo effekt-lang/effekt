@@ -296,6 +296,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
             case f: ExternFunction if callingConvention(f) == CallingConvention.Direct => etaExpandDirect(f)
             // does not require change of calling convention, so no eta expansion
             case sym: BlockSymbol => BlockVar(sym)
+            case _: Actor => Context.panic("Actors are not supported yet")
           }
         case t: BlockType.InterfaceType =>
           Context.abort(s"Expected a function but got an object of type ${t}")
@@ -793,6 +794,8 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
         Context.panic("Should have been translated to a method call!")
       case f: Field =>
         Context.panic("Should have been translated to a select!")
+      case _: Actor =>
+        Context.panic("Actors are not supported yet")
       case f: BlockSymbol =>
         App(BlockVar(f), targs, vargsT, bargsT)
       case f: ValueSymbol =>

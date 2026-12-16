@@ -1,0 +1,10 @@
+actor D() = {
+  def x = 1 // ERROR Only functions can be defined in an actor
+  init { () }
+  init { () } // ERROR An actor can have at most one init block
+}
+
+def main() = {
+  actor B() = {} // ERROR Actor declarations are only allowed on the toplevel
+  ()
+}

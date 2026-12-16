@@ -1,0 +1,3 @@
+actor A() / { Missing } = {} // ERROR Could not resolve type Missing
+
+def main() = ()
