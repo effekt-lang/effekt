@@ -172,6 +172,9 @@ object UnboxInference extends Phase[NameResolved, NameResolved] {
     case NamespaceDef(name, defs, doc, span) =>
       NamespaceDef(name, defs.map(rewrite), doc, span)
 
+    case ActorDef(id, tparams, effects, members, init, doc, span) =>
+      ActorDef(id, tparams, effects, members.map(rewrite), init.map(rewrite), doc, span)
+
     case d: InterfaceDef   => d
     case d: DataDef        => d
     case d: RecordDef      => d

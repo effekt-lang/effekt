@@ -411,6 +411,7 @@ export SpannedOps._
  *     │─ [[ InterfaceDef ]]
  *     │─ [[ DataDef ]]
  *     │─ [[ RecordDef ]]
+ *     │─ [[ ActorDef ]]
  *     │─ [[ TypeDef ]]
  *     │─ [[ EffectDef ]]
  *     │─ [[ ExternType ]]
@@ -434,6 +435,7 @@ enum Def extends Definition {
   case InterfaceDef(id: IdDef, tparams: Many[Id], ops: List[Operation], info: Info, span: Span)
   case DataDef(id: IdDef, tparams: Many[Id], ctors: List[Constructor], info: Info, span: Span)
   case RecordDef(id: IdDef, tparams: Many[Id], fields: Many[ValueParam], info: Info, span: Span)
+  case ActorDef(id: IdDef, tparams: Many[Id], effects: Effects, members: List[Def], init: Maybe[Stmt], info: Info, span: Span)
 
   /**
    * Type aliases like `type Matrix[T] = List[List[T]]`
@@ -473,7 +475,7 @@ object Def {
   type Extern = ExternType | ExternDef | ExternResource | ExternInterface | ExternInclude
   type Declaration = InterfaceDef | DataDef | RecordDef
   type Alias = TypeDef | EffectDef
-  type Toplevel = FunDef | ValDef | DefDef | Alias | Extern | Declaration
+  type Toplevel = FunDef | ValDef | DefDef | Alias | Extern | Declaration | ActorDef
   type Local = FunDef | ValDef | DefDef | Alias | VarDef
 }
 export Def.*
