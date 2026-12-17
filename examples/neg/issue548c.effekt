@@ -2,7 +2,7 @@ type Box { Wrap[X](x: X) }
 
 def main() = {
   val res = Wrap[Int](5) match { // ERROR escape
-    case Wrap(y) =>
+    case Wrap[A](y) =>
       val res = y;
       res
   };

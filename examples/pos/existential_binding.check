@@ -1,0 +1,4 @@
+42
+true
+hello
+Cons(42, Cons(hello, Nil()))

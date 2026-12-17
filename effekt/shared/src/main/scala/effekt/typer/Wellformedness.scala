@@ -293,7 +293,7 @@ object Wellformedness extends Phase[Typechecked, Typechecked], Visit[WFContext] 
   }
 
   def existentials(p: MatchPattern)(using Context): Set[TypeVar] = p match {
-    case p @ MatchPattern.TagPattern(id, patterns, _) =>
+    case p @ MatchPattern.TagPattern(id, _, patterns, _) =>
       Context.annotation(Annotations.TypeParameters, p).toSet ++ patterns.flatMap(existentials)
     case _ => Set.empty
   }

@@ -1,0 +1,10 @@
+def hof { f: [A](A) => A }: Int = f(42)
+
+def identity[A](x: A): A = x
+
+def main() = {
+  hof { identity };
+  hof { [A](x: A) => x };
+  hof { x => x };
+  ()
+}

@@ -1068,7 +1068,7 @@ class Parser(tokens: Seq[Token], source: Source) {
         case `__` => skip(); IgnorePattern(span())
         case _ if isVariable  =>
           idRef() match {
-            case id if peek(`(`) => TagPattern(id, many(matchPattern, `(`, `,`, `)`).unspan, span())
+            case id if peek(`(`) || peek(`[`) => TagPattern(id, maybeTypeParams().unspan, many(matchPattern, `(`, `,`, `)`).unspan, span())
             case IdRef(Nil, name, span) => AnyPattern(IdDef(name, span), span)
             case IdRef(_, name, _) => fail("Cannot use qualified names to bind a pattern variable")
           }
@@ -1077,7 +1077,7 @@ class Parser(tokens: Seq[Token], source: Source) {
         case _ if isLiteral => LiteralPattern(literal(), span())
         case `(` => some(matchPattern, `(`, `,`, `)`) match {
           case Many(p :: Nil , _) => fail("Pattern matching on tuples requires more than one element")
-          case Many(ps, _) => TagPattern(IdRef(List("effekt"), s"Tuple${ps.size}", span().synthesized), ps, span())
+          case Many(ps, _) => TagPattern(IdRef(List("effekt"), s"Tuple${ps.size}", span().synthesized), Nil, ps, span())
         }
         case k => fail("pattern", k)
       }
