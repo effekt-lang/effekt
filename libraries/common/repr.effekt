@@ -1,0 +1,103 @@
+module repr
+
+import effekt
+import list
+import string
+import partial
+
+/// A `repr`esentation reified as data
+type Tree {
+  Leaf(value: repr::Leaf)
+  Node(kind: repr::Kind, children: List[Tree])
+}
+
+/// Convert `Tree` data into the `repr` effect
+/// Dual to `reify`.
+///
+/// Law: `reify { reflect(tree) } === tree`
+def reflect(tree: Tree): Unit / repr = tree match {
+  case Leaf(value)          => do repr::leaf(value)
+  case Node(kind, children) => do repr::node(kind) { children.foreach { c => reflect(c) } }
+}
+
+/// Fold the `repr`esentation of `program` without building a `Tree`,
+/// handling each `repr::Leaf` with `onLeaf` and each `repr::Kind` with `onNode` and the results of its children.
+/// If there are multiple "top-level" values, they get bundled into a tuple.
+def fold[B] { program: () => Unit / repr } { onLeaf: repr::Leaf => B } { onNode: (repr::Kind, List[B]) => B }: B = {
+  var results: List[B] = Nil()
+
+  try program() with repr {
+    def leaf(value) = {
+      results = Cons(onLeaf(value), results)
+      resume(())
+    }
+    def node(kind) = resume { {children} =>
+      val siblings = results
+      results = Nil()
+      children()
+      results = Cons(onNode(kind, results.reverse), siblings)
+    }
+  }
+
+  results match {
+    case Cons(result, Nil()) => result
+    case _ => onNode(repr::Kind::Tuple(), results.reverse)
+  }
+}
+
+/// Convert a computation with a `repr` effect into a `Tree`
+/// Dual to `reflect`, see law there.
+def reify { program: () => Unit / repr }: Tree =
+  program.fold { value => Leaf(value) } { (kind, children) => Node(kind, children) }
+
+/// Print `tree` as a string.
+///
+/// Law: `toString(tree) === toString { reflect(tree) }`
+def Tree::toString(tree: Tree): String = tree match {
+  case Leaf(value)          => internal::Leaf::toString(value)
+  case Node(kind, children) => internal::Kind::toString(kind, children.map { c => toString(c) })
+}
+
+namespace internal {
+  def Leaf::toString(value: repr::Leaf): String = value match {
+    case repr::Leaf::Int(n) => n.show
+    case repr::Leaf::Double(d) => d.show
+    case repr::Leaf::Bool(b) => b.show
+    case repr::Leaf::Byte(b) => b.show
+    case repr::Leaf::Char(c) => c.quote
+    case repr::Leaf::String(s) => s.quote
+    case repr::Leaf::Literal(text) => text
+  }
+
+  def brackets(kind: repr::Kind): (String, String) / fail = kind match {
+    case repr::Kind::Constructor(name) => (name ++ "(", ")")
+    case repr::Kind::Tuple() => ("(", ")")
+    case repr::Kind::List() => ("[", "]")
+    case repr::Kind::Opaque(name) => ("<" ++ name ++ "(", ")>")
+    case repr::Kind::Assoc(name) => ("<" ++ name ++ "(", ")>")
+    case repr::Kind::Field(_) => do fail()
+    case repr::Kind::Entry() => do fail()
+  }
+
+  def Kind::toString(kind: repr::Kind, children: List[String]): String = kind match {
+    case repr::Kind::Field(name) => name ++ " = " ++ children.join(", ")
+    case repr::Kind::Entry() => children.join(" -> ")
+    case repr::Kind::Opaque(name) and children.isEmpty => "<" ++ name ++ ">"
+    case _ =>
+      val (open, close) = try { brackets(kind) } with fail { <"repr::internal::Kind::toString: Only fields and entries have no brackets"> }
+      open ++ children.join(", ") ++ close
+  }
+}
+
+/// Print the `repr`esentation of `program` as a string:
+/// as Effekt source where the value has a syntax, and in `<...>` where it does not.
+///
+/// Examples:
+/// ```
+/// > toString { [Some(1), None()].repr }
+/// [Some(value = 1), None()]
+/// > toString { set::fromList([2, 1], box compareInt).repr }
+/// <Set(1, 2)>
+/// ```
+def toString { program: () => Unit / repr }: String =
+  program.fold { value => internal::Leaf::toString(value) } { (kind, children) => internal::Kind::toString(kind, children) }

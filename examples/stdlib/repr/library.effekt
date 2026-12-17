@@ -1,0 +1,45 @@
+import repr
+import array
+import set
+import map
+import bytearray
+
+type Color { Red(); Green() }
+
+// a custom user-written instance
+def repr(c: Color): Unit / repr = c match {
+  case Red()   => repr::literal("red")
+  case Green() => repr::literal("green")
+}
+
+// generic code asking for a `repr`
+def twice[A](a: A) { ?repr: A => Unit / repr }: String = toString { [a, a].repr }
+
+def main() = {
+  println(toString { 42.repr })
+  println(toString { 2.5.repr })
+  println(toString { true.repr })
+  println(toString { 'x'.repr })
+  println(toString { "hello".repr })
+  // strings and chars are shown as escaped literals
+  println(toString { "say \"hi\"\tand\\or\nnot".repr })
+  println(toString { '\''.repr })
+  println(toString { ().repr })
+  println(toString { [1, 2, 3].repr })
+  println(toString { [[1], [2, 3], []].repr })
+  println(toString { [Red(), Green()].repr })
+  println(toString { array::fromList([1, 2]).repr })
+  println(toString { set::fromList([3, 1, 2], box compareInt).repr })
+  println(toString { map::fromList([(1, "one"), (2, "two")], box compareInt).repr })
+  println(toString { bytearray::fromString("ab").repr })
+  println(twice(Green()))
+  println(twice("s"))
+
+  println("===")
+
+  // the same repr, as data
+  val tree = repr::reify { [Red()].repr }
+  val repr::Node(_, children) = tree else panic("a node")
+  println(children.size)
+  println(toString { repr::reflect(tree) })
+}

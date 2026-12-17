@@ -74,3 +74,9 @@ def popBack[R](dq: Dequeue[R]): Option[(R, Dequeue[R])] = dq match {
     case Dequeue(f, fs, Cons(x, rest), rs) =>
         Some((x, Dequeue(f, fs, rest, rs - 1).check))
 }
+
+def Dequeue::repr[R](dq: Dequeue[R]) { ?repr: R => Unit / repr }: Unit / repr =
+  repr::collection("Dequeue") {
+    dq.front.foreach { a => repr(a) }
+    dq.rear.reverse.foreach { a => repr(a) }
+  }

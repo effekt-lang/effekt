@@ -296,6 +296,9 @@ extern def compareByteArrayImpl(b1: ByteArray, b2: ByteArray) at global: Int =
 def compareByteArray(b1: ByteArray, b2: ByteArray): Ordering =
   compareByteArrayImpl(b1, b2).fromInt
 
+def ByteArray::repr(bytes: ByteArray): Unit / repr =
+  repr::collection("ByteArray") { bytes.foreach { b => repr(b) } }
+
 
 // Streaming
 // ---------

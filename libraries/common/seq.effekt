@@ -891,3 +891,6 @@ def map[A, B](seq: Seq[A]) { f: (A) {Label} => B }: Seq[B] = {
 
 // TODO equality comparison
 //
+
+def Seq::repr[A](seq: Seq[A]) { ?repr: A => Unit / repr }: Unit / repr =
+  repr::collection("Seq") { seq.each { a => repr(a) } }

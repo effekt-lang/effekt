@@ -58,10 +58,10 @@ object DeclPrinter extends ParenPrettyPrinter {
 
     case ExternType(name, tparams, _) =>
       val tps = show(tparams)
-      pp"extern type ${name}$tps"
+      "extern type" <+> name.toString <> tps
 
     case ExternInterface(name, tparams, _) =>
-      pp"extern interface ${name}${show(tparams)}"
+      "extern interface" <+> name.toString <> show(tparams)
 
     case ExternResource(name, tpe, _, _) =>
       pp"extern resource ${name}: ${tpe}"

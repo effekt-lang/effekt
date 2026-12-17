@@ -1,5 +1,6 @@
 import union_find
 import test
+import resizable_array
 
 def main() = {
   suite("UnionFindTests", false) {
@@ -15,6 +16,33 @@ def main() = {
       u.union(a,b)
       assert(u.find(a), u.find(b))
       assert(u.find(c), c)
+    }
+
+    def sets(u: UnionFind): String = show(list::collect[List[Int]] { u.sets })
+
+    test("sets of an empty union-find") {
+      assert(sets(unionFind()), show[List[List[Int]]]([]))
+    }
+    test("sets of singletons") {
+      val u = unionFind()
+      each(0, 3) { _ => u.makeSet(); () }
+      assert(sets(u), show([[0], [1], [2]]))
+    }
+    test("sets after unions, ascending within and by their smallest element") {
+      with on[MissingValue].default { assertTrue(false, "MissingValue exception") }
+      val u = unionFind()
+      each(0, 5) { _ => u.makeSet(); () }
+      u.union(4, 1); u.union(3, 0); u.union(1, 2); ()
+      assert(sets(u), show([[0, 3], [1, 2, 4]]))
+    }
+    test("sets does not change the union-find") {
+      with on[MissingValue].default { assertTrue(false, "MissingValue exception") }
+      val u = unionFind()
+      each(0, 4) { _ => u.makeSet(); () }
+      u.union(0, 1); u.union(2, 3); u.union(1, 3); ()
+      val before = show(u.rawElements.toList)
+      sets(u); ()
+      assert(show(u.rawElements.toList), before)
     }
   };
   ()

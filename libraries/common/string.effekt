@@ -226,7 +226,49 @@ def lastIndexOf(str: String, sub: String, from: Int): Option[Int] = {
   go(from)
 }
 
+/// Quote the given string as a string literal, escaping:
+/// backslashes, double quotes, line breaks, tabs and the `$` of an interpolation.
+///
+/// Examples:
+/// ```
+/// > "say \"hi\" to \${x}".quote
+/// "say \"hi\" to \${x}"
+/// ```
+def String::quote(str: String): String = "\"" ++ internal::escape(str, '"') ++ "\""
+
+/// Quote the given character as a character literal.
+///
+/// Examples:
+/// ```
+/// > '\''.quote
+/// '\''
+/// ```
+def Char::quote(char: Char): String = "'" ++ internal::escape(char.toString, '\'') ++ "'"
+
 namespace internal {
+  def escape(str: String, delimiter: Char): String = {
+    // how the character at `i` is written: given to `escaped`, or `kept` if it is kept as-is
+    def escaping[R](i: Int) { escaped: String => R } { kept: () => R }: R = str.unsafeCharAt(i) match {
+      case '\\' => escaped("\\\\")
+      case '\n' => escaped("\\n")
+      case '\r' => escaped("\\r")
+      case '\t' => escaped("\\t")
+      // only lookahead: a `$` is escaped only before a `{`
+      case '$' and delimiter == '"' and str.isSubstringAt("{", i + 1) => escaped("\\$")
+      case c and c == delimiter => escaped("\\" ++ c.toString)
+      case _ => kept()
+    }
+
+    def go(i: Int, kept: Int, acc: String): String =
+      if (i >= str.length) {
+        if (kept == 0) str else acc ++ str.substring(kept)
+      } else {
+        escaping(i) { e => go(i + 1, i + 1, acc ++ str.substring(kept, i) ++ e) } { go(i + 1, kept, acc) }
+      }
+
+    go(0, 0, "")
+  }
+
   /// Compares the UTF-8 bytes of two strings, as `bytearray::compareByteArray` does,
   /// but in a pure way since strings are immutable.
   extern def compareBytes(left: String, right: String) at {}: Int =
