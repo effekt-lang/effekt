@@ -180,6 +180,7 @@ object TokenKind {
   val `in` = TokenKind.Ident("in")
   val `at` = TokenKind.Ident("at")
   val `init` = TokenKind.Ident("init")
+  val `spawn` = TokenKind.Ident("spawn")
   val `__` = Ident("_")
 
   def explain(kind: TokenKind): String = kind match {

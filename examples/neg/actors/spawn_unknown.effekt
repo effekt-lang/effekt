@@ -1,0 +1,4 @@
+def main() = {
+  def d = spawn Missing() // ERROR Could not resolve term Missing
+  ()
+}

@@ -605,6 +605,14 @@ object Namer extends Phase[Parsed, NameResolved] {
       vargs.foreach(resolve)
       bargs.foreach(resolve)
 
+    case source.Spawn(id, targs, vargs, _) =>
+      Context.resolveTerm(id) match {
+        case _: Actor => ()
+        case _ => Context.at(id) { Context.error(pretty"Only actors can be spawned, but ${id} is not an actor.") }
+      }
+      targs foreach resolveValueType
+      vargs.foreach(resolve)
+
     case source.Call(target, targs, vargs, bargs, _) =>
       Context.focusing(target) {
         case source.IdTarget(id)     => Context.resolveFunctionCalltarget(id)

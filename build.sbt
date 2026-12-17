@@ -38,6 +38,8 @@ lazy val commonSettings = Seq(
     // "-Xlint",
     // "-Xcheck-macros",
     "-Werror",
+    // deriving `util.Docs` for enums with many cases (e.g. `source.Term`) exceeds the default of 32
+    "-Xmax-inlines:64",
     // we can use scalafix's organize imports once the next Scala version is out.
     // https://github.com/scalacenter/scalafix/pull/1800
     // "-Wunused:imports",

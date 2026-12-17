@@ -104,6 +104,9 @@ object UnboxInference extends Phase[NameResolved, NameResolved] {
     case Do(id, targs, vargs, bargs, span) =>
       Do(id, targs, vargs.map(rewriteAsExpr), bargs.map(rewriteAsBlock), span)
 
+    case Spawn(id, targs, vargs, span) =>
+      Spawn(id, targs, vargs.map(rewriteAsExpr), span)
+
     case Call(fun, targs, vargs, bargs, span) =>
       Call(rewrite(fun), targs, vargs.map(rewriteAsExpr), bargs.map(rewriteAsBlock), span)
 

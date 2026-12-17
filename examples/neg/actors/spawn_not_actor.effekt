@@ -1,0 +1,6 @@
+def notAnActor() = ()
+
+def main() = {
+  def c = spawn notAnActor() // ERROR Only actors can be spawned
+  ()
+}

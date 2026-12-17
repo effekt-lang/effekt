@@ -198,6 +198,9 @@ object Typer extends Phase[NameResolved, Typechecked] {
       case source.Select(receiver, field, _) =>
         Context.panic("Cannot happen: Select is only introduced later")
 
+      case source.Spawn(id, targs, vargs, _) =>
+        Context.abort("Actors are not supported yet")
+
       case c @ source.Do(op, targs, vargs, bargs, _) =>
         // (1) first check the call
         val Result(tpe, effs) = checkOverloadedFunctionCall(c, op, targs map { _.resolveValueType }, vargs, bargs, expected)

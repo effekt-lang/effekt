@@ -570,6 +570,11 @@ enum Term extends Tree {
    */
   case MethodCall(receiver: Term, id: IdRef, targs: List[ValueType], vargs: Many[ValueArg], bargs: Many[Term], span: Span) extends Term, Reference
 
+  /**
+   * Spawning an actor, i.e., `spawn Counter(0)`
+   */
+  case Spawn(id: IdRef, targs: List[ValueType], vargs: Many[ValueArg], span: Span) extends Term, Reference
+
   // Control Flow
   case If(guards: List[MatchGuard], thn: Stmt, els: Stmt, span: Span)
   case While(guards: List[MatchGuard], block: Stmt, default: Option[Stmt], span: Span)

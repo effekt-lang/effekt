@@ -1448,6 +1448,29 @@ class ParserTests extends munit.FunSuite {
     parseDefinition("def f(init: Int) = init")
   }
 
+  test("Spawn expressions") {
+    parseExpr("spawn Counter()") match {
+      case Spawn(id, Nil, vargs, _) => assertEquals(id.name, "Counter"); assert(vargs.unspan.isEmpty)
+      case other => fail(s"Expected Spawn but got $other")
+    }
+    parseExpr("spawn Counter[Int](1, 2)") match {
+      case Spawn(_, List(_), vargs, _) => assertEquals(vargs.unspan.size, 2)
+      case other => fail(s"Expected Spawn but got $other")
+    }
+    parseExpr("spawn a::B()") match {
+      case Spawn(id, _, _, _) => assertEquals(id.path, List("a"))
+      case other => fail(s"Expected Spawn but got $other")
+    }
+  }
+
+  test("spawn is still an identifier") {
+    assert(parseExpr("spawn(box { 42 })").isInstanceOf[Call])
+    assert(parseExpr("spawn[Int](x)").isInstanceOf[Call])
+    assert(parseExpr("internal::spawn(x)").isInstanceOf[Call])
+    assert(parseExpr("foo(spawn)").isInstanceOf[Call])
+    parseDefinition("def spawn(x: Int) = x")
+  }
+
   test("Type alias definition parses with correct span") {
     val (source, span) =
       raw"""type Matrix[T] = List[List[T]]

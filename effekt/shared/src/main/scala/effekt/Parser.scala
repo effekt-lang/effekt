@@ -958,6 +958,13 @@ class Parser(tokens: Seq[Token], source: Source) {
         case id ~ (targs, vargs, bargs) => Do(id, targs, vargs, bargs, span())
       }
 
+  // This needs to look ahead if we want to keep spawn as a soft keyword
+  private def isSpawn: Boolean = peek(`spawn`) && peek(1).kind.isInstanceOf[Ident]
+
+  def spawnExpr(): Term =
+    nonterminal:
+      Spawn(`spawn` ~> idRef(), maybeTypeArgs().unspan, valueArgs(), span())
+
   /*
   <tryExpr> ::= try { <stmts> } <handler>+
   <handler> ::= with (<idDef> :)? <implementation>
@@ -1381,6 +1388,7 @@ class Parser(tokens: Seq[Token], source: Source) {
     case `unbox`  => unboxExpr()
     case `new`    => newExpr()
     case `do`                => doExpr()
+    case _ if isSpawn        => spawnExpr()
     case _ if isString       => templateString(Maybe.None(span()))
     case _ if isLiteral      => literal()
     case _ if isVariable     =>
