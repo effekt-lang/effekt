@@ -132,9 +132,8 @@ def sets(u: UnionFind): Unit / emit[List[Int]] = {
   }
   each(0, n) { i =>
     val set = members.get(root(i))
-    set match {
-      case Cons(smallest, _) and smallest == i => do emit(set)
-      case _ => ()
+    if (set is Cons(smallest, _) and smallest == i) {
+      do emit(set)
     }
   }
 }
