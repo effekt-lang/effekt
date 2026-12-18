@@ -360,7 +360,7 @@ realloc:
     %nextSize = add i64 %size, %n
     %newSize = call i64 @nextPowerOfTwo(i64 %nextSize)
 
-    %newStack = call ptr @growStack(%Stack %stack, i64 %size, i64 %newSize)
+    %newStack = call preserve_mostcc ptr @growStack(%Stack %stack, i64 %size, i64 %newSize)
     %newLimit = getelementptr i8, %Base %newStack, i64 %newSize
     %newStackPointer = getelementptr i8, %Base %newStack, i64 %size
 
@@ -482,7 +482,8 @@ define private i64 @stackCapacity(%Stack %stack) alwaysinline {
 
 ; A small stack's used part moves into a new stack of the new capacity and the old one is released.
 ; A large stack is `realloc`ed.
-define private ptr @growStack(%Stack %stack, i64 %used, i64 %newCapacity) noinline {
+; preserves most registers, so that a function that may grow its stack need not save them around the call
+define private preserve_mostcc ptr @growStack(%Stack %stack, i64 %used, i64 %newCapacity) noinline cold {
 entry:
     %capacity = call i64 @stackCapacity(%Stack %stack)
     %isSmall = call i1 @isSmallStack(i64 %capacity)
