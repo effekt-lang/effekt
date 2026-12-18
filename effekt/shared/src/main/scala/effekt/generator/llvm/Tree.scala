@@ -66,6 +66,7 @@ export AliasInfo.*
  */
 enum Instruction {
   case Call(result: String, callingConvention: CallingConvention, resultType: Type, function: Operand, arguments: List[Operand], musttail: Boolean = false)
+  case Alloca(result: String, tpe: Type)
   case Load(result: String, tpe: Type, address: Operand, alignment: Int, alias: AliasInfo)
   case Store(address: Operand, value: Operand, alignment: Int, alias: AliasInfo)
   case GetElementPtr(result: String, tpe: Type, address: Operand, indices: List[Int])

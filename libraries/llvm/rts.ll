@@ -306,7 +306,7 @@ define private %Stack @getStack(%Prompt %prompt) {
     ret %Stack %stack
 }
 
-define private ptr @getVarPointer(%Stack %stack, %StackPointer %stackPointer, %Reference %reference) {
+define private ptr @getVarPointer(%Reference %reference) {
     %prompt = extractvalue %Reference %reference, 0
     %offset = extractvalue %Reference %reference, 1
 
@@ -527,6 +527,59 @@ define private preserve_mostcc ptr @growStack(%Stack %stack, i64 %used, i64 %new
     store %Limit %newAllocation, ptr %newLimit_pointer, !alias.scope !11, !noalias !21
     ret ptr %newStack
 }
+
+; Growing the stack for a frame of an Effekt function
+;
+; The prologue of an Effekt function checks that its frame fits above the limit. If it does not, it calls
+; `effekt_grow_stack` with the frame size in x16 and its return address saved in x17.
+; `effekt_grow_stack` moves the stack (x20, x21) and preserves every other register but the flags.
+
+define { %Stack, %StackPointer } @effektGrowStack(%Stack %stack, %StackPointer %stackPointer, i64 %n) noinline {
+    %grown = call {%Stack, %StackPointer} @checkLimit(%Stack %stack, %StackPointer %stackPointer, i64 %n)
+    ret { %Stack, %StackPointer } %grown
+}
+
+@llvm.used = appending global [1 x ptr] [ptr @effektGrowStack], section "llvm.metadata"
+
+module asm ".globl _effekt_grow_stack"
+module asm ".p2align 2"
+module asm "_effekt_grow_stack:"
+module asm "  stp x29, x30, [sp, #-16]!"
+module asm "  mov x29, sp"
+module asm "  stp x0, x1, [sp, #-16]!"
+module asm "  stp x2, x3, [sp, #-16]!"
+module asm "  stp x4, x5, [sp, #-16]!"
+module asm "  stp x6, x7, [sp, #-16]!"
+module asm "  stp x8, x9, [sp, #-16]!"
+module asm "  stp x10, x11, [sp, #-16]!"
+module asm "  stp x12, x13, [sp, #-16]!"
+module asm "  stp x14, x15, [sp, #-16]!"
+module asm "  stp x16, x17, [sp, #-16]!"
+module asm "  stp q0, q1, [sp, #-32]!"
+module asm "  stp q2, q3, [sp, #-32]!"
+module asm "  stp q4, q5, [sp, #-32]!"
+module asm "  stp q6, q7, [sp, #-32]!"
+module asm "  mov x0, x20"
+module asm "  mov x1, x21"
+module asm "  mov x2, x16"
+module asm "  bl _effektGrowStack"
+module asm "  mov x20, x0"
+module asm "  mov x21, x1"
+module asm "  ldp q6, q7, [sp], #32"
+module asm "  ldp q4, q5, [sp], #32"
+module asm "  ldp q2, q3, [sp], #32"
+module asm "  ldp q0, q1, [sp], #32"
+module asm "  ldp x16, x17, [sp], #16"
+module asm "  ldp x14, x15, [sp], #16"
+module asm "  ldp x12, x13, [sp], #16"
+module asm "  ldp x10, x11, [sp], #16"
+module asm "  ldp x8, x9, [sp], #16"
+module asm "  ldp x6, x7, [sp], #16"
+module asm "  ldp x4, x5, [sp], #16"
+module asm "  ldp x2, x3, [sp], #16"
+module asm "  ldp x0, x1, [sp], #16"
+module asm "  ldp x29, x30, [sp], #16"
+module asm "  ret"
 
 ; Meta-stack management
 
@@ -930,7 +983,9 @@ define ccc void @runTopLevel(ptr %entry) noinline {
     %savedStackPointer = call ptr @llvm.aarch64.effekt.get.sp()
     call void @llvm.aarch64.effekt.set.stack(%Stack %stack)
     call void @llvm.aarch64.effekt.set.sp(%StackPointer %stackPointer)
-    call effektcc %Return %entry(%ReturnAddress @topLevel)
+    call effektcc %Return %entry()
+    %finished = call %Stack @llvm.aarch64.effekt.get.stack()
+    call %Stack @finishStack(%Stack %finished)
     call void @llvm.aarch64.effekt.set.stack(ptr %savedStack)
     call void @llvm.aarch64.effekt.set.sp(ptr %savedStackPointer)
     ret void
@@ -979,7 +1034,9 @@ define ccc void @run(%Neg %function) noinline {
     %savedStackPointer = call ptr @llvm.aarch64.effekt.get.sp()
     call void @llvm.aarch64.effekt.set.stack(%Stack %stack)
     call void @llvm.aarch64.effekt.set.sp(%StackPointer %stackPointer)
-    call effektcc %Return %functionPointer(%ReturnAddress @topLevel, %Object %object)
+    call effektcc %Return %functionPointer(%Object %object)
+    %finished = call %Stack @llvm.aarch64.effekt.get.stack()
+    call %Stack @finishStack(%Stack %finished)
     call void @llvm.aarch64.effekt.set.stack(ptr %savedStack)
     call void @llvm.aarch64.effekt.set.sp(ptr %savedStackPointer)
     ret void
@@ -998,7 +1055,9 @@ define ccc void @run_Int(%Neg %function, %Int %argument) noinline {
     %savedStackPointer = call ptr @llvm.aarch64.effekt.get.sp()
     call void @llvm.aarch64.effekt.set.stack(%Stack %stack)
     call void @llvm.aarch64.effekt.set.sp(%StackPointer %stackPointer)
-    call effektcc %Return %functionPointer(%ReturnAddress @topLevel, %Object %object, %Int %argument)
+    call effektcc %Return %functionPointer(%Object %object, %Int %argument)
+    %finished = call %Stack @llvm.aarch64.effekt.get.stack()
+    call %Stack @finishStack(%Stack %finished)
     call void @llvm.aarch64.effekt.set.stack(ptr %savedStack)
     call void @llvm.aarch64.effekt.set.sp(ptr %savedStackPointer)
     ret void
@@ -1017,7 +1076,9 @@ define ccc void @run_Pos(%Neg %function, %Pos %argument) noinline {
     %savedStackPointer = call ptr @llvm.aarch64.effekt.get.sp()
     call void @llvm.aarch64.effekt.set.stack(%Stack %stack)
     call void @llvm.aarch64.effekt.set.sp(%StackPointer %stackPointer)
-    call effektcc %Return %functionPointer(%ReturnAddress @topLevel, %Object %object, %Pos %argument)
+    call effektcc %Return %functionPointer(%Object %object, %Pos %argument)
+    %finished = call %Stack @llvm.aarch64.effekt.get.stack()
+    call %Stack @finishStack(%Stack %finished)
     call void @llvm.aarch64.effekt.set.stack(ptr %savedStack)
     call void @llvm.aarch64.effekt.set.sp(ptr %savedStackPointer)
     ret void

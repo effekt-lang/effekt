@@ -92,6 +92,9 @@ ${indentedLines(instructions.map(show).mkString("\n"))}
         case _ => s"${localName(result)} = $call"
       }
 
+    case Alloca(result, tpe) =>
+      s"${localName(result)} = alloca ${show(tpe)}, align 8"
+
     case Load(result, tpe, LocalReference(PointerType(), name), alignment, alias) =>
       s"${localName(result)} = load ${show(tpe)}, ${show(LocalReference(PointerType(), name))}, align $alignment, !noalias ${alias.noalias}, !alias.scope ${alias.scope}"
     case Load(_, _, operand, _, _) => C.abort(s"WIP: loading anything but local references not yet implemented: $operand")
