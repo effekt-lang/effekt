@@ -850,7 +850,7 @@ define private void @freeStack(%StackPointer %stackPointer) alwaysinline {
 
 ; RTS initialization
 
-define private tailcc %Return @topLevel(%Stack %stack, %StackPointer %stackPointer, %Pos %val) "no_callee_saved_registers"
+define private effektcc %Return @topLevel(%Stack %stack, %StackPointer %stackPointer, %Pos %val)
     prefix [2 x i64] [i64 sub (i64 ptrtoint (ptr @topLevelSharer to i64), i64 ptrtoint (ptr @topLevel to i64)),
                       i64 sub (i64 ptrtoint (ptr @topLevelEraser to i64), i64 ptrtoint (ptr @topLevel to i64))] {
     call %Stack @finishStack(%Stack %stack)
@@ -874,12 +874,12 @@ define private %Stack @withEmptyStack() {
 ; `return_Pos` returns a value to an Effekt stack from Effekt code as a tail call.
 ; Unlike `resume_Pos` below, it leaves no C native frame behind (like `$effekt.run` on JS)
 
-define private tailcc %Return @return_Pos(%Stack %stack, %Pos %argument) "no_callee_saved_registers" {
+define private effektcc %Return @return_Pos(%Stack %stack, %Pos %argument) {
     %startStackPointer = call %StackPointer @restoreStackPointer(%Stack %stack)
     %stackPointer = call %StackPointer @stackDeallocate(%Stack %stack, %StackPointer %startStackPointer, i64 8) ; |%FrameHeader|
     %returnAddressPointer = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 0, i32 0
     %returnAddress = load %ReturnAddress, ptr %returnAddressPointer, !alias.scope !12, !noalias !22
-    %returned = musttail call tailcc %Return %returnAddress(%Stack %stack, %StackPointer %stackPointer, %Pos %argument) "no_callee_saved_registers"
+    %returned = musttail call effektcc %Return %returnAddress(%Stack %stack, %StackPointer %stackPointer, %Pos %argument)
     ret %Return %returned
 }
 
@@ -888,7 +888,7 @@ define private tailcc %Return @return_Pos(%Stack %stack, %Pos %argument) "no_cal
 define ccc void @runTopLevel(ptr %entry) noinline {
     %stack = call %Stack @withEmptyStack()
     %stackPointer = call %StackPointer @restoreStackPointer(%Stack %stack)
-    tail call tailcc %Return %entry(%Stack %stack, %StackPointer %stackPointer, %ReturnAddress @topLevel) "no_callee_saved_registers"
+    tail call effektcc %Return %entry(%Stack %stack, %StackPointer %stackPointer, %ReturnAddress @topLevel)
     ret void
 }
 
@@ -897,7 +897,7 @@ define ccc void @resume_Int(%Stack %stack, %Int %argument) noinline {
     %stackPointer = call %StackPointer @stackDeallocate(%Stack %stack, %StackPointer %startStackPointer, i64 8) ; |%FrameHeader|
     %returnAddressPointer = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 0, i32 0
     %returnAddress = load %ReturnAddress, ptr %returnAddressPointer, !alias.scope !12, !noalias !22
-    tail call tailcc %Return %returnAddress(%Stack %stack, %StackPointer %stackPointer, %Int %argument) "no_callee_saved_registers"
+    tail call effektcc %Return %returnAddress(%Stack %stack, %StackPointer %stackPointer, %Int %argument)
     ret void
 }
 
@@ -906,7 +906,7 @@ define ccc void @resume_Pos(%Stack %stack, %Pos %argument) noinline {
     %stackPointer = call %StackPointer @stackDeallocate(%Stack %stack, %StackPointer %startStackPointer, i64 8) ; |%FrameHeader|
     %returnAddressPointer = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 0, i32 0
     %returnAddress = load %ReturnAddress, ptr %returnAddressPointer, !alias.scope !12, !noalias !22
-    tail call tailcc %Return %returnAddress(%Stack %stack, %StackPointer %stackPointer, %Pos %argument) "no_callee_saved_registers"
+    tail call effektcc %Return %returnAddress(%Stack %stack, %StackPointer %stackPointer, %Pos %argument)
     ret void
 }
 
@@ -919,7 +919,7 @@ define ccc void @run(%Neg %function) noinline {
     %functionPointerPointer = getelementptr ptr, ptr %arrayPointer, i64 0
     %functionPointer = load ptr, ptr %functionPointerPointer, !alias.scope !15, !noalias !25
 
-    tail call tailcc %Return %functionPointer(%Stack %stack, %StackPointer %stackPointer, %ReturnAddress @topLevel, %Object %object) "no_callee_saved_registers"
+    tail call effektcc %Return %functionPointer(%Stack %stack, %StackPointer %stackPointer, %ReturnAddress @topLevel, %Object %object)
     ret void
 }
 
@@ -932,7 +932,7 @@ define ccc void @run_Int(%Neg %function, %Int %argument) noinline {
     %functionPointerPointer = getelementptr ptr, ptr %arrayPointer, i64 0
     %functionPointer = load ptr, ptr %functionPointerPointer, !alias.scope !15, !noalias !25
 
-    tail call tailcc %Return %functionPointer(%Stack %stack, %StackPointer %stackPointer, %ReturnAddress @topLevel, %Object %object, %Int %argument) "no_callee_saved_registers"
+    tail call effektcc %Return %functionPointer(%Stack %stack, %StackPointer %stackPointer, %ReturnAddress @topLevel, %Object %object, %Int %argument)
     ret void
 }
 
@@ -945,7 +945,7 @@ define ccc void @run_Pos(%Neg %function, %Pos %argument) noinline {
     %functionPointerPointer = getelementptr ptr, ptr %arrayPointer, i64 0
     %functionPointer = load ptr, ptr %functionPointerPointer, !alias.scope !15, !noalias !25
 
-    tail call tailcc %Return %functionPointer(%Stack %stack, %StackPointer %stackPointer, %ReturnAddress @topLevel, %Object %object, %Pos %argument) "no_callee_saved_registers"
+    tail call effektcc %Return %functionPointer(%Stack %stack, %StackPointer %stackPointer, %ReturnAddress @topLevel, %Object %object, %Pos %argument)
     ret void
 }
 

@@ -65,12 +65,12 @@ define ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${comm
 
   def attributes(callingConvention: CallingConvention): LLVMString = callingConvention match {
     case Ccc() => ""
-    case Tailcc() => " \"no_callee_saved_registers\"" // x64 only, other targets ignore it
+    case Tailcc() => ""
   }
 
   def show(callingConvention: CallingConvention): LLVMString = callingConvention match {
     case Ccc() => "ccc"
-    case Tailcc() => "tailcc"
+    case Tailcc() => "effektcc"
   }
 
   def show(basicBlock: BasicBlock)(using Context): LLVMString = basicBlock match {

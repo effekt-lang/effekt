@@ -48,5 +48,4 @@ trait EffektConfig {
   def llvmTargetAttributes(): List[(String, String)] = Nil
 
   /** The integer registers that carry a `tailcc` function's arguments: unknown, as no LLVM is built here. */
-  def llvmArgumentRegisters(): Int = 0
 }

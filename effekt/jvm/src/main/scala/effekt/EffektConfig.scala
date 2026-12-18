@@ -91,9 +91,6 @@ class EffektConfig(args: Seq[String]) extends REPLConfig(args.takeWhile(_ != "--
   /** The target attributes of generated LLVM functions: those that clang gives C functions (see [[LLVMRunner.targetAttributes]]). */
   def llvmTargetAttributes(): List[(String, String)] = LLVMRunner.targetAttributes(this)
 
-  /** The integer registers that carry a `tailcc` function's arguments on the target (see [[LLVMRunner.Target.argumentRegisters]]). */
-  def llvmArgumentRegisters(): Int =
-    clangTarget.toOption.map(LLVMRunner.Target(_)).getOrElse(LLVMRunner.defaultTarget).argumentRegisters
 
   val native: ScallopOption[Boolean] = toggle(
     "native",

@@ -23,8 +23,7 @@ object Transformer {
 
       given MC: ModuleContext = ModuleContext(debug = C.config.debug());
       MC.directCalls = DirectCalls(definitions)
-      MC.argumentRegisters = C.config.llvmArgumentRegisters()
-      declarations.foreach(transform);
+        declarations.foreach(transform);
       definitions.foreach(transform);
 
       val globals = MC.definitions; MC.definitions = null;
@@ -307,7 +306,7 @@ object Transformer {
         shareValues(List(value), freeVariables(rest))
         transform(rest)
 
-      case machine.Call(names, label, arguments, rest) if MC.directCalls.native(MC.definition, label.name) && returnedInRegisters(names) && passedInRegisters(arguments) =>
+      case machine.Call(names, label, arguments, rest) if MC.directCalls.native(MC.definition, label.name) && returnedInRegisters(names) =>
         nativeCall(names, label, arguments, rest)
 
       case machine.Call(names, label, arguments, rest) =>
@@ -723,15 +722,6 @@ object Transformer {
 
   def returnedInRegisters(values: machine.Environment): Boolean =
     values.map { v => parts(v.tpe) }.foldLeft[Option[Int]](Some(0)) { (n, p) => for { n <- n; p <- p } yield n + p.size }.exists(_ <= 2)
-
-  /**
-   * A native call passes the stack, the stack pointer, the return address and the arguments in registers.
-   * A `tailcc` callee pops its stack arguments, rounded up to 16 bytes, and for a call that returns,
-   * LLVM (21 and 23, AArch64) reserves only the unrounded area and may place a spill slot in the rest,
-   * where the callee's own tail calls overwrite it. Every part counts as an integer register, doubles included.
-   */
-  def passedInRegisters(arguments: machine.Environment)(using MC: ModuleContext): Boolean =
-    3 + arguments.map { a => parts(a.tpe).map(_.size).getOrElse(0) }.sum <= MC.argumentRegisters
 
   /** Where each part goes: the indices into `%Return` (2 is the `i64`, 3 the `ptr`). */
   def slots(kinds: List[Type]): List[Int] = kinds match {
@@ -1184,7 +1174,6 @@ object Transformer {
     val sharers = mutable.HashMap[(List[machine.Type], SharerKind), ConstantGlobal]();
     // which calls are native (see `DirectCalls`), the definition being translated, and the return addresses of native calls
     var directCalls: DirectCalls = DirectCalls(Nil);
-    var argumentRegisters: Int = 0;
     var definition: String = "";
     val directReturns = mutable.HashMap[List[machine.Type], ConstantGlobal]();
   }
