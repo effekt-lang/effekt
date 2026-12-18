@@ -43,4 +43,7 @@ trait EffektConfig {
   def timed() = false
 
   def debug() = false
+
+  /** The target attributes of generated LLVM functions: none, as no LLVM is built here. */
+  def llvmTargetAttributes(): List[(String, String)] = Nil
 }
