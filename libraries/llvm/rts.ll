@@ -30,10 +30,10 @@
 ; A Frame has the following layout
 ;
 ;         frame (on the stack)                 return address (in code)
-;   +-------[ FrameHeader ]-------+          +-------------------------+
-;   | ReturnAddress  -------------+--\       | sharer offset           |---> Sharer
-;   +-----------------------------+   \      | eraser offset           |---> Eraser
-;   | Payload ...                 |    \---> | code ...                |
+;   +-----------------------------+          +-------------------------+
+;   | Payload ...                 |          | sharer offset           |---> Sharer
+;   +-------[ FrameHeader ]-------+          | eraser offset           |---> Eraser
+;   | ReturnAddress  -------------+--------> | code ...                |
 ;   +-----------------------------+          +-------------------------+
 ;
 ; A sharer / eraser of a frame are stored before its return address (as LLVM prefix data).
@@ -47,21 +47,22 @@
 ;
 ; For example
 ;
-;     +--------------------+   <- Limit
-;     :                    :
-;     :                    :   <- StackPointer
 ;     +--------------------+
-;     | FrameHeader        |
-;     |    z               |
-;     |    y               |
-;     |    x               |
-;     +--------------------+
+;     | StackValue         |
+;     +--------------------+ <- Stack
 ;     | ... next frame ... |
 ;     +--------------------+
-;     :        ...         :
-;     +--------------------+ <- Base
+;     |    x               |
+;     |    y               |
+;     |    z               |
+;     | FrameHeader        |
+;     +--------------------+ <- StackPointer
+;     :                    :
+;     :                    :
+;     +--------------------+ <- Limit (the start of the allocation)
+;
+; A stack grows downward, from its StackValue at the top of its allocation towards its limit.
 %StackPointer = type ptr
-%Base = type %StackPointer
 %Limit = type %StackPointer
 %ReturnAddress = type ptr
 %FrameHeader = type { %ReturnAddress }
@@ -310,15 +311,17 @@ define private ptr @getVarPointer(%Stack %stack, %StackPointer %stackPointer, %R
     %offset = extractvalue %Reference %reference, 1
 
     %targetStack = call %Stack @getStack(%Prompt %prompt)
-    %varPointer = getelementptr i8, %Base %targetStack, i64 %offset
+    %negatedOffset = sub i64 0, %offset
+    %varPointer = getelementptr i8, %Stack %targetStack, i64 %negatedOffset
     ret ptr %varPointer
 }
 
+; A reference to the variable at the given address, as its distance below the stack's StackValue
 define private %Reference @newReference(%Stack %stack, %StackPointer %stackPointer) alwaysinline {
     %intStack = ptrtoint %StackPointer %stackPointer to i64
     %intBase = ptrtoint %Stack %stack to i64
 
-    %offset = sub i64 %intStack, %intBase
+    %offset = sub i64 %intBase, %intStack
 
     %prompt = call %Prompt @currentPrompt(%Stack %stack, %StackPointer %stackPointer)
 
@@ -350,8 +353,9 @@ define private {%Stack, %StackPointer} @checkLimit(%Stack %stack, %StackPointer 
     %limit_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 2
 
     %limit = load %Limit, ptr %limit_pointer, !alias.scope !11, !noalias !21
-    %nextStackPointer = getelementptr i8, %StackPointer %stackPointer, i64 %n
-    %isInside = icmp ule %StackPointer %nextStackPointer, %limit
+    %negatedN = sub i64 0, %n
+    %nextStackPointer = getelementptr i8, %StackPointer %stackPointer, i64 %negatedN
+    %isInside = icmp uge %StackPointer %nextStackPointer, %limit
     br i1 %isInside, label %done, label %realloc
 
 done:
@@ -360,19 +364,19 @@ done:
     ret {%Stack, %StackPointer} %stackAndPointer
 
 realloc:
+    ; the used part: the frames and the StackValue above them
+    %end = getelementptr %StackValue, %Stack %stack, i64 1
     %intStackPointer = ptrtoint %StackPointer %stackPointer to i64
-    %intBase = ptrtoint %Stack %stack to i64
+    %intEnd = ptrtoint ptr %end to i64
 
-    %size = sub i64 %intStackPointer, %intBase
+    %size = sub i64 %intEnd, %intStackPointer
     %nextSize = add i64 %size, %n
     %newSize = call i64 @nextPowerOfTwo(i64 %nextSize)
 
     %newStack = call preserve_mostcc ptr @growStack(%Stack %stack, i64 %size, i64 %newSize)
-    %newLimit = getelementptr i8, %Base %newStack, i64 %newSize
-    %newStackPointer = getelementptr i8, %Base %newStack, i64 %size
-
-    %newLimit_pointer = getelementptr %StackValue, %Stack %newStack, i64 0, i32 2
-    store %Limit %newLimit, ptr %newLimit_pointer, !alias.scope !11, !noalias !21
+    %newEnd = getelementptr %StackValue, %Stack %newStack, i64 1
+    %negatedSize = sub i64 0, %size
+    %newStackPointer = getelementptr i8, ptr %newEnd, i64 %negatedSize
 
     %prompt_pointer = getelementptr %StackValue, %Stack %newStack, i64 0, i32 3
     %prompt = load %Prompt, ptr %prompt_pointer, !alias.scope !11, !noalias !21
@@ -385,18 +389,18 @@ realloc:
 }
 
 define private %StackPointer @stackAllocate(%StackPointer %stackPointer, i64 %n) alwaysinline {
-    %nextStackPointer = getelementptr i8, %StackPointer %stackPointer, i64 %n
+    %negatedN = sub i64 0, %n
+    %nextStackPointer = getelementptr i8, %StackPointer %stackPointer, i64 %negatedN
     ret %StackPointer %nextStackPointer
 }
 
 define private %StackPointer @stackDeallocate(%Stack %stack, %StackPointer %stackPointer, i64 %n) {
     %limit_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 2
     %limit = load %Limit, ptr %limit_pointer, !alias.scope !11, !noalias !21
-    %isInside = icmp ule %StackPointer %stackPointer, %limit
+    %isInside = icmp uge %StackPointer %stackPointer, %limit
     call void @llvm.assume(i1 %isInside)
 
-    %o = sub i64 0, %n
-    %newStackPointer = getelementptr i8, %StackPointer %stackPointer, i64 %o
+    %newStackPointer = getelementptr i8, %StackPointer %stackPointer, i64 %n
 
     ret %StackPointer %newStackPointer
 }
@@ -409,20 +413,20 @@ define private i64 @nextPowerOfTwo(i64 %x) {
 }
 
 define private void @assumeFrameHeaderWasPopped(%Stack %stack, %StackPointer %stackPointer) alwaysinline {
-    %oldStackPointer = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 1
+    %oldStackPointer = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 -1
 
     %limit_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 2
     %limit = load %Limit, ptr %limit_pointer, !alias.scope !11, !noalias !21
-    %isInside = icmp ule %StackPointer %oldStackPointer, %limit
+    %isInside = icmp uge %StackPointer %oldStackPointer, %limit
     call void @llvm.assume(i1 %isInside)
     ret void
 }
 
 ; Small stack allocator
 ;
-; A stack is small if its capacity (`limit - base`) is at most 64kB. Free small stacks are kept for reuse
-; in one list per capacity, linked through their first word, and are never returned to the system
-; allocator. Large stacks use the system allocator, whose `realloc` can grow them without copying.
+; A stack is small if its capacity (from its limit to the end of its StackValue) is at most 64kB. Free
+; small stacks are kept for reuse in one list per capacity, linked through their first word, and are
+; never returned to the system allocator. Large stacks use the system allocator.
 
 ; Indexed by log_2(capacity): only 2^7 (a fresh stack) up to 2^16 (the largest small stack) are used,
 ; keeping entries 0 to 6 empty (cheaper than subtracting 7 every time).
@@ -478,32 +482,49 @@ large:
     ret void
 }
 
-define private i64 @stackCapacity(%Stack %stack) alwaysinline {
+; The start of a stack's allocation
+define private ptr @stackAllocation(%Stack %stack) alwaysinline {
     %limit_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 2
     %limit = load %Limit, ptr %limit_pointer, !alias.scope !11, !noalias !21
+    ret ptr %limit
+}
+
+define private i64 @stackCapacity(%Stack %stack) alwaysinline {
+    %limit = call ptr @stackAllocation(%Stack %stack)
+    %end = getelementptr %StackValue, %Stack %stack, i64 1
     %intLimit = ptrtoint %Limit %limit to i64
-    %intBase = ptrtoint %Stack %stack to i64
-    %capacity = sub i64 %intLimit, %intBase
+    %intEnd = ptrtoint ptr %end to i64
+    %capacity = sub i64 %intEnd, %intLimit
     ret i64 %capacity
 }
 
-; A small stack's used part moves into a new stack of the new capacity and the old one is released.
-; A large stack is `realloc`ed.
+; The StackValue of a stack whose allocation of the given capacity starts at the given address
+define private %Stack @stackAt(ptr %allocation, i64 %capacity) alwaysinline {
+    %end = getelementptr i8, ptr %allocation, i64 %capacity
+    %stack = getelementptr %StackValue, ptr %end, i64 -1
+    ret %Stack %stack
+}
+
+; The used part of a stack (its frames and its StackValue, `used` bytes) moves to the top of a new
+; allocation of the new capacity, and the old allocation is released. Returns the new stack, with its
+; limit set.
 ; preserves most registers, so that a function that may grow its stack need not save them around the call
 define private preserve_mostcc ptr @growStack(%Stack %stack, i64 %used, i64 %newCapacity) noinline cold {
-entry:
     %capacity = call i64 @stackCapacity(%Stack %stack)
-    %isSmall = call i1 @isSmallStack(i64 %capacity)
-    br i1 %isSmall, label %small, label %large
+    %allocation = call ptr @stackAllocation(%Stack %stack)
+    %newAllocation = call ptr @acquireStack(i64 %newCapacity)
+    %newStack = call %Stack @stackAt(ptr %newAllocation, i64 %newCapacity)
 
-large:
-    %reallocated = call ptr @realloc(ptr %stack, i64 %newCapacity)
-    ret ptr %reallocated
+    %end = getelementptr %StackValue, %Stack %stack, i64 1
+    %newEnd = getelementptr %StackValue, %Stack %newStack, i64 1
+    %negatedUsed = sub i64 0, %used
+    %source = getelementptr i8, ptr %end, i64 %negatedUsed
+    %target = getelementptr i8, ptr %newEnd, i64 %negatedUsed
+    %copied = call ptr @memcpy(ptr %target, ptr %source, i64 %used)
+    call void @releaseStack(ptr %allocation, i64 %capacity)
 
-small:
-    %newStack = call ptr @acquireStack(i64 %newCapacity)
-    %copied = call ptr @memcpy(ptr %newStack, ptr %stack, i64 %used)
-    call void @releaseStack(ptr %stack, i64 %capacity)
+    %newLimit_pointer = getelementptr %StackValue, %Stack %newStack, i64 0, i32 2
+    store %Limit %newAllocation, ptr %newLimit_pointer, !alias.scope !11, !noalias !21
     ret ptr %newStack
 }
 
@@ -514,9 +535,9 @@ define private %Stack @freshStack(%Stack %rest) {
     %prompt = call %Prompt @freshPrompt()
 
     %size = shl i64 1, 7 ; the smallest stack capacity, the first used entry of @freeSmallStacks
-    %stack = call ptr @acquireStack(i64 %size)
-    %stackPointer = getelementptr %StackValue, %Stack %stack, i64 1
-    %limit = getelementptr i8, ptr %stack, i64 %size
+    %limit = call ptr @acquireStack(i64 %size)
+    %stack = call %Stack @stackAt(ptr %limit, i64 %size)
+    %stackPointer = getelementptr %StackValue, %Stack %stack, i64 0
 
     %stack.0 = insertvalue %StackValue zeroinitializer, %StackPointer %stackPointer, 1
     %stack.1 = insertvalue %StackValue %stack.0, %Limit %limit, 2
@@ -664,7 +685,8 @@ define private %Stack @finishStack(%Stack %stack) {
 
     call void @erasePrompt(%Prompt %prompt)
     %capacity = call i64 @stackCapacity(%Stack %stack)
-    call void @releaseStack(ptr %stack, i64 %capacity)
+    %allocation = call ptr @stackAllocation(%Stack %stack)
+    call void @releaseStack(ptr %allocation, i64 %capacity)
 
     ret %Stack %rest
 }
@@ -688,17 +710,21 @@ define private %Stack @copyStack(%Stack %stack) alwaysinline {
     %stackPointer = load %StackPointer, ptr %stackPointer_pointer, !alias.scope !11, !noalias !21, !invariant.load !60
     %limit = load %Limit, ptr %limit_pointer, !alias.scope !11, !noalias !21
 
+    ; the used part: the frames and the StackValue above them
+    %end = getelementptr %StackValue, %Stack %stack, i64 1
     %intStackPointer = ptrtoint %StackPointer %stackPointer to i64
-    %intBase = ptrtoint %Stack %stack to i64
+    %intEnd = ptrtoint ptr %end to i64
     %intLimit = ptrtoint %Limit %limit to i64
-    %used = sub i64 %intStackPointer, %intBase
-    %size = sub i64 %intLimit, %intBase
+    %used = sub i64 %intEnd, %intStackPointer
+    %size = sub i64 %intEnd, %intLimit
 
-    %newStack = call ptr @acquireStack(i64 %size)
-    %newStackPointer = getelementptr i8, %Stack %newStack, i64 %used
-    %newLimit = getelementptr i8, %Stack %newStack, i64 %size
+    %newLimit = call ptr @acquireStack(i64 %size)
+    %newStack = call %Stack @stackAt(ptr %newLimit, i64 %size)
+    %newEnd = getelementptr %StackValue, %Stack %newStack, i64 1
+    %negatedUsed = sub i64 0, %used
+    %newStackPointer = getelementptr i8, ptr %newEnd, i64 %negatedUsed
 
-    %copied = call ptr @memcpy(ptr %newStack, ptr %stack, i64 %used)
+    %copied = call ptr @memcpy(ptr %newStackPointer, ptr %stackPointer, i64 %used)
 
     %newStackPointer_pointer = getelementptr %StackValue, %Stack %newStack, i64 0, i32 1
     %newLimit_pointer = getelementptr %StackValue, %Stack %newStack, i64 0, i32 2
@@ -824,7 +850,8 @@ done:
     ret void
 }
 
-; The frame's sharer (index -2) or eraser (index -1) are an offset stored before its return address's code
+; The frame's sharer (index -2) or eraser (index -1) are an offset stored before its return address's code.
+; Its sharer and eraser receive the address of its payload, right above its header.
 define private ptr @frameDescriptorEntry(%StackPointer %header, i64 %index) alwaysinline {
     %returnAddressPointer = getelementptr %FrameHeader, %StackPointer %header, i64 0, i32 0
     %returnAddress = load %ReturnAddress, ptr %returnAddressPointer, !alias.scope !12, !noalias !22
@@ -835,23 +862,24 @@ define private ptr @frameDescriptorEntry(%StackPointer %header, i64 %index) alwa
 }
 
 define private void @shareFrames(%StackPointer %stackPointer) alwaysinline {
-    %newStackPointer = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 -1
-    %sharer = call %Sharer @frameDescriptorEntry(%StackPointer %newStackPointer, i64 -2)
-    tail call void %sharer(%StackPointer %newStackPointer)
+    %payload = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 1
+    %sharer = call %Sharer @frameDescriptorEntry(%StackPointer %stackPointer, i64 -2)
+    tail call void %sharer(%StackPointer %payload)
     ret void
 }
 
 define private void @eraseFrames(%StackPointer %stackPointer) alwaysinline {
-    %newStackPointer = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 -1
-    %eraser = call %Eraser @frameDescriptorEntry(%StackPointer %newStackPointer, i64 -1)
-    tail call void %eraser(%StackPointer %newStackPointer)
+    %payload = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 1
+    %eraser = call %Eraser @frameDescriptorEntry(%StackPointer %stackPointer, i64 -1)
+    tail call void %eraser(%StackPointer %payload)
     ret void
 }
 
+; Frees the stack whose bottom frame ends at the given address, right below its StackValue
 define private void @freeStack(%StackPointer %stackPointer) alwaysinline {
-    %base = getelementptr %StackValue, %StackPointer %stackPointer, i64 -1
-    %capacity = call i64 @stackCapacity(%Stack %base)
-    call void @releaseStack(ptr %base, i64 %capacity)
+    %capacity = call i64 @stackCapacity(%Stack %stackPointer)
+    %allocation = call ptr @stackAllocation(%Stack %stackPointer)
+    call void @releaseStack(ptr %allocation, i64 %capacity)
     ret void
 }
 
@@ -885,9 +913,9 @@ define private %Stack @withEmptyStack() {
 define private effektcc %Return @return_Pos(%Pos %argument) {
     %stack = call %Stack @llvm.aarch64.effekt.get.stack()
     %startStackPointer = call %StackPointer @restoreStackPointer(%Stack %stack)
-    %stackPointer = call %StackPointer @stackDeallocate(%Stack %stack, %StackPointer %startStackPointer, i64 8) ; |%FrameHeader|
-    %returnAddressPointer = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 0, i32 0
+    %returnAddressPointer = getelementptr %FrameHeader, %StackPointer %startStackPointer, i64 0, i32 0
     %returnAddress = load %ReturnAddress, ptr %returnAddressPointer, !alias.scope !12, !noalias !22
+    %stackPointer = call %StackPointer @stackDeallocate(%Stack %stack, %StackPointer %startStackPointer, i64 8) ; |%FrameHeader|
     call void @llvm.aarch64.effekt.set.sp(%StackPointer %stackPointer)
     %returned = musttail call effektcc %Return %returnAddress(%Pos %argument)
     ret %Return %returned
@@ -910,9 +938,9 @@ define ccc void @runTopLevel(ptr %entry) noinline {
 
 define ccc void @resume_Int(%Stack %stack, %Int %argument) noinline {
     %startStackPointer = call %StackPointer @restoreStackPointer(%Stack %stack)
-    %stackPointer = call %StackPointer @stackDeallocate(%Stack %stack, %StackPointer %startStackPointer, i64 8) ; |%FrameHeader|
-    %returnAddressPointer = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 0, i32 0
+    %returnAddressPointer = getelementptr %FrameHeader, %StackPointer %startStackPointer, i64 0, i32 0
     %returnAddress = load %ReturnAddress, ptr %returnAddressPointer, !alias.scope !12, !noalias !22
+    %stackPointer = call %StackPointer @stackDeallocate(%Stack %stack, %StackPointer %startStackPointer, i64 8) ; |%FrameHeader|
     %savedStack = call ptr @llvm.aarch64.effekt.get.stack()
     %savedStackPointer = call ptr @llvm.aarch64.effekt.get.sp()
     call void @llvm.aarch64.effekt.set.stack(%Stack %stack)
@@ -925,9 +953,9 @@ define ccc void @resume_Int(%Stack %stack, %Int %argument) noinline {
 
 define ccc void @resume_Pos(%Stack %stack, %Pos %argument) noinline {
     %startStackPointer = call %StackPointer @restoreStackPointer(%Stack %stack)
-    %stackPointer = call %StackPointer @stackDeallocate(%Stack %stack, %StackPointer %startStackPointer, i64 8) ; |%FrameHeader|
-    %returnAddressPointer = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 0, i32 0
+    %returnAddressPointer = getelementptr %FrameHeader, %StackPointer %startStackPointer, i64 0, i32 0
     %returnAddress = load %ReturnAddress, ptr %returnAddressPointer, !alias.scope !12, !noalias !22
+    %stackPointer = call %StackPointer @stackDeallocate(%Stack %stack, %StackPointer %startStackPointer, i64 8) ; |%FrameHeader|
     %savedStack = call ptr @llvm.aarch64.effekt.get.stack()
     %savedStackPointer = call ptr @llvm.aarch64.effekt.get.sp()
     call void @llvm.aarch64.effekt.set.stack(%Stack %stack)

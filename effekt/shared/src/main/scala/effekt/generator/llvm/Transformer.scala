@@ -276,7 +276,10 @@ object Transformer {
         }
 
         spillReturnAddress()
-        emit(Call(name, Ccc(), referenceType, newReference, stackArguments))
+        // the stack grows downward: the variable is the environment pushed below
+        val variablePointer = LocalReference(stackPointerType, freshName("variable_pointer"))
+        emit(GetElementPtr(variablePointer.name, IntegerType8(), getStackPointer(), List(-environmentSize(environment))))
+        emit(Call(name, Ccc(), referenceType, newReference, List(getStack(), variablePointer)))
 
         shareValues(environment, freeVariables(rest));
         pushFrameOnto(environment, returnAddressName);
@@ -965,8 +968,8 @@ object Transformer {
             emit(Comment(s"${kind} eraser, ${freshEnvironment.length} free variables"))
 
             val nextStackPointer = LocalReference(stackPointerType, freshName("stackPointer"));
-            emit(GetElementPtr(nextStackPointer.name, IntegerType8(), LocalReference(stackPointerType, "stackPointer"), List(-environmentSize(freshEnvironment))));
-            loadEnvironmentAt(nextStackPointer, freshEnvironment, StackPointer);
+            emit(GetElementPtr(nextStackPointer.name, IntegerType8(), LocalReference(stackPointerType, "stackPointer"), List(environmentSize(freshEnvironment))));
+            loadEnvironmentAt(LocalReference(stackPointerType, "stackPointer"), freshEnvironment, StackPointer);
 
             eraseValues(freshEnvironment, Set());
             val next = if (kind == StackEraser) freeStack else eraseFrames // TODO: improve this (in RTS?)
@@ -990,8 +993,8 @@ object Transformer {
         emit(Comment(s"${kind} sharer, ${freshEnvironment.length} free variables"))
 
         val nextStackPointer = LocalReference(stackPointerType, freshName("stackPointer"));
-        emit(GetElementPtr(nextStackPointer.name, IntegerType8(), LocalReference(stackPointerType, "stackPointer"), List(-environmentSize(freshEnvironment))));
-        loadEnvironmentAt(nextStackPointer, freshEnvironment, StackPointer);
+        emit(GetElementPtr(nextStackPointer.name, IntegerType8(), LocalReference(stackPointerType, "stackPointer"), List(environmentSize(freshEnvironment))));
+        loadEnvironmentAt(LocalReference(stackPointerType, "stackPointer"), freshEnvironment, StackPointer);
 
         shareValues(freshEnvironment, Set.from(freshEnvironment));
 
@@ -1033,37 +1036,38 @@ object Transformer {
 
   /**
    * Pushes the environment of a frame. Its return address goes into the register; the one that was
-   * there before goes into memory, below the environment, as the header of the frame beneath.
+   * there before goes into memory, above the environment, as the header of the frame beneath.
    */
   def pushFrameOnto(environment: machine.Environment, returnAddressName: String)(using ModuleContext, FunctionContext, BlockContext) = {
     val size = environmentSize(environment);
     val header = BC.returnAddress
 
-    // room for a header above the environment too: the return address assumes it (see `assumeFrameHeaderWasPopped`)
+    // room for a header below the environment too: the return address assumes it (see `assumeFrameHeaderWasPopped`)
     updateStack(checkLimit, stackArguments :+ ConstantInt(size + frameHeaderSize + (if (header.isDefined) frameHeaderSize else 0)))
 
     header.foreach(pushReturnAddress)
 
-    if (size > 0) {
-      val environmentPointer = getStackPointer()
-      storeEnvironmentAt(environmentPointer, environment, StackPointer);
-      val stackPointer = LocalReference(stackPointerType, freshName("stackPointer"));
-      emit(Call(stackPointer.name, Ccc(), stackPointerType, stackAllocate, List(environmentPointer, ConstantInt(size))));
-      setStackPointer(stackPointer);
-    }
+    if (size > 0) pushEnvironment(environment)
 
     BC.returnAddress = Some(ConstantGlobal(returnAddressName))
   }
 
   /** Stores a return address as the header of the topmost frame; the caller checked the limit. */
   def pushReturnAddress(returnAddress: Operand)(using ModuleContext, FunctionContext, BlockContext): Unit = {
-    val headerPointer = getStackPointer()
+    val headerPointer = LocalReference(stackPointerType, freshName("stackPointer"));
+    emit(Call(headerPointer.name, Ccc(), stackPointerType, stackAllocate, List(getStackPointer(), ConstantInt(frameHeaderSize))));
+    setStackPointer(headerPointer);
     val returnAddressPointer = LocalReference(PointerType(), freshName("returnAddress_pointer"));
     emit(GetElementPtr(returnAddressPointer.name, frameHeaderType, headerPointer, List(0, 0)));
     emit(Store(returnAddressPointer, returnAddress, 8, StackPointer));
+  }
+
+  /** Pushes an environment; the caller checked the limit. The stack grows downward: it is stored at the new stack pointer. */
+  def pushEnvironment(environment: machine.Environment)(using ModuleContext, FunctionContext, BlockContext): Unit = {
     val stackPointer = LocalReference(stackPointerType, freshName("stackPointer"));
-    emit(Call(stackPointer.name, Ccc(), stackPointerType, stackAllocate, List(headerPointer, ConstantInt(frameHeaderSize))));
+    emit(Call(stackPointer.name, Ccc(), stackPointerType, stackAllocate, List(getStackPointer(), ConstantInt(environmentSize(environment)))));
     setStackPointer(stackPointer);
+    storeEnvironmentAt(stackPointer, environment, StackPointer);
   }
 
   /** Moves the return address from the register into memory, so that the stack is complete in memory. */
@@ -1110,11 +1114,7 @@ object Transformer {
       val size = environmentSize(arguments)
       emit(Comment(s"${arguments.length} arguments on the stack"))
       updateStack(checkLimit, stackArguments :+ ConstantInt(size))
-      val environmentPointer = getStackPointer()
-      storeEnvironmentAt(environmentPointer, arguments, StackPointer)
-      val stackPointer = LocalReference(stackPointerType, freshName("stackPointer"))
-      emit(Call(stackPointer.name, Ccc(), stackPointerType, stackAllocate, List(environmentPointer, ConstantInt(size))))
-      setStackPointer(stackPointer)
+      pushEnvironment(arguments)
     }
 
   /** Pops the parameters that do not fit in registers (see [[splitArguments]]). */
@@ -1125,11 +1125,11 @@ object Transformer {
     if (environment.isEmpty) {
       ()
     } else {
+      loadEnvironmentAt(getStackPointer(), environment, StackPointer)
       val stackPointer = LocalReference(stackPointerType, freshName("stackPointer"));
       val size = ConstantInt(environmentSize(environment));
       emit(Call(stackPointer.name, Ccc(), stackPointer.tpe, stackDeallocate, stackArguments :+ size));
       setStackPointer(stackPointer);
-      loadEnvironmentAt(stackPointer, environment, StackPointer)
     }
   }
 
@@ -1203,14 +1203,13 @@ object Transformer {
 
   def popReturnAddressFrom(returnAddressName: String)(using ModuleContext, FunctionContext, BlockContext): Unit = {
 
+    val returnAddressPointer = LocalReference(PointerType(), freshName("returnAddress_pointer"));
+    emit(GetElementPtr(returnAddressPointer.name, frameHeaderType, getStackPointer(), List(0, 0)));
+    emit(Load(returnAddressName, returnAddressType, returnAddressPointer, 8, StackPointer));
+
     val stackPointer = LocalReference(stackPointerType, freshName("stackPointer"));
     emit(Call(stackPointer.name, Ccc(), stackPointer.tpe, stackDeallocate, stackArguments :+ ConstantInt(frameHeaderSize)));
     setStackPointer(stackPointer);
-
-    val returnAddressPointer = LocalReference(PointerType(), freshName("returnAddress_pointer"));
-    emit(GetElementPtr(returnAddressPointer.name, frameHeaderType, stackPointer, List(0, 0)));
-
-    emit(Load(returnAddressName, returnAddressType, returnAddressPointer, 8, StackPointer));
   }
 
   val newObject = ConstantGlobal("newObject");
