@@ -37,6 +37,11 @@
 ;   +-----------------------------+          +-------------------------+
 ;
 ; A sharer / eraser of a frame are stored before its return address (as LLVM prefix data).
+;
+; Running code keeps the return address of the topmost frame in a register, as the third parameter
+; of definitions and operations, and stores it as the frame's header only when it pushes another
+; frame, or before the stack is captured, switched, or handed to C. Return addresses of frames take
+; no such parameter: they are called with the header of the frame below in memory.
 
 ; A stack pointer points to the top-most frame followed by all other frames.
 ;
@@ -854,19 +859,9 @@ define private void @topLevelEraser(%Environment %environment) {
     unreachable ; should never be called
 }
 
+; The bottom frame's return address, `@topLevel`, is passed in the register (see `runTopLevel`)
 define private %Stack @withEmptyStack() {
     %stack = call %Stack @freshStack(%Stack null)
-
-    %stackStackPointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 1
-    %stackPointer = load %StackPointer, ptr %stackStackPointer, !alias.scope !11, !noalias !21
-
-    %returnAddressPointer = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 0, i32 0
-
-    store %ReturnAddress @topLevel, ptr %returnAddressPointer, !alias.scope !12, !noalias !22
-
-    %stackPointer_2 = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 1
-    store %StackPointer %stackPointer_2, ptr %stackStackPointer, !alias.scope !11, !noalias !21
-
     ret %Stack %stack
 }
 
@@ -887,7 +882,7 @@ define private tailcc void @return_Pos(%Stack %stack, %Pos %argument) "no_callee
 define ccc void @runTopLevel(ptr %entry) noinline {
     %stack = call %Stack @withEmptyStack()
     %stackPointer = call %StackPointer @restoreStackPointer(%Stack %stack)
-    tail call tailcc void %entry(%Stack %stack, %StackPointer %stackPointer) "no_callee_saved_registers"
+    tail call tailcc void %entry(%Stack %stack, %StackPointer %stackPointer, %ReturnAddress @topLevel) "no_callee_saved_registers"
     ret void
 }
 
@@ -918,7 +913,7 @@ define ccc void @run(%Neg %function) noinline {
     %functionPointerPointer = getelementptr ptr, ptr %arrayPointer, i64 0
     %functionPointer = load ptr, ptr %functionPointerPointer, !alias.scope !15, !noalias !25
 
-    tail call tailcc %Pos %functionPointer(%Stack %stack, %StackPointer %stackPointer, %Object %object) "no_callee_saved_registers"
+    tail call tailcc %Pos %functionPointer(%Stack %stack, %StackPointer %stackPointer, %ReturnAddress @topLevel, %Object %object) "no_callee_saved_registers"
     ret void
 }
 
@@ -931,7 +926,7 @@ define ccc void @run_Int(%Neg %function, %Int %argument) noinline {
     %functionPointerPointer = getelementptr ptr, ptr %arrayPointer, i64 0
     %functionPointer = load ptr, ptr %functionPointerPointer, !alias.scope !15, !noalias !25
 
-    tail call tailcc %Pos %functionPointer(%Stack %stack, %StackPointer %stackPointer, %Object %object, %Int %argument) "no_callee_saved_registers"
+    tail call tailcc %Pos %functionPointer(%Stack %stack, %StackPointer %stackPointer, %ReturnAddress @topLevel, %Object %object, %Int %argument) "no_callee_saved_registers"
     ret void
 }
 
@@ -944,7 +939,7 @@ define ccc void @run_Pos(%Neg %function, %Pos %argument) noinline {
     %functionPointerPointer = getelementptr ptr, ptr %arrayPointer, i64 0
     %functionPointer = load ptr, ptr %functionPointerPointer, !alias.scope !15, !noalias !25
 
-    tail call tailcc %Pos %functionPointer(%Stack %stack, %StackPointer %stackPointer, %Object %object, %Pos %argument) "no_callee_saved_registers"
+    tail call tailcc %Pos %functionPointer(%Stack %stack, %StackPointer %stackPointer, %ReturnAddress @topLevel, %Object %object, %Pos %argument) "no_callee_saved_registers"
     ret void
 }
 

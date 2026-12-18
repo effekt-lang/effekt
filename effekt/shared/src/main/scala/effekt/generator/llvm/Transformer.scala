@@ -115,7 +115,7 @@ object Transformer {
   def transform(definition: machine.Definition)(using ModuleContext): Unit = definition match {
    case machine.Definition(machine.Label(name, environment), body) =>
         val parameters = environment.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
-        defineLabel(name, parameters) {
+        defineLabel(name, parameters, takesReturnAddress = true) {
           emit(Comment(s"definition $name, environment length ${environment.length}"))
           eraseValues(environment, freeVariables(body))
           transform(body)
@@ -128,7 +128,7 @@ object Transformer {
      case machine.Jump(label, arguments) =>
         emit(Comment(s"jump ${label.name}"))
         shareValues(arguments, Set())
-        emit(callLabel(transform(label), arguments.map(transform)))
+        emit(callLabel(transform(label), returnAddressInRegister() :: arguments.map(transform)))
         RetVoid()
 
       case machine.Construct(variable, tag, values, rest) =>
@@ -166,10 +166,12 @@ object Transformer {
 
         val stack = getStack()
         val stackPointer = getStackPointer()
+        val returnAddress = BC.returnAddress
         def labelClause(clause: machine.Clause, isDefault: Boolean): String = {
           implicit val BC = BlockContext()
           BC.stack = stack
           BC.stackPointer = stackPointer
+          BC.returnAddress = returnAddress
 
           consumeObject(LocalReference(objectType, objectName), clause.parameters, freeVariables(clause.body));
           eraseValues(freeInClauses.toList, freeVariables(clause));
@@ -209,7 +211,7 @@ object Transformer {
         val clauseNames = clauses.map { clause =>
           val clauseName = freshName(variable.name + "_clause");
           val parameters = clause.parameters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
-          defineLabel(clauseName, Parameter(objectType, "closure") +: parameters) {
+          defineLabel(clauseName, Parameter(objectType, "closure") +: parameters, takesReturnAddress = true) {
             emit(Comment(s"new ${clauseName}, ${clause.parameters.length} parameters"))
             consumeObject(LocalReference(objectType, "closure"), closureEnvironment, freeVariables(clause));
             eraseValues(clause.parameters, freeVariables(clause.body));
@@ -238,12 +240,13 @@ object Transformer {
         val pointerName = freshName("functionPointer_pointer");
         val functionName = freshName("functionPointer");
         val arguments = values.map(transform)
+        val returnAddress = returnAddressInRegister()
 
         emit(ExtractValue(vtableName, transform(value), 0));
         emit(ExtractValue(objectName, transform(value), 1));
         emit(GetElementPtr(pointerName, methodType, LocalReference(PointerType(), vtableName), List(tag)))
         emit(Load(functionName, methodType, LocalReference(PointerType(), pointerName), 8, VTable))
-        emit(callLabel(LocalReference(methodType, functionName), LocalReference(objectType, objectName) +: arguments))
+        emit(callLabel(LocalReference(methodType, functionName), returnAddress :: LocalReference(objectType, objectName) :: arguments))
         RetVoid()
 
       case machine.Var(ref @ machine.Variable(name, machine.Type.Reference(tpe)), init, returnTypes, rest) =>
@@ -263,6 +266,7 @@ object Transformer {
           RetVoid()
         }
 
+        spillReturnAddress()
         emit(Call(name, Ccc(), referenceType, newReference, stackArguments))
 
         shareValues(environment, freeVariables(rest));
@@ -328,15 +332,13 @@ object Transformer {
       case machine.Return(values) =>
         emit(Comment(s"return, ${values.length} values"))
         shareValues(values, Set())
-
-        val returnAddress = LocalReference(returnAddressType, freshName("returnAddress"));
-        popReturnAddressFrom(returnAddress.name);
-        emit(callLabel(returnAddress, values.map(transform)))
+        emit(callLabel(returnAddressInRegister(), values.map(transform)))
         RetVoid()
 
       case machine.Reset(prompt, frame, rest) =>
         emit(Comment(s"Reset ${prompt.name}"))
 
+        spillReturnAddress()
         updateStack(reset, stackArguments)
 
         emit(Call(prompt.name, Ccc(), promptType, currentPrompt, stackArguments))
@@ -367,11 +369,13 @@ object Transformer {
       case machine.Resume(value, rest) =>
         emit(Comment(s"Resume ${value.name}"))
         shareValues(List(value), freeVariables(rest));
+        spillReturnAddress()
         updateStack(resume, stackArguments :+ transform(value))
         transform(rest)
 
       case machine.Shift(variable, prompt, rest) =>
         emit(Comment(s"Shift ${variable.name}, prompt=${prompt.name}"))
+        spillReturnAddress()
         val pair = LocalReference(StructureType(List(resumptionType, stackAndPointerType), packed = false), freshName("pair"));
         emit(Call(pair.name, Ccc(), pair.tpe, shift, stackArguments :+ transform(prompt)));
 
@@ -419,6 +423,7 @@ object Transformer {
         emit(Comment(s"foreignJump $foreign, ${values.length} values"))
         shareValues(values, Set())
         // the foreign code receives the stack, so its stack pointer is saved in it
+        spillReturnAddress()
         val saved = LocalReference(stackType, freshName("saved"))
         emit(Call(saved.name, Ccc(), stackType, saveStackPointer, stackArguments))
         emit(Call("_", Tailcc(), VoidType(), ConstantGlobal(foreign), saved :: values.map(transform), musttail = true))
@@ -620,9 +625,16 @@ object Transformer {
     emit(function)
   }
 
-  def defineLabel(name: String, parameters: List[Parameter], prefix: Option[Operand] = None)(prog: (FunctionContext, BlockContext) ?=> Terminator): ModuleContext ?=> Unit = {
+  /**
+   * Defines an Effekt function. If it `takesReturnAddress` (definitions and operations), the
+   * return address of the topmost frame arrives in a register, as its third parameter. Otherwise
+   * (the return addresses of frames) it is in memory, as the header of the topmost frame.
+   */
+  def defineLabel(name: String, parameters: List[Parameter], prefix: Option[Operand] = None, takesReturnAddress: Boolean = false)(prog: (FunctionContext, BlockContext) ?=> Terminator): ModuleContext ?=> Unit = {
     implicit val FC = FunctionContext();
     implicit val BC = BlockContext();
+    val returnAddressParameter = Parameter(returnAddressType, "returnAddress")
+    BC.returnAddress = if (takesReturnAddress) Some(LocalReference(returnAddressType, returnAddressParameter.name)) else None
 
     val terminator = prog;
 
@@ -630,7 +642,7 @@ object Transformer {
     val instructions = BC.instructions; BC.instructions = null;
 
     val entryBlock = BasicBlock("entry", instructions, terminator);
-    val function = Function(Private(), Tailcc(), VoidType(), name, stackParameters ++ parameters, entryBlock :: basicBlocks, prefix);
+    val function = Function(Private(), Tailcc(), VoidType(), name, stackParameters ++ (if (takesReturnAddress) List(returnAddressParameter) else Nil) ++ parameters, entryBlock :: basicBlocks, prefix);
 
     emit(function)
   }
@@ -642,8 +654,6 @@ object Transformer {
   def callLabel(name: Operand, arguments: List[Operand])(using BlockContext): Instruction =
     Call("_", Tailcc(), VoidType(), name, stackArguments ++ arguments, musttail = true)
 
-  def callLabelTransition(name: Operand, arguments: List[Operand])(using BlockContext): Instruction =
-    Call("_", Tailcc(), VoidType(), name, stackArguments ++ arguments)
 
   def initialEnvironmentPointer = LocalReference(environmentType, "environment")
 
@@ -819,27 +829,57 @@ object Transformer {
     }
   }
 
+  /**
+   * Pushes the environment of a frame. Its return address goes into the register; the one that was
+   * there before goes into memory, below the environment, as the header of the frame beneath.
+   */
   def pushFrameOnto(environment: machine.Environment, returnAddressName: String)(using ModuleContext, FunctionContext, BlockContext) = {
     val size = environmentSize(environment);
+    val header = BC.returnAddress
 
-    updateStack(checkLimit, stackArguments :+ ConstantInt(size + frameHeaderSize))
+    // room for a header above the environment too: the return address assumes it (see `assumeFrameHeaderWasPopped`)
+    updateStack(checkLimit, stackArguments :+ ConstantInt(size + frameHeaderSize + (if (header.isDefined) frameHeaderSize else 0)))
 
-    // the frame starts at the stack pointer: first its environment, then its header
-    val environmentPointer = getStackPointer()
+    header.foreach(pushReturnAddress)
 
-    storeEnvironmentAt(environmentPointer, environment, StackPointer);
+    if (size > 0) {
+      val environmentPointer = getStackPointer()
+      storeEnvironmentAt(environmentPointer, environment, StackPointer);
+      val stackPointer = LocalReference(stackPointerType, freshName("stackPointer"));
+      emit(Call(stackPointer.name, Ccc(), stackPointerType, stackAllocate, List(environmentPointer, ConstantInt(size))));
+      setStackPointer(stackPointer);
+    }
 
-    val headerPointer = LocalReference(stackPointerType, freshName("headerPointer"));
-    emit(Call(headerPointer.name, Ccc(), stackPointerType, stackAllocate, List(environmentPointer, ConstantInt(size))));
+    BC.returnAddress = Some(ConstantGlobal(returnAddressName))
+  }
+
+  /** Stores a return address as the header of the topmost frame; the caller checked the limit. */
+  def pushReturnAddress(returnAddress: Operand)(using ModuleContext, FunctionContext, BlockContext): Unit = {
+    val headerPointer = getStackPointer()
+    val returnAddressPointer = LocalReference(PointerType(), freshName("returnAddress_pointer"));
+    emit(GetElementPtr(returnAddressPointer.name, frameHeaderType, headerPointer, List(0, 0)));
+    emit(Store(returnAddressPointer, returnAddress, 8, StackPointer));
     val stackPointer = LocalReference(stackPointerType, freshName("stackPointer"));
     emit(Call(stackPointer.name, Ccc(), stackPointerType, stackAllocate, List(headerPointer, ConstantInt(frameHeaderSize))));
     setStackPointer(stackPointer);
-
-    val returnAddressPointer = LocalReference(PointerType(), freshName("returnAddress_pointer"));
-    emit(GetElementPtr(returnAddressPointer.name, frameHeaderType, headerPointer, List(0, 0)));
-
-    emit(Store(returnAddressPointer, ConstantGlobal(returnAddressName), 8, StackPointer));
   }
+
+  /** Moves the return address from the register into memory, so that the stack is complete in memory. */
+  def spillReturnAddress()(using ModuleContext, FunctionContext, BlockContext): Unit =
+    BC.returnAddress.foreach { returnAddress =>
+      updateStack(checkLimit, stackArguments :+ ConstantInt(frameHeaderSize))
+      pushReturnAddress(returnAddress)
+      BC.returnAddress = None
+    }
+
+  /** The return address of the topmost frame, popped from memory if it is not in the register. */
+  def returnAddressInRegister()(using ModuleContext, FunctionContext, BlockContext): Operand =
+    BC.returnAddress.getOrElse {
+      val returnAddress = LocalReference(returnAddressType, freshName("returnAddress"));
+      popReturnAddressFrom(returnAddress.name);
+      BC.returnAddress = Some(returnAddress)
+      returnAddress
+    }
 
   def popEnvironmentFrom(environment: machine.Environment)(using ModuleContext, FunctionContext, BlockContext): Unit = {
     if (environment.isEmpty) {
@@ -998,6 +1038,8 @@ object Transformer {
   class BlockContext() {
     var stack: Operand = LocalReference(stackType, "stack");
     var stackPointer: Operand = LocalReference(stackPointerType, "stackPointer");
+    // the return address of the topmost frame, if it is in a register; otherwise it is in memory
+    var returnAddress: Option[Operand] = None;
     var instructions: List[Instruction] = List();
   }
 
