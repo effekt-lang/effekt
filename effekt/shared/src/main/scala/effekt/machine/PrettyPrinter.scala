@@ -84,6 +84,9 @@ object PrettyPrinter extends ParenPrettyPrinter {
       "val" <+> toDoc(parameters) <+> "=" <+> toDoc(rest) <> ";" <> line <>
         toDocStmts(body)
 
+    case Call(names, label, arguments, rest) =>
+      "let" <+> toDoc(names) <+> "=" <+> "call" <+> label <> parens(arguments map toDoc) <> ";" <> line <> toDocStmts(rest)
+
     case Return(arguments) =>
       "return" <+> hsep(arguments map toDoc, ",")
 

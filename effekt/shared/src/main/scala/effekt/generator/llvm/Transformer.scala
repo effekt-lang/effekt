@@ -22,6 +22,8 @@ object Transformer {
     case machine.Program(declarations, definitions, entry) =>
 
       given MC: ModuleContext = ModuleContext(debug = C.config.debug());
+      MC.directCalls = DirectCalls(definitions)
+      MC.argumentRegisters = C.config.llvmArgumentRegisters()
       declarations.foreach(transform);
       definitions.foreach(transform);
 
@@ -114,6 +116,7 @@ object Transformer {
 
   def transform(definition: machine.Definition)(using ModuleContext): Unit = definition match {
    case machine.Definition(machine.Label(name, environment), body) =>
+        MC.definition = name
         val parameters = environment.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
         defineLabel(name, parameters, takesReturnAddress = true) {
           emit(Comment(s"definition $name, environment length ${environment.length}"))
@@ -304,6 +307,12 @@ object Transformer {
         shareValues(List(value), freeVariables(rest))
         transform(rest)
 
+      case machine.Call(names, label, arguments, rest) if MC.directCalls.native(MC.definition, label.name) && returnedInRegisters(names) && passedInRegisters(arguments) =>
+        nativeCall(names, label, arguments, rest)
+
+      case machine.Call(names, label, arguments, rest) =>
+        transform(machine.PushFrame(machine.Clause(names, rest), machine.Jump(label, arguments)))
+
       case machine.PushFrame(frame, rest) =>
         val frameEnvironment = freeVariables(frame).toList;
 
@@ -405,11 +414,12 @@ object Transformer {
         val header = ConstantStruct(headerType, List(ConstantInt(0), ConstantGlobal("c_bytearray_erase_noop")))
         val bytes = ConstantArray(IntegerType8(), utf8.map { b => ConstantInteger8(b) }.toList)
         val literalType = StructureType(List(headerType, ArrayType(utf8.size, IntegerType8())), packed = true)
-        emit(GlobalVariable(s"${bind}.lit", ConstantStruct(literalType, List(header, bytes)), 8)) // needs alignment because it's packed
+        val literalName = freshName(bind + "_lit")
+        emit(GlobalVariable(literalName, ConstantStruct(literalType, List(header, bytes)), 8)) // needs alignment because it's packed
 
         val temporaryName = freshName(bind + "_tmp")
         emit(InsertValue(temporaryName, ConstantAggregateZero(positiveType), ConstantInt(utf8.size), 0))
-        emit(InsertValue(bind, LocalReference(positiveType, temporaryName), ConstantGlobal(s"$bind.lit"), 1))
+        emit(InsertValue(bind, LocalReference(positiveType, temporaryName), ConstantGlobal(literalName), 1))
         shareValue(v)
 
         eraseValues(List(v), freeVariables(rest));
@@ -485,6 +495,28 @@ object Transformer {
        emit(Call("_", Ccc(), VoidType(), hole, List(ConstantGlobal(s"$litName.lit"))))
        Unreachable() // hole never returns
     }
+
+  /** A native call (see [[DirectCalls]]): the frame stays in registers, and the callee returns natively. */
+  def nativeCall(names: machine.Environment, label: machine.Label, arguments: machine.Environment, rest: machine.Statement)(using ModuleContext, FunctionContext, BlockContext): Terminator = {
+    val frameEnvironment = freeVariables(machine.Clause(names, rest)).toList;
+    emit(Comment(s"native call ${label.name}, ${frameEnvironment.length} free variables stay in registers"))
+    shareValues(frameEnvironment, ListSet.from(arguments));
+    shareValues(arguments, Set())
+
+    val returnAddress = getDirectReturn(names.map(_.tpe))
+    val returned = LocalReference(returnedType, freshName("returned"))
+    emit(Call(returned.name, Tailcc(), returnedType, transform(label), (stackArguments :+ returnAddress) ++ arguments.map(transform)))
+    // the callee pushed and popped frames, so the return address of our topmost frame is where it was
+    val stack = LocalReference(stackType, freshName("stack"))
+    val stackPointer = LocalReference(stackPointerType, freshName("stackPointer"))
+    emit(ExtractValue(stack.name, returned, 0))
+    emit(ExtractValue(stackPointer.name, returned, 1))
+    setStack(stack, stackPointer)
+    unpackReturned(names, returned)
+
+    eraseValues(names, freeVariables(rest))
+    transform(rest)
+  }
 
   def transform(label: machine.Label): ConstantGlobal =
     label match {
@@ -649,6 +681,135 @@ object Transformer {
   // A sharer/eraser of a frame are stored before the return address's code as offsets from it (see `shareFrames` and `eraseFrames` in rts.ll)
   def frameDescriptor(returnAddressName: String, sharer: ConstantGlobal, eraser: ConstantGlobal): Operand =
     ConstantArray(IntegerType64(), List(ConstantOffset(sharer.name, returnAddressName), ConstantOffset(eraser.name, returnAddressName)))
+
+  /**
+   * The return address of a native call: it returns natively what it receives, in the two words of
+   * `%Return`. It is a frame without environment, but never part of a captured stack (see `DirectCalls`).
+   */
+  def getDirectReturn(types: List[machine.Type])(using C: ModuleContext): ConstantGlobal =
+    C.directReturns.getOrElseUpdate(types, {
+      val name = freshName("directReturn")
+      val values = types.map { tpe => machine.Variable(freshName("value"), tpe) }
+      val parameters = values.map { case machine.Variable(n, tpe) => Parameter(transform(tpe), n) }
+      val sharer = getSharer(Nil, StackFrameSharer)
+      val eraser = getEraser(Nil, StackFrameEraser)
+      defineLabel(name, parameters, Some(frameDescriptor(name, sharer, eraser))) {
+        emit(Comment(s"direct return, ${values.length} values"))
+        val words = returnedWords(values.flatMap(packValue), types.flatMap { tpe => parts(tpe).get })
+        val fields = List(getStack(), getStackPointer()) ++ words
+        val result = fields.zipWithIndex.foldLeft[Operand](ConstantAggregateZero(returnedType)) { case (aggregate, (part, i)) =>
+          val next = LocalReference(returnedType, freshName("returned"))
+          emit(InsertValue(next.name, aggregate, part, i))
+          next
+        }
+        Ret(result)
+      }
+      ConstantGlobal(name)
+    })
+
+  // The results of a native call are returned in the two words of `%Return`, an `i64` and a `ptr`.
+  // Each value consists of parts that are an `i64` or a `ptr`; with two parts of the same kind, one is converted.
+
+  def parts(tpe: machine.Type): Option[List[Type]] = tpe match {
+    case machine.Positive() => Some(List(IntegerType64(), PointerType()))
+    case machine.Negative() => Some(List(PointerType(), PointerType()))
+    case machine.Type.Reference(_) => Some(List(PointerType(), IntegerType64()))
+    case machine.Type.Int() | machine.Type.Byte() | machine.Type.Double() => Some(List(IntegerType64()))
+    case machine.Type.Prompt() | machine.Type.Stack() => Some(List(PointerType()))
+    case machine.Type.CTpe(machine.CType.Ptr | machine.CType.Obj) => Some(List(PointerType()))
+    case machine.Type.CTpe(machine.CType.Integer(_, _) | machine.CType.Double | machine.CType.Float) => Some(List(IntegerType64()))
+    case machine.Type.CTpe(machine.CType.Void) => None
+  }
+
+  def returnedInRegisters(values: machine.Environment): Boolean =
+    values.map { v => parts(v.tpe) }.foldLeft[Option[Int]](Some(0)) { (n, p) => for { n <- n; p <- p } yield n + p.size }.exists(_ <= 2)
+
+  /**
+   * A native call passes the stack, the stack pointer, the return address and the arguments in registers.
+   * A `tailcc` callee pops its stack arguments, rounded up to 16 bytes, and for a call that returns,
+   * LLVM (21 and 23, AArch64) reserves only the unrounded area and may place a spill slot in the rest,
+   * where the callee's own tail calls overwrite it. Every part counts as an integer register, doubles included.
+   */
+  def passedInRegisters(arguments: machine.Environment)(using MC: ModuleContext): Boolean =
+    3 + arguments.map { a => parts(a.tpe).map(_.size).getOrElse(0) }.sum <= MC.argumentRegisters
+
+  /** Where each part goes: the indices into `%Return` (2 is the `i64`, 3 the `ptr`). */
+  def slots(kinds: List[Type]): List[Int] = kinds match {
+    case List(PointerType()) => List(3)
+    case List(_) => List(2)
+    case List(PointerType(), IntegerType64()) => List(3, 2)
+    case List(_, _) => List(2, 3)
+    case _ => Nil
+  }
+
+  def packValue(value: machine.Variable)(using ModuleContext, FunctionContext, BlockContext): List[Operand] = {
+    def cast(operation: String, operand: Operand, tpe: Type): Operand = {
+      val result = LocalReference(tpe, freshName("part")); emit(Cast(result.name, operation, operand, tpe)); result
+    }
+    def bitcast(operand: Operand, tpe: Type): Operand = {
+      val result = LocalReference(tpe, freshName("part")); emit(BitCast(result.name, operand, tpe)); result
+    }
+    def field(i: Int, tpe: Type): Operand = {
+      val result = LocalReference(tpe, freshName("part")); emit(ExtractValue(result.name, transform(value), i)); result
+    }
+    value.tpe match {
+      case machine.Positive() => List(field(0, IntegerType64()), field(1, PointerType()))
+      case machine.Negative() => List(field(0, PointerType()), field(1, PointerType()))
+      case machine.Type.Reference(_) => List(field(0, PointerType()), field(1, IntegerType64()))
+      case machine.Type.Byte() => List(cast("zext", transform(value), IntegerType64()))
+      case machine.Type.Double() | machine.Type.CTpe(machine.CType.Double) => List(bitcast(transform(value), IntegerType64()))
+      case machine.Type.CTpe(machine.CType.Float) => List(cast("zext", bitcast(transform(value), IntegerType32()), IntegerType64()))
+      case machine.Type.CTpe(machine.CType.Integer(bits, _)) if bits < 64 => List(cast("zext", transform(value), IntegerType64()))
+      case _ => List(transform(value))
+    }
+  }
+
+  /** The two words of `%Return` holding these parts. */
+  def returnedWords(parts: List[Operand], kinds: List[Type])(using ModuleContext, FunctionContext, BlockContext): List[Operand] = {
+    val words: Array[Operand] = Array(ConstantInt(0), ConstantNull(PointerType()))
+    parts.zip(kinds).zip(slots(kinds)).foreach { case ((part, kind), slot) =>
+      words(slot - 2) = (kind, slot) match {
+        case (PointerType(), 2) => val r = LocalReference(IntegerType64(), freshName("word")); emit(Cast(r.name, "ptrtoint", part, IntegerType64())); r
+        case (IntegerType64(), 3) => val r = LocalReference(PointerType(), freshName("word")); emit(Cast(r.name, "inttoptr", part, PointerType())); r
+        case _ => part
+      }
+    }
+    words.toList
+  }
+
+  /** Binds the parameters of a frame to what a native call returned. */
+  def unpackReturned(parameters: machine.Environment, returned: Operand)(using ModuleContext, FunctionContext, BlockContext): Unit = {
+    val kinds = parameters.flatMap { p => parts(p.tpe).get }
+    val words = slots(kinds).zip(kinds).map { (slot, kind) =>
+      val word = LocalReference(if (slot == 2) IntegerType64() else PointerType(), freshName("word"))
+      emit(ExtractValue(word.name, returned, slot))
+      (slot, kind) match {
+        case (2, PointerType()) => val r = LocalReference(PointerType(), freshName("part")); emit(Cast(r.name, "inttoptr", word, PointerType())); r
+        case (3, IntegerType64()) => val r = LocalReference(IntegerType64(), freshName("part")); emit(Cast(r.name, "ptrtoint", word, IntegerType64())); r
+        case _ => word
+      }
+    }
+    var remaining = words
+    parameters.foreach { case machine.Variable(name, tpe) =>
+      val n = parts(tpe).get.size
+      val mine = remaining.take(n); remaining = remaining.drop(n)
+      def aggregate(fields: List[Operand]): Unit = {
+        val partial = LocalReference(transform(tpe), freshName("partial"))
+        emit(InsertValue(partial.name, ConstantAggregateZero(transform(tpe)), fields(0), 0))
+        emit(InsertValue(name, partial, fields(1), 1))
+      }
+      tpe match {
+        case machine.Positive() | machine.Negative() | machine.Type.Reference(_) => aggregate(mine)
+        case machine.Type.Byte() => emit(Cast(name, "trunc", mine.head, IntegerType8()))
+        case machine.Type.Double() | machine.Type.CTpe(machine.CType.Double) => emit(BitCast(name, mine.head, DoubleType()))
+        case machine.Type.CTpe(machine.CType.Float) =>
+          val bits = LocalReference(IntegerType32(), freshName("part")); emit(Cast(bits.name, "trunc", mine.head, IntegerType32())); emit(BitCast(name, bits, FloatType()))
+        case machine.Type.CTpe(machine.CType.Integer(bits, _)) if bits < 64 => emit(Cast(name, "trunc", mine.head, transform(tpe)))
+        case machine.Type.Int() | machine.Type.CTpe(machine.CType.Integer(_, _)) => emit(Add(name, mine.head, ConstantInt(0)))
+        case _ => emit(BitCast(name, mine.head, transform(tpe)))
+      }
+    }
+  }
 
   /** Calls an Effekt function as a guaranteed tail call, passing on what it returns. */
   def tailCall(name: Operand, arguments: List[Operand])(using ModuleContext, BlockContext): Terminator = {
@@ -1021,6 +1182,11 @@ object Transformer {
     val consumers = mutable.HashMap[(List[machine.Type], List[Boolean]), ConstantGlobal]();
     val erasers = mutable.HashMap[(List[machine.Type], EraserKind), ConstantGlobal]();
     val sharers = mutable.HashMap[(List[machine.Type], SharerKind), ConstantGlobal]();
+    // which calls are native (see `DirectCalls`), the definition being translated, and the return addresses of native calls
+    var directCalls: DirectCalls = DirectCalls(Nil);
+    var argumentRegisters: Int = 0;
+    var definition: String = "";
+    val directReturns = mutable.HashMap[List[machine.Type], ConstantGlobal]();
   }
 
   def emit(definition: Definition)(using C: ModuleContext) =

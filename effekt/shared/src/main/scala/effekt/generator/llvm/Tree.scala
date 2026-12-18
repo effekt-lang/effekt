@@ -70,6 +70,8 @@ enum Instruction {
   case Store(address: Operand, value: Operand, alignment: Int, alias: AliasInfo)
   case GetElementPtr(result: String, tpe: Type, address: Operand, indices: List[Int])
   case BitCast(result: String, operand: Operand, typ: Type)
+  // a conversion such as `zext`, `trunc`, `ptrtoint` or `inttoptr`
+  case Cast(result: String, operation: String, operand: Operand, typ: Type)
   case Add(result: String, operand0: Operand, operand1: Operand)
   case FAdd(result: String, operand0: Operand, operand1: Operand)
   case InsertValue(result: String, aggregate: Operand, element: Operand, index: Int)

@@ -107,6 +107,9 @@ ${indentedLines(instructions.map(show).mkString("\n"))}
     case BitCast(result, operand, tpe) =>
       s"${localName(result)} = bitcast ${show(operand)} to ${show(tpe)}"
 
+    case Cast(result, operation, operand, tpe) =>
+      s"${localName(result)} = $operation ${show(operand)} to ${show(tpe)}"
+
     case Add(result, operand0, ConstantInt(n)) =>
       s"${localName(result)} = add ${show(operand0)}, $n"
     case Add(result, operand0, ConstantByte(n)) =>

@@ -327,6 +327,14 @@ object LLVMRunner extends Runner[String] {
     def isAArch64: Boolean = arch == "aarch64" || arch == "arm64"
     def isDarwin: Boolean = triple.contains("-darwin") || triple.contains("-macos")
     def isWindows: Boolean = triple.contains("-windows") || triple.contains("-mingw")
+    def isX86_64: Boolean = arch == "x86_64" || arch == "amd64"
+
+    /** The integer registers that carry a `tailcc` function's arguments; 0 for a target we have no number for. */
+    def argumentRegisters: Int =
+      if (isAArch64) 8
+      else if (isX86_64 && isWindows) 4
+      else if (isX86_64) 6
+      else 0
   }
 
   lazy val defaultTarget: Target = Target(clangCmd.flatMap { clang =>
