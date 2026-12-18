@@ -223,6 +223,75 @@ define void @eraseNegative(%Neg %value) alwaysinline {
     ret void
 }
 
+; Sharing and erasing by representation, for type splices: `call void @"share.${T}"(${T} %value)`
+
+define void @"share.i64"(i64 %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.i64"(i64 %value) alwaysinline {
+    ret void
+}
+
+define void @"share.i32"(i32 %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.i32"(i32 %value) alwaysinline {
+    ret void
+}
+
+define void @"share.i16"(i16 %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.i16"(i16 %value) alwaysinline {
+    ret void
+}
+
+define void @"share.i8"(i8 %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.i8"(i8 %value) alwaysinline {
+    ret void
+}
+
+define void @"share.double"(double %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.double"(double %value) alwaysinline {
+    ret void
+}
+
+define void @"share.%Pos"(%Pos %value) alwaysinline {
+    tail call void @sharePositive(%Pos %value)
+    ret void
+}
+
+define void @"erase.%Pos"(%Pos %value) alwaysinline {
+    tail call void @erasePositive(%Pos %value)
+    ret void
+}
+
+define void @"share.%Neg"(%Neg %value) alwaysinline {
+    tail call void @shareNegative(%Neg %value)
+    ret void
+}
+
+define void @"erase.%Neg"(%Neg %value) alwaysinline {
+    tail call void @eraseNegative(%Neg %value)
+    ret void
+}
+
+; Eraser of an object whose fields need no erasing
+define void @freeObject(%Pos %value) {
+    %object = extractvalue %Pos %value, 1
+    call void @free(ptr %object)
+    ret void
+}
+
 ; Make sure the given bytearray is unique (if rc=0 then keep it, otherwise copy it because it's shared).
 ; Note that we do the check here as opposed to in C since LTO does not inline C functions on `%Pos` on MacOS.
 define %Pos @uniqueByteArray(%Pos %array) alwaysinline {
