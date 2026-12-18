@@ -1,0 +1,3 @@
+module any_empty_match
+
+def exVeritateQuodlibet[A](a: Any): A = a match {}
