@@ -337,6 +337,30 @@ object LLVMRunner extends Runner[String] {
 
   lazy val lldCmd = discoverExecutable(List("ld64.lld"), List("--version"))
 
+  private val targetAttributesCache = scala.collection.concurrent.TrieMap.empty[(Option[String], Boolean), List[(String, String)]]
+
+  /**
+   * The CPU and features (`"target-cpu"`, `"target-features"`) that clang gives a C function when it
+   * compiles for the target and CPU of [[build]]. Generated functions carry them too: LLVM inlines a
+   * function only into one whose CPU features include its own, so otherwise no C function, such as
+   * one that an extern calls, is inlined into generated code.
+   *
+   * Empty if clang cannot be run.
+   */
+  def targetAttributes(config: EffektConfig): List[(String, String)] = {
+    val target = config.clangTarget.toOption
+    val native = config.native()
+    targetAttributesCache.getOrElseUpdate((target, native), clangCmd.toList.flatMap { clang =>
+      val cmd = Seq(clang, "-S", "-emit-llvm", "-x", "c", "-", "-o", "-") ++
+        target.map(t => s"--target=$t") ++ (if (native) Seq("-march=native") else Nil)
+      val probe = new java.io.ByteArrayInputStream("void effekt_target_probe(void) {}\n".getBytes("UTF-8"))
+      val ir = try Processes.output(scala.sys.process.Process(cmd) #< probe) catch { case _: Exception => "" }
+      List("target-cpu", "target-features").flatMap { key =>
+        s""""$key"="([^"]*)"""".r.findFirstMatchIn(ir).map(m => key -> m.group(1))
+      }
+    })
+  }
+
   def checkSetup(): Either[String, Unit] =
     clangCmd.getOrElseAborting { return Left("Cannot find clang. This is required to use the LLVM backend.") }
     Right(())
