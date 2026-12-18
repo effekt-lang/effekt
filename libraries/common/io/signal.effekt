@@ -77,18 +77,18 @@ extern def fire[A, B](signal: Signal[A, B], value: A) at async: B =
     store %Stack %stack, ptr %stackPtr
     store %Pos ${value}, ptr %valuePtr
     notail call void @erasePositive(%Pos ${signal})
-    ret void
+    ret %Return undef
   fire:
     %otherStack = load %Stack, ptr %stackPtr
     %otherValue = load %Pos, ptr %valuePtr
     store i64 3, ptr %statePtr
     notail call void @erasePositive(%Pos ${signal})
     notail call void @resume_Pos(%Stack %otherStack, %Pos ${value})
-    musttail call tailcc void @return_Pos(%Stack %stack, %Pos %otherValue) "no_callee_saved_registers"
-    ret void
+    %returned = musttail call tailcc %Return @return_Pos(%Stack %stack, %Pos %otherValue) "no_callee_saved_registers"
+    ret %Return %returned
   panic:
     notail call void @exit(i32 1)
-    ret void
+    ret %Return undef
   """
 
 extern def wait[A, B](signal: Signal[A, B], value: B) at async: A =
@@ -105,17 +105,17 @@ extern def wait[A, B](signal: Signal[A, B], value: B) at async: A =
     store %Stack %stack, ptr %stackPtr
     store %Pos ${value}, ptr %valuePtr
     notail call void @erasePositive(%Pos ${signal})
-    ret void
+    ret %Return undef
   wait:
     %otherStack = load %Stack, ptr %stackPtr
     %otherValue = load %Pos, ptr %valuePtr
     store i64 3, ptr %statePtr
     notail call void @erasePositive(%Pos ${signal})
     notail call void @resume_Pos(%Stack %otherStack, %Pos ${value})
-    musttail call tailcc void @return_Pos(%Stack %stack, %Pos %otherValue) "no_callee_saved_registers"
-    ret void
+    %returned = musttail call tailcc %Return @return_Pos(%Stack %stack, %Pos %otherValue) "no_callee_saved_registers"
+    ret %Return %returned
   panic:
     notail call void @exit(i32 1)
-    ret void
+    ret %Return undef
   """
 

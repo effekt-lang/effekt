@@ -67,7 +67,7 @@ object Transformer {
         val transformedParameters = parameters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
         if (async) {
           // receives only the stack, its stack pointer saved in it (see `ForeignJump`)
-          emit(VerbatimFunction(Tailcc(), VoidType(), functionName, Parameter(stackType, "stack") :: transformedParameters, transform(body)))
+          emit(VerbatimFunction(Tailcc(), returnedType, functionName, Parameter(stackType, "stack") :: transformedParameters, transform(body)))
         } else {
           emit(VerbatimFunction(Ccc(), transform(returnType), functionName, transformedParameters, transform(body)))
         }
@@ -128,8 +128,7 @@ object Transformer {
      case machine.Jump(label, arguments) =>
         emit(Comment(s"jump ${label.name}"))
         shareValues(arguments, Set())
-        emit(callLabel(transform(label), returnAddressInRegister() :: arguments.map(transform)))
-        RetVoid()
+        tailCall(transform(label), returnAddressInRegister() :: arguments.map(transform))
 
       case machine.Construct(variable, tag, values, rest) =>
         emit(Comment(s"construct ${variable.name}, tag ${tag}, ${values.length} values"))
@@ -246,8 +245,7 @@ object Transformer {
         emit(ExtractValue(objectName, transform(value), 1));
         emit(GetElementPtr(pointerName, methodType, LocalReference(PointerType(), vtableName), List(tag)))
         emit(Load(functionName, methodType, LocalReference(PointerType(), pointerName), 8, VTable))
-        emit(callLabel(LocalReference(methodType, functionName), returnAddress :: LocalReference(objectType, objectName) :: arguments))
-        RetVoid()
+        tailCall(LocalReference(methodType, functionName), returnAddress :: LocalReference(objectType, objectName) :: arguments)
 
       case machine.Var(ref @ machine.Variable(name, machine.Type.Reference(tpe)), init, returnTypes, rest) =>
         val environment = List(init)
@@ -262,8 +260,7 @@ object Transformer {
           eraseValue(init)
           val nextReturn = LocalReference(returnAddressType, freshName("returnAddress"))
           popReturnAddressFrom(nextReturn.name)
-          emit(callLabel(nextReturn, returnValues))
-          RetVoid()
+          tailCall(nextReturn, returnValues)
         }
 
         spillReturnAddress()
@@ -332,8 +329,7 @@ object Transformer {
       case machine.Return(values) =>
         emit(Comment(s"return, ${values.length} values"))
         shareValues(values, Set())
-        emit(callLabel(returnAddressInRegister(), values.map(transform)))
-        RetVoid()
+        tailCall(returnAddressInRegister(), values.map(transform))
 
       case machine.Reset(prompt, frame, rest) =>
         emit(Comment(s"Reset ${prompt.name}"))
@@ -426,8 +422,9 @@ object Transformer {
         spillReturnAddress()
         val saved = LocalReference(stackType, freshName("saved"))
         emit(Call(saved.name, Ccc(), stackType, saveStackPointer, stackArguments))
-        emit(Call("_", Tailcc(), VoidType(), ConstantGlobal(foreign), saved :: values.map(transform), musttail = true))
-        RetVoid()
+        val returned = LocalReference(returnedType, freshName("returned"))
+        emit(Call(returned.name, Tailcc(), returnedType, ConstantGlobal(foreign), saved :: values.map(transform), musttail = true))
+        Ret(returned)
 
       case machine.ForeignCall(variable @ machine.Variable(resultName, resultType), foreign, values, rest) =>
         emit(Comment(s"foreignCall $resultName : $resultType, foreign $foreign, ${values.length} values"))
@@ -535,6 +532,8 @@ object Transformer {
   val CObjectType = NamedType("CObject");
   val stackPointerType = NamedType("StackPointer");
   val stackType = NamedType("Stack");
+  // what Effekt functions return (see `%Return` in rts.ll)
+  val returnedType = NamedType("Return");
   val stackAndPointerType = StructureType(List(stackType, stackPointerType), packed = false);
   val resumptionType = NamedType("Resumption");
   val promptType = NamedType("Prompt");
@@ -642,7 +641,7 @@ object Transformer {
     val instructions = BC.instructions; BC.instructions = null;
 
     val entryBlock = BasicBlock("entry", instructions, terminator);
-    val function = Function(Private(), Tailcc(), VoidType(), name, stackParameters ++ (if (takesReturnAddress) List(returnAddressParameter) else Nil) ++ parameters, entryBlock :: basicBlocks, prefix);
+    val function = Function(Private(), Tailcc(), returnedType, name, stackParameters ++ (if (takesReturnAddress) List(returnAddressParameter) else Nil) ++ parameters, entryBlock :: basicBlocks, prefix);
 
     emit(function)
   }
@@ -651,8 +650,12 @@ object Transformer {
   def frameDescriptor(returnAddressName: String, sharer: ConstantGlobal, eraser: ConstantGlobal): Operand =
     ConstantArray(IntegerType64(), List(ConstantOffset(sharer.name, returnAddressName), ConstantOffset(eraser.name, returnAddressName)))
 
-  def callLabel(name: Operand, arguments: List[Operand])(using BlockContext): Instruction =
-    Call("_", Tailcc(), VoidType(), name, stackArguments ++ arguments, musttail = true)
+  /** Calls an Effekt function as a guaranteed tail call, passing on what it returns. */
+  def tailCall(name: Operand, arguments: List[Operand])(using ModuleContext, BlockContext): Terminator = {
+    val returned = LocalReference(returnedType, freshName("returned"))
+    emit(Call(returned.name, Tailcc(), returnedType, name, stackArguments ++ arguments, musttail = true))
+    Ret(returned)
+  }
 
 
   def initialEnvironmentPointer = LocalReference(environmentType, "environment")

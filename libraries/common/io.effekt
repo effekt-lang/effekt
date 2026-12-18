@@ -57,20 +57,20 @@ extern def spawn[T](task: () => T at {io, async, global}) at async: Unit =
   llvm """
     notail call void @c_yield(%Stack %stack)
     notail call void @run(%Neg ${task})
-    ret void
+    ret %Return undef
   """
 
 extern def yield() at async: Unit =
   js "$effekt.capture(k => setTimeout(() => k($effekt.unit), 0))"
   llvm """
     notail call void @c_yield(%Stack %stack)
-    ret void
+    ret %Return undef
   """
 
 extern def abort() at async: Nothing =
   js "$effekt.capture(k => undefined)"
   llvm """
     notail call void @eraseStack(%Stack %stack)
-    ret void
+    ret %Return undef
   """
 
