@@ -68,7 +68,8 @@ object Transformer {
         val transformedParameters = parameters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
         if (async) {
           // receives only the stack, its stack pointer saved in it (see `ForeignJump`)
-          emit(VerbatimFunction(Tailcc(), returnedType, functionName, Parameter(stackType, "stack") :: transformedParameters, transform(body)))
+          val readStack = s"%stack = call %Stack @${getStackIntrinsic.name}()\n    "
+          emit(VerbatimFunction(Tailcc(), returnedType, functionName, transformedParameters, readStack + transform(body)))
         } else {
           emit(VerbatimFunction(Ccc(), transform(returnType), functionName, transformedParameters, transform(body)))
         }
@@ -116,7 +117,7 @@ object Transformer {
   def transform(definition: machine.Definition)(using ModuleContext): Unit = definition match {
    case machine.Definition(machine.Label(name, environment), body) =>
         MC.definition = name
-        val (inRegisters, onStack) = splitArguments(3, environment)
+        val (inRegisters, onStack) = splitArguments(1, environment)
         val parameters = inRegisters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
         defineLabel(name, parameters, takesReturnAddress = true) {
           emit(Comment(s"definition $name, environment length ${environment.length}"))
@@ -133,7 +134,7 @@ object Transformer {
         emit(Comment(s"jump ${label.name}"))
         shareValues(arguments, Set())
         val returnAddress = returnAddressInRegister()
-        val (inRegisters, onStack) = splitArguments(3, arguments)
+        val (inRegisters, onStack) = splitArguments(1, arguments)
         pushArguments(onStack)
         tailCall(transform(label), returnAddress :: inRegisters.map(transform))
 
@@ -216,7 +217,7 @@ object Transformer {
 
         val clauseNames = clauses.map { clause =>
           val clauseName = freshName(variable.name + "_clause");
-          val (inRegisters, onStack) = splitArguments(4, clause.parameters)
+          val (inRegisters, onStack) = splitArguments(2, clause.parameters)
           val parameters = inRegisters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
           defineLabel(clauseName, Parameter(objectType, "closure") +: parameters, takesReturnAddress = true) {
             emit(Comment(s"new ${clauseName}, ${clause.parameters.length} parameters"))
@@ -248,7 +249,7 @@ object Transformer {
         val pointerName = freshName("functionPointer_pointer");
         val functionName = freshName("functionPointer");
         val returnAddress = returnAddressInRegister()
-        val (inRegisters, onStack) = splitArguments(4, values)
+        val (inRegisters, onStack) = splitArguments(2, values)
         pushArguments(onStack)
         val arguments = inRegisters.map(transform)
 
@@ -325,7 +326,7 @@ object Transformer {
         val frameEnvironment = freeVariables(frame).toList;
 
         val returnAddressName = freshName("returnAddress");
-        val (inRegisters, onStack) = splitArguments(2, frame.parameters)
+        val (inRegisters, onStack) = splitArguments(0, frame.parameters)
         val parameters = inRegisters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
         val sharer = getSharer(frameEnvironment, StackFrameSharer)
         val eraser = getEraser(frameEnvironment, StackFrameEraser)
@@ -349,7 +350,7 @@ object Transformer {
         emit(Comment(s"return, ${values.length} values"))
         shareValues(values, Set())
         val returnAddress = returnAddressInRegister()
-        val (inRegisters, onStack) = splitArguments(2, values)
+        val (inRegisters, onStack) = splitArguments(0, values)
         pushArguments(onStack)
         tailCall(returnAddress, inRegisters.map(transform))
 
@@ -364,7 +365,7 @@ object Transformer {
         val frameEnvironment = freeVariables(frame).toList;
 
         val returnAddressName = freshName("returnAddress");
-        val (inRegisters, onStack) = splitArguments(2, frame.parameters)
+        val (inRegisters, onStack) = splitArguments(0, frame.parameters)
         val parameters = inRegisters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
         val sharer = getSharer(frameEnvironment, StackSharer)
         val eraser = getEraser(frameEnvironment, StackEraser)
@@ -447,8 +448,9 @@ object Transformer {
         spillReturnAddress()
         val saved = LocalReference(stackType, freshName("saved"))
         emit(Call(saved.name, Ccc(), stackType, saveStackPointer, stackArguments))
+        emit(Call("_", Ccc(), VoidType(), setStackIntrinsic, List(saved)))
         val returned = LocalReference(returnedType, freshName("returned"))
-        emit(Call(returned.name, Tailcc(), returnedType, ConstantGlobal(foreign), saved :: values.map(transform), musttail = true))
+        emit(Call(returned.name, Tailcc(), returnedType, ConstantGlobal(foreign), values.map(transform), musttail = true))
         Ret(returned)
 
       case machine.ForeignCall(variable @ machine.Variable(resultName, resultType), foreign, values, rest) =>
@@ -519,16 +521,13 @@ object Transformer {
     shareValues(arguments, Set())
 
     val returnAddress = getDirectReturn(names.map(_.tpe))
-    val (inRegisters, onStack) = splitArguments(3, arguments)
+    val (inRegisters, onStack) = splitArguments(1, arguments)
     pushArguments(onStack)
+    writeStackRegisters()
     val returned = LocalReference(returnedType, freshName("returned"))
-    emit(Call(returned.name, Tailcc(), returnedType, transform(label), (stackArguments :+ returnAddress) ++ inRegisters.map(transform)))
+    emit(Call(returned.name, Tailcc(), returnedType, transform(label), returnAddress :: inRegisters.map(transform)))
     // the callee pushed and popped frames, so the return address of our topmost frame is where it was
-    val stack = LocalReference(stackType, freshName("stack"))
-    val stackPointer = LocalReference(stackPointerType, freshName("stackPointer"))
-    emit(ExtractValue(stack.name, returned, 0))
-    emit(ExtractValue(stackPointer.name, returned, 1))
-    setStack(stack, stackPointer)
+    rereadStackRegisters()
     unpackReturned(names, returned)
 
     eraseValues(names, freeVariables(rest))
@@ -683,6 +682,7 @@ object Transformer {
     implicit val BC = BlockContext();
     val returnAddressParameter = Parameter(returnAddressType, "returnAddress")
     BC.returnAddress = if (takesReturnAddress) Some(LocalReference(returnAddressType, returnAddressParameter.name)) else None
+    readStackRegisters()
 
     val terminator = prog;
 
@@ -690,7 +690,7 @@ object Transformer {
     val instructions = BC.instructions; BC.instructions = null;
 
     val entryBlock = BasicBlock("entry", instructions, terminator);
-    val function = Function(Private(), Tailcc(), returnedType, name, stackParameters ++ (if (takesReturnAddress) List(returnAddressParameter) else Nil) ++ parameters, entryBlock :: basicBlocks, prefix);
+    val function = Function(Private(), Tailcc(), returnedType, name, (if (takesReturnAddress) List(returnAddressParameter) else Nil) ++ parameters, entryBlock :: basicBlocks, prefix);
 
     emit(function)
   }
@@ -713,7 +713,7 @@ object Transformer {
       defineLabel(name, parameters, Some(frameDescriptor(name, sharer, eraser))) {
         emit(Comment(s"direct return, ${values.length} values"))
         val words = returnedWords(values.flatMap(packValue), types.flatMap { tpe => parts(tpe).get })
-        val fields = List(getStack(), getStackPointer()) ++ words
+        val fields = words
         val result = fields.zipWithIndex.foldLeft[Operand](ConstantAggregateZero(returnedType)) { case (aggregate, (part, i)) =>
           val next = LocalReference(returnedType, freshName("returned"))
           emit(InsertValue(next.name, aggregate, part, i))
@@ -741,12 +741,12 @@ object Transformer {
   def returnedInRegisters(values: machine.Environment): Boolean =
     values.map { v => parts(v.tpe) }.foldLeft[Option[Int]](Some(0)) { (n, p) => for { n <- n; p <- p } yield n + p.size }.exists(_ <= 2)
 
-  /** Where each part goes: the indices into `%Return` (2 is the `i64`, 3 the `ptr`). */
+  /** Where each part goes: the indices into `%Return` (0 is the `i64`, 1 the `ptr`). */
   def slots(kinds: List[Type]): List[Int] = kinds match {
-    case List(PointerType()) => List(3)
-    case List(_) => List(2)
-    case List(PointerType(), IntegerType64()) => List(3, 2)
-    case List(_, _) => List(2, 3)
+    case List(PointerType()) => List(1)
+    case List(_) => List(0)
+    case List(PointerType(), IntegerType64()) => List(1, 0)
+    case List(_, _) => List(0, 1)
     case _ => Nil
   }
 
@@ -776,9 +776,9 @@ object Transformer {
   def returnedWords(parts: List[Operand], kinds: List[Type])(using ModuleContext, FunctionContext, BlockContext): List[Operand] = {
     val words: Array[Operand] = Array(ConstantInt(0), ConstantNull(PointerType()))
     parts.zip(kinds).zip(slots(kinds)).foreach { case ((part, kind), slot) =>
-      words(slot - 2) = (kind, slot) match {
-        case (PointerType(), 2) => val r = LocalReference(IntegerType64(), freshName("word")); emit(Cast(r.name, "ptrtoint", part, IntegerType64())); r
-        case (IntegerType64(), 3) => val r = LocalReference(PointerType(), freshName("word")); emit(Cast(r.name, "inttoptr", part, PointerType())); r
+      words(slot) = (kind, slot) match {
+        case (PointerType(), 0) => val r = LocalReference(IntegerType64(), freshName("word")); emit(Cast(r.name, "ptrtoint", part, IntegerType64())); r
+        case (IntegerType64(), 1) => val r = LocalReference(PointerType(), freshName("word")); emit(Cast(r.name, "inttoptr", part, PointerType())); r
         case _ => part
       }
     }
@@ -789,11 +789,11 @@ object Transformer {
   def unpackReturned(parameters: machine.Environment, returned: Operand)(using ModuleContext, FunctionContext, BlockContext): Unit = {
     val kinds = parameters.flatMap { p => parts(p.tpe).get }
     val words = slots(kinds).zip(kinds).map { (slot, kind) =>
-      val word = LocalReference(if (slot == 2) IntegerType64() else PointerType(), freshName("word"))
+      val word = LocalReference(if (slot == 0) IntegerType64() else PointerType(), freshName("word"))
       emit(ExtractValue(word.name, returned, slot))
       (slot, kind) match {
-        case (2, PointerType()) => val r = LocalReference(PointerType(), freshName("part")); emit(Cast(r.name, "inttoptr", word, PointerType())); r
-        case (3, IntegerType64()) => val r = LocalReference(IntegerType64(), freshName("part")); emit(Cast(r.name, "ptrtoint", word, IntegerType64())); r
+        case (0, PointerType()) => val r = LocalReference(PointerType(), freshName("part")); emit(Cast(r.name, "inttoptr", word, PointerType())); r
+        case (1, IntegerType64()) => val r = LocalReference(IntegerType64(), freshName("part")); emit(Cast(r.name, "ptrtoint", word, IntegerType64())); r
         case _ => word
       }
     }
@@ -821,9 +821,39 @@ object Transformer {
 
   /** Calls an Effekt function as a guaranteed tail call, passing on what it returns. */
   def tailCall(name: Operand, arguments: List[Operand])(using ModuleContext, BlockContext): Terminator = {
+    writeStackRegisters()
     val returned = LocalReference(returnedType, freshName("returned"))
-    emit(Call(returned.name, Tailcc(), returnedType, name, stackArguments ++ arguments, musttail = true))
+    emit(Call(returned.name, Tailcc(), returnedType, name, arguments, musttail = true))
     Ret(returned)
+  }
+
+  // The current stack and its stack pointer are in x20 and x21 at every call and return of an Effekt
+  // function; inside a function, they are values like any other.
+  val getStackIntrinsic = ConstantGlobal("llvm.aarch64.effekt.get.stack")
+  val setStackIntrinsic = ConstantGlobal("llvm.aarch64.effekt.set.stack")
+  val getStackPointerIntrinsic = ConstantGlobal("llvm.aarch64.effekt.get.sp")
+  val setStackPointerIntrinsic = ConstantGlobal("llvm.aarch64.effekt.set.sp")
+
+  /** Binds `%stack` and `%stackPointer` to x20 and x21, on entry to an Effekt function. */
+  def readStackRegisters()(using BlockContext): Unit = {
+    emit(Call("stack", Ccc(), stackType, getStackIntrinsic, Nil))
+    emit(Call("stackPointer", Ccc(), stackPointerType, getStackPointerIntrinsic, Nil))
+    setStack(LocalReference(stackType, "stack"), LocalReference(stackPointerType, "stackPointer"))
+  }
+
+  /** Puts the current stack and its stack pointer into x20 and x21, before a call of an Effekt function. */
+  def writeStackRegisters()(using BlockContext): Unit = {
+    emit(Call("_", Ccc(), VoidType(), setStackIntrinsic, List(getStack())))
+    emit(Call("_", Ccc(), VoidType(), setStackPointerIntrinsic, List(getStackPointer())))
+  }
+
+  /** Binds the stack and its stack pointer to x20 and x21, after a native call. */
+  def rereadStackRegisters()(using ModuleContext, BlockContext): Unit = {
+    val stack = LocalReference(stackType, freshName("stack"))
+    val stackPointer = LocalReference(stackPointerType, freshName("stackPointer"))
+    emit(Call(stack.name, Ccc(), stackType, getStackIntrinsic, Nil))
+    emit(Call(stackPointer.name, Ccc(), stackPointerType, getStackPointerIntrinsic, Nil))
+    setStack(stack, stackPointer)
   }
 
 
@@ -1054,10 +1084,10 @@ object Transformer {
     }
 
   /**
-   * `effektcc` passes 24 integer words and 8 floating-point values in registers and nothing on the native
+   * `effektcc` passes 22 integer words and 8 floating-point values in registers and nothing on the native
    * stack. Arguments are passed in registers, in order, while they fit after the `taken` integer registers
-   * (stack, stack pointer, return address, closure); the others are passed on Effekt's stack, pushed by the
-   * caller right before the call and popped by the callee on entry.
+   * (return address, closure); the others are passed on Effekt's stack, pushed by the caller right before
+   * the call and popped by the callee on entry.
    */
   def splitArguments(taken: Int, arguments: machine.Environment): (machine.Environment, machine.Environment) = {
     def words(tpe: machine.Type): (Int, Int) = tpe match {
@@ -1068,7 +1098,7 @@ object Transformer {
     var floats = 0
     arguments.partition { argument =>
       val (i, f) = words(argument.tpe)
-      val fits = integers + i <= 24 && floats + f <= 8
+      val fits = integers + i <= 22 && floats + f <= 8
       if (fits) { integers += i; floats += f }
       fits
     }
@@ -1274,8 +1304,6 @@ object Transformer {
   def setStackPointer(stackPointer: Operand)(using C: BlockContext) =
     C.stackPointer = stackPointer;
 
-  // Invariant: Effekt functions receive the current stack and its stack pointer as the first two params, so that they always get into registers
-  val stackParameters = List(Parameter(stackType, "stack"), Parameter(stackPointerType, "stackPointer"))
 
   def stackArguments(using BlockContext): List[Operand] = List(getStack(), getStackPointer())
 
