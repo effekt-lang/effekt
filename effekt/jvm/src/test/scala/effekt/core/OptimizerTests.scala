@@ -326,13 +326,17 @@ class OptimizerTests extends CoreTests {
     normalizeWith(Default(threshold = 0, onceLimit = None, carryingLimit = 0))(input, expected)
   }
 
-  test("the same block is kept when the call site is already under a prompt") {
+  test("the same block is inlined when the call site is already under a prompt") {
     val input =
       """ def foo = { () => reset { (){p: Prompt[Int]} => shift (p : Prompt[Int] @ {p}) { {k: (Int) ~> Int} => resume (k : (Int) ~> Int @ {k}) { return 1 } } } }
         | def main = { () => reset { (){q: Prompt[Int]} => shift (q : Prompt[Int] @ {q}) { {j: (Int) ~> Int} => resume (j : (Int) ~> Int @ {j}) { (foo : () => Int @ {})() } } } }
         |""".stripMargin
 
-    normalizeWith(Default(threshold = 0, onceLimit = None, carryingLimit = 0))(input, input)
+    val expected =
+      """ def main = { () => reset { (){q: Prompt[Int]} => shift (q : Prompt[Int] @ {q}) { {j: (Int) ~> Int} => resume (j : (Int) ~> Int @ {j}) { reset { (){p: Prompt[Int]} => shift (p : Prompt[Int] @ {p}) { {k: (Int) ~> Int} => resume (k : (Int) ~> Int @ {k}) { return 1 } } } } } } }
+        |""".stripMargin
+
+    normalizeWith(Default(threshold = 0, onceLimit = None, carryingLimit = 0))(input, expected)
   }
 
   test("a known argument discounts the call, so an over-budget callee is inlined") {

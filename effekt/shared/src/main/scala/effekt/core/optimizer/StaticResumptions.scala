@@ -19,17 +19,39 @@ import scala.util.boundary.break
  */
 object StaticResumptions {
 
-  def apply(m: ModuleDecl): ModuleDecl = reduce(blocked(m)).rewrite(m)
+  def apply(m: ModuleDecl): ModuleDecl = {
+    given TailCalled = new java.util.IdentityHashMap[Stmt, Boolean]
+    reduce(blocked(m)).rewrite(m)
+  }
+
+  /** Whether a definition is only ever tail-called, remembered per definition so that nested ones are not asked again. */
+  type TailCalled = java.util.IdentityHashMap[Stmt, Boolean]
 
   /**
    * The rules below run the body of a shift where the shift stood, so its prompt stays installed.
    * That is only sound if the body cannot resume another continuation to the same prompt: the machine
    * does not allow a prompt twice on the stack (#1510). So we leave alone every prompt
    *   - some shift to which lets its continuation escape, also through a block that closes over it,
-   *   - that occurs other than as the prompt of a shift, or
-   *   - that is a parameter, since we do not know which reset it stands for.
+   *   - that occurs other than as the prompt of a shift or passed to a definition for a parameter,
+   *   - that is a parameter of a block other than a definition only ever called, or
+   *   - that is passed for a parameter we leave alone, or is a parameter something we leave alone is passed for.
    */
   def blocked(m: ModuleDecl): Set[Id] = {
+    object defining extends Tree.Query[Unit, Map[Id, BlockLit]] {
+      def empty = Map.empty
+      def combine = _ ++ _
+      override def stmt(using Unit) = {
+        case Stmt.Def(id, block: BlockLit, rest) => Map(id -> block) ++ query(block.body) ++ query(rest)
+      }
+      override def toplevel(using Unit) = {
+        case Toplevel.Def(id, block: BlockLit) => Map(id -> block) ++ query(block.body)
+      }
+    }
+    val definitions = defining.query(m)(using ())
+    def prompts(bparams: List[BlockParam]): Set[Id] = bparams.collect { case BlockParam(id, BlockType.Prompt(_), _) => id }.toSet
+
+    val passed = scala.collection.mutable.ListBuffer.empty[(Id, Id)]
+
     object blocking extends Tree.Query[Unit, Set[Id]] {
       def empty = Set.empty
       def combine = _ ++ _
@@ -37,14 +59,33 @@ object StaticResumptions {
         case shift @ Stmt.Shift(Block.BlockVar(prompt, _, _), BlockParam(k, BlockType.Resume(result, _), _), body) =>
           (if (Shift(shift, k, result).resumesOnly && !escapes(k, body)) Set.empty else Set(prompt)) ++ query(body)
         case Stmt.Reset(BlockLit(_, _, _, _, body)) => query(body)
+        case Stmt.Def(id, BlockLit(_, _, _, _, body), rest) => query(body) ++ query(rest)
+        case Stmt.App(Block.BlockVar(callee, _, _), _, vargs, bargs) if definitions.contains(callee) =>
+          all(vargs, query) ++ all(definitions(callee).bparams zip bargs, {
+            case (BlockParam(parameter, _, _), Block.BlockVar(prompt, BlockType.Prompt(_), _)) =>
+              passed += (parameter -> prompt)
+              Set.empty
+            case (_, argument) => query(argument)
+          })
       }
       override def block(using Unit) = {
         case Block.BlockVar(id, BlockType.Prompt(_), _) => Set(id)
-        case BlockLit(_, _, _, bparams, body) =>
-          bparams.collect { case BlockParam(id, BlockType.Prompt(_), _) => id }.toSet ++ query(body)
+        case Block.BlockVar(id, _, _) if definitions.contains(id) => prompts(definitions(id).bparams)
+        case BlockLit(_, _, _, bparams, body) => prompts(bparams) ++ query(body)
+      }
+      override def toplevel(using Unit) = {
+        case Toplevel.Def(id, BlockLit(_, _, _, _, body)) => query(body)
       }
     }
-    blocking.query(m)(using ())
+
+    @tailrec def spread(blocked: Set[Id]): Set[Id] = {
+      val next = blocked ++ passed.collect {
+        case (parameter, prompt) if blocked(parameter) => prompt
+        case (parameter, prompt) if blocked(prompt) => parameter
+      }
+      if next == blocked then blocked else spread(next)
+    }
+    spread(blocking.query(m)(using ()))
   }
 
   /**
@@ -89,7 +130,7 @@ object StaticResumptions {
     escaping.query(stmt)(using ())
   }
 
-  class reduce(blocked: Set[Id]) extends Tree.Rewrite {
+  class reduce(blocked: Set[Id])(using TailCalled) extends Tree.Rewrite {
     override def rewrite(stmt: Stmt): Stmt = stmt match {
       // 0) a shift whose context is unknown (inside a call or a closure), inner shifts first:
       //    [[ shift(p) { {k} => B[resume(k){s}] } ]] ~> B[s]   if every exit resumes
@@ -243,7 +284,7 @@ object StaticResumptions {
    * reached only through segments no shift observes,
    * and every exit is one too (unless the shift is [[atPrompt]], where any exit is the answer already).
    */
-  def reuse(shift: Shift): Option[Stmt] = boundary {
+  def reuse(shift: Shift)(using TailCalled): Option[Stmt] = boundary {
     import shift.{ k, result }
 
     def go(stmt: Stmt, transparent: Set[Id]): Stmt = tailPositions(stmt) match {
@@ -305,10 +346,10 @@ object StaticResumptions {
    * `if` and `match` push nothing, nor does a call to a block only ever tail-called. A [[Frame]]
    * pushes, so it ends tail position; a caller that may look through one says so itself.
    */
-  def tailPositions(stmt: Stmt): Option[TailPositions] = stmt match {
+  def tailPositions(stmt: Stmt)(using known: TailCalled): Option[TailPositions] = stmt match {
     // a block that is only ever tail-called adds no frame ~> its own tail positions are tail positions here (and so is every call to it)
     case Stmt.Def(id, BlockLit(tps, cps, vps, bps, inner), body)
-      if tailCalledOnly(id, body) && tailCalledOnly(id, inner) =>
+      if known.computeIfAbsent(stmt, _ => tailCalledOnly(id, body) && tailCalledOnly(id, inner)) =>
         Some(TailPositions(f => Stmt.Def(id, BlockLit(tps, cps, vps, bps, f(inner)), f(body)), Free.empty, Set(id)))
 
     case Stmt.Val(ids, binding, body) =>
@@ -341,7 +382,7 @@ object StaticResumptions {
   }
 
   /** Whether every use of [[id]] in [[stmt]] is a call to it in tail position. */
-  def tailCalledOnly(id: Id, stmt: Stmt): Boolean =
+  def tailCalledOnly(id: Id, stmt: Stmt)(using TailCalled): Boolean =
     tailPositions(stmt) match {
       case Some(positions) =>
         !positions.before.contains(id) && positions.forall(tailCalledOnly(id, _))

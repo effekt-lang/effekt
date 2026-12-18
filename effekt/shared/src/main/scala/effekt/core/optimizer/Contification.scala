@@ -295,28 +295,40 @@ def cleanup(m: ModuleDecl): ModuleDecl = {
 /**
  * Inlines the definitions in [[once]] at their only call, and replaces every name bound to a variable by that variable:
  *
- *   [[ def f(x){g} = s; C[ f(a){h} ] ]]  =  C[ def g = h; [[ let x = a; s ]] ]
+ *   [[ def f(x){g} = s; C[ f(a){h} ] ]]  =  C[ [[ let x = a; def g = h; s ]] ]
  *   [[ let x = y; s ]]                   =  [[ s ]][x := y]
+ *   [[ def g = h; s ]]                   =  [[ s ]][g := h]
  */
 def inlineOnce(m: ModuleDecl, once: Set[Id]): ModuleDecl = {
   val inlined = mutable.Map.empty[Id, BlockLit]
   val aliases = mutable.Map.empty[Id, Expr]
+  val blockAliases = mutable.Map.empty[Id, BlockVar]
   object inlining extends Tree.Rewrite {
     override def rewrite(e: Expr): Expr = e match {
       case ValueVar(x, _) if aliases.contains(x) => aliases(x)
       case other => super.rewrite(other)
     }
+    override def rewrite(b: BlockVar): BlockVar = blockAliases.getOrElse(b.id, b)
     override def rewrite(s: Stmt): Stmt = s match {
       case Stmt.Def(id, block: BlockLit, rest) if once.contains(id) =>
         inlined(id) = block
         rewrite(rest)
+      case Stmt.Def(id, block: BlockVar, rest) =>
+        blockAliases(id) = rewrite(block)
+        rewrite(rest)
+      case Stmt.Get(id, tpe, ref, capt, body) if blockAliases.contains(ref) =>
+        Stmt.Get(id, tpe, blockAliases(ref).id, capt, rewrite(body))
+      case Stmt.Put(ref, capt, value, body) if blockAliases.contains(ref) =>
+        Stmt.Put(blockAliases(ref).id, capt, rewrite(value), rewrite(body))
+      case Stmt.Alloc(id, init, region, body) if blockAliases.contains(region) =>
+        Stmt.Alloc(id, rewrite(init), blockAliases(region).id, rewrite(body))
       case Stmt.App(BlockVar(f, _, _), targs, vargs, bargs) if inlined.contains(f) =>
         val block = inlined(f)
         val types = Substitution(DB.from(block.tparams zip targs), DB.from(block.cparams zip bargs.map(_.capt)), DB.empty, DB.empty)
         val withValues = (block.vparams zip vargs).foldRight(substitute(block.body)(using types)) {
           case ((param, arg), rest) => Stmt.Let(param.id, arg, rest)
         }
-        (block.bparams zip bargs).foldRight(rewrite(withValues)) { case ((param, arg), rest) => Stmt.Def(param.id, rewrite(arg), rest) }
+        rewrite((block.bparams zip bargs).foldRight(withValues) { case ((param, arg), rest) => Stmt.Def(param.id, arg, rest) })
       case Stmt.Let(id, binding, rest) =>
         rewrite(binding) match {
           case alias: ValueVar =>

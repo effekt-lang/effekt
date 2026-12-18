@@ -1,0 +1,91 @@
+// The block `w` mentions the block parameter `j`. In the variant of `wrap` for `p`, `w` calls `p`, and `apply` gets a
+// variant for that `w`.
+
+def apply(x: Int){k: (Int) => Int} = {
+  (k: (Int) => Int @ {k})(x: Int)
+}
+
+def wrap(x: Int){j: (Int) => Int} = {
+  def w(y: Int) = {
+    (j: (Int) => Int @ {j})(y: Int)
+  }
+  (apply: (Int){k: (Int) => Int} => Int @ {})(x: Int){w: (Int) => Int @ {j}}
+}
+
+def main(a: Int) = {
+  def p(y: Int) = {
+    return a: Int
+  }
+  (wrap: (Int){j: (Int) => Int} => Int @ {})(3){p: (Int) => Int @ {}}
+}
+
+/// MARKED
+
+/// SPECIALIZE
+
+def apply(x1: Int){k @ k: (Int) => Int} = {
+  k: (Int) => Int @ {k}(x1: Int)
+}
+def wrap(x2: Int){j1 @ j1: (Int) => Int} = {
+  def w1(y1: Int) = {
+    j1: (Int) => Int @ {j1}(y1: Int)
+  }
+  apply_w1: (Int){j1: (Int) => Int} => Int @ {}(x2: Int){j1: (Int) => Int @ {j1}}
+}
+def main(a1: Int) = {
+  def p1(y2: Int) = {
+    return a1: Int
+  }
+  wrap_p: (Int, Int) => Int @ {}(3, a1: Int)
+}
+def w2(y3: Int){j2 @ j2: (Int) => Int} = {
+  j2: (Int) => Int @ {j2}(y3: Int)
+}
+def apply_w1(x3: Int){j3 @ j3: (Int) => Int} = {
+  w2: (Int){j3: (Int) => Int} => Int @ {}(x3: Int){j3: (Int) => Int @ {j3}}
+}
+def p2(y4: Int, a2: Int) = {
+  return a2: Int
+}
+def w3(y5: Int, a3: Int) = {
+  p2: (Int, Int) => Int @ {}(y5: Int, a3: Int)
+}
+def apply_w2(x4: Int, a4: Int) = {
+  w3: (Int, Int) => Int @ {}(x4: Int, a4: Int)
+}
+def wrap_p(x5: Int, a5: Int) = {
+  def w4(y6: Int) = {
+    p2: (Int, Int) => Int @ {}(y6: Int, a5: Int)
+  }
+  apply_w2: (Int, Int) => Int @ {}(x5: Int, a5: Int)
+}
+
+/// CLEANUP
+
+def apply(x1: Int){k @ k: (Int) => Int} = {
+  k: (Int) => Int @ {k}(x1: Int)
+}
+def wrap(x2: Int){j1 @ j1: (Int) => Int} = {
+  apply_w1: (Int){j1: (Int) => Int} => Int @ {}(x2: Int){j1: (Int) => Int @ {j1}}
+}
+def main(a1: Int) = {
+  wrap_p: (Int, Int) => Int @ {}(3, a1: Int)
+}
+def w2(y3: Int){j2 @ j2: (Int) => Int} = {
+  j2: (Int) => Int @ {j2}(y3: Int)
+}
+def apply_w1(x3: Int){j3 @ j3: (Int) => Int} = {
+  w2: (Int){j3: (Int) => Int} => Int @ {}(x3: Int){j3: (Int) => Int @ {j3}}
+}
+def p2(y4: Int, a2: Int) = {
+  return a2: Int
+}
+def w3(y5: Int, a3: Int) = {
+  p2: (Int, Int) => Int @ {}(y5: Int, a3: Int)
+}
+def apply_w2(x4: Int, a4: Int) = {
+  w3: (Int, Int) => Int @ {}(x4: Int, a4: Int)
+}
+def wrap_p(x5: Int, a5: Int) = {
+  apply_w2: (Int, Int) => Int @ {}(x5: Int, a5: Int)
+}

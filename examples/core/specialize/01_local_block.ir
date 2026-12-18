@@ -1,0 +1,54 @@
+// A call passing a local block becomes a call to a copy of the callee for the code of that block, at the top level. The
+// block moves to the top level too and takes the reference it closes over as a parameter, and the copy calls it.
+
+def apply(x: Int){f: (Int) => Int} = {
+  (f: (Int) => Int @ {f})(x: Int)
+}
+
+def main() = {
+  var c @ r = 0;
+  (apply: (Int){f: (Int) => Int} => Int @ {})(1){(x: Int) =>
+    put c @ r = x: Int;
+    return x: Int
+  }
+}
+
+/// MARKED
+
+/// SPECIALIZE
+
+def apply(x1: Int){f @ f: (Int) => Int} = {
+  f: (Int) => Int @ {f}(x1: Int)
+}
+def main() = {
+  var c1 @ r = 0;
+  def b1(x2: Int) = {
+    put c1 @ r = x2: Int;
+    return x2: Int
+  }
+  apply_b: (Int){c1: Ref[Int]} => Int @ {}(1){c1: Ref[Int] @ {r}}
+}
+def b2(x3: Int){c2 @ c2: Ref[Int]} = {
+  put c2 @ r = x3: Int;
+  return x3: Int
+}
+def apply_b(x4: Int){c3 @ c3: Ref[Int]} = {
+  b2: (Int){c3: Ref[Int]} => Int @ {}(x4: Int){c3: Ref[Int] @ {r}}
+}
+
+/// CLEANUP
+
+def apply(x1: Int){f @ f: (Int) => Int} = {
+  f: (Int) => Int @ {f}(x1: Int)
+}
+def main() = {
+  var c1 @ r = 0;
+  apply_b: (Int){c1: Ref[Int]} => Int @ {}(1){c1: Ref[Int] @ {r}}
+}
+def b2(x3: Int){c2 @ c2: Ref[Int]} = {
+  put c2 @ r = x3: Int;
+  return x3: Int
+}
+def apply_b(x4: Int){c3 @ c3: Ref[Int]} = {
+  b2: (Int){c3: Ref[Int]} => Int @ {}(x4: Int){c3: Ref[Int] @ {r}}
+}

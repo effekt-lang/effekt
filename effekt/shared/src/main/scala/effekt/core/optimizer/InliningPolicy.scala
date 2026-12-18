@@ -50,15 +50,10 @@ class Default(threshold: Int, onceLimit: Option[Int], carryingLimit: Int) extend
         affordable(site))
   }
 
-  /** Whether inlining this call would carry a `Reset` or `Region` into the extent of a prompt we are in. */
-  private def movesAScopeIntoAPrompt(site: CallSite)(using C: Context): Boolean =
-    C.prompts.nonEmpty && installsScope(site.callee.body) 
-
-  /** A callee used exactly once is inlined if it's at most [[onceLimit]], and only if it doesn't move scopes. */
+  /** A callee used exactly once is inlined if it's at most [[onceLimit]]. */
   private def usedOnce(callee: BlockVar, site: CallSite)(using C: Context): Boolean =
     Normalizer.isOnce(callee.id) &&
-      onceLimit.forall { limit => site.callee.body.size <= limit } &&
-        !movesAScopeIntoAPrompt(site)
+      onceLimit.forall { limit => site.callee.body.size <= limit }
 
   private def carriesAnOperationToItsHandler(site: CallSite)(using C: Context): Boolean =
     // 1) cheapest first: if there are block args
@@ -71,9 +66,7 @@ class Default(threshold: Int, onceLimit: Option[Int], carryingLimit: Int) extend
           case Block.New(impl) => shiftsToAnEnclosingPrompt(impl)
           case _ => false
         }
-      } &&
-      // 4) and finally, it does not move a scope into a prompt
-      !movesAScopeIntoAPrompt(site) // somewhat costly, so we're trying this only at the end
+      }
 
   private def shiftsToAnEnclosingPrompt(impl: Implementation)(using C: Context): Boolean =
     object query extends Tree.Query[Unit, Boolean] {
@@ -163,17 +156,4 @@ class Default(threshold: Int, onceLimit: Option[Int], carryingLimit: Int) extend
       case _: BlockLit | _: Block.New => true
       case _: BlockVar | _: Block.Unbox => false
     }
-
-  /** Whether inlining [[body]] would *move* a scope rather than copy computation. */
-  private def installsScope(body: Stmt): Boolean =
-    object query extends Tree.Query[Unit, Boolean] {
-      def empty = false
-      def combine = _ || _
-
-      override def stmt(using Unit) = {
-        case _: Stmt.Reset => true
-        case _: Stmt.Region => true
-      }
-    }
-    query.query(body)(using ())
 }

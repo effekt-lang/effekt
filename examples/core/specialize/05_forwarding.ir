@@ -1,0 +1,73 @@
+// `loop` builds `next` around its parameter `k` and passes it for `k`, so `k` is marked. `outer` only passes its `f` on
+// for `k`, so `f` is marked too, and no variant of `outer` is made.
+
+def loop(b: Bool){k: (Int) => Int} = {
+  if (b: Bool) {
+    (k: (Int) => Int @ {k})(0)
+  } else {
+    def next(x: Int) = {
+      (k: (Int) => Int @ {k})(x: Int)
+    }
+    (loop: (Bool){k: (Int) => Int} => Int @ {})(b: Bool){next: (Int) => Int @ {k}}
+  }
+}
+
+def outer(b: Bool){f: (Int) => Int} = {
+  (loop: (Bool){k: (Int) => Int} => Int @ {})(b: Bool){f: (Int) => Int @ {f}}
+}
+
+def main(b: Bool) = {
+  def first(x: Int) = {
+    return x: Int
+  }
+  (outer: (Bool){f: (Int) => Int} => Int @ {})(b: Bool){first: (Int) => Int @ {}}
+}
+
+/// MARKED
+
+f
+k
+
+/// SPECIALIZE
+
+def loop(b1: Bool){k1 @ k1: (Int) => Int} = {
+  if (b1: Bool) {
+    k1: (Int) => Int @ {k1}(0)
+  } else {
+    def next(x1: Int) = {
+      k1: (Int) => Int @ {k1}(x1: Int)
+    }
+    loop: (Bool){k1: (Int) => Int} => Int @ {}(b1: Bool){next: (Int) => Int @ {k1}}
+  }
+}
+def outer(b2: Bool){f1 @ f1: (Int) => Int} = {
+  loop: (Bool){k2: (Int) => Int} => Int @ {}(b2: Bool){f1: (Int) => Int @ {f1}}
+}
+def main(b3: Bool) = {
+  def first(x2: Int) = {
+    return x2: Int
+  }
+  outer: (Bool){f2: (Int) => Int} => Int @ {}(b3: Bool){first: (Int) => Int @ {}}
+}
+
+/// CLEANUP
+
+def loop(b1: Bool){k1 @ k1: (Int) => Int} = {
+  if (b1: Bool) {
+    k1: (Int) => Int @ {k1}(0)
+  } else {
+    def next(x1: Int) = {
+      k1: (Int) => Int @ {k1}(x1: Int)
+    }
+    loop: (Bool){k1: (Int) => Int} => Int @ {}(b1: Bool){next: (Int) => Int @ {k1}}
+  }
+}
+def outer(b2: Bool){f1 @ f1: (Int) => Int} = {
+  loop: (Bool){k2: (Int) => Int} => Int @ {}(b2: Bool){f1: (Int) => Int @ {f1}}
+}
+def main(b3: Bool) = {
+  def first(x2: Int) = {
+    return x2: Int
+  }
+  outer: (Bool){f2: (Int) => Int} => Int @ {}(b3: Bool){first: (Int) => Int @ {}}
+}
