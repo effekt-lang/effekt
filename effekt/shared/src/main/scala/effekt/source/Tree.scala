@@ -234,6 +234,11 @@ object FeatureFlag {
   }
 }
 
+enum ExternSplice {
+  case Value(term: Term)
+  case TypeArg(tpe: Type)
+}
+
 sealed trait ExternBody[+S, +E] extends Tree {
   def featureFlag: FeatureFlag
 }
@@ -452,7 +457,7 @@ enum Def extends Definition {
 
   case ExternDef(id: IdDef,
                  tparams: Many[Id], vparams: Many[ValueParam], bparams: Many[BlockParam], captures: CaptureSet, ret: Effectful,
-                 bodies: Many[ExternBody[Term, Stmt]], info: Info, span: Span) extends Def
+                 bodies: Many[ExternBody[ExternSplice, Stmt]], info: Info, span: Span) extends Def
 
   case ExternResource(id: IdDef, tpe: BlockType, info: Info, span: Span)
 
@@ -929,6 +934,11 @@ object Tree {
 
     // Entrypoints to use the traversal on, defined in terms of the above hooks
     def rewrite(e: Term)(using Context): Term = structuralVisit(e, expr)
+
+    def rewrite(s: ExternSplice)(using Context): ExternSplice = s match {
+      case ExternSplice.Value(t) => ExternSplice.Value(rewrite(t))
+      case t: ExternSplice.TypeArg => t
+    }
     def rewrite(t: Def)(using Context): Def = structuralVisit(t, defn)
     def rewrite(t: Stmt)(using Context): Stmt = structuralVisit(t, stmt)
 
@@ -939,7 +949,7 @@ object Tree {
     def rewrite(c: MatchClause)(using Context): MatchClause = structuralVisit(c)
     def rewrite(c: MatchGuard)(using Context): MatchGuard = structuralVisit(c)
     def rewrite(t: source.CallTarget)(using Context): source.CallTarget = structuralVisit(t)
-    def rewrite(b: ExternBody[Term, Stmt])(using Context): source.ExternBody[Term, Stmt] =
+    def rewrite(b: ExternBody[ExternSplice, Stmt])(using Context): source.ExternBody[ExternSplice, Stmt] =
       visit(b){
         case ExternBody.EffektExternBody(ff, body, span) =>
           ExternBody.EffektExternBody(ff, rewrite(body), span)
@@ -1010,7 +1020,7 @@ object Tree {
     def query(h: OpClause)(using Context, Ctx): Res = structuralQuery(h)
     def query(c: MatchClause)(using Context, Ctx): Res = structuralQuery(c)
     def query(c: MatchGuard)(using Context, Ctx): Res = structuralQuery(c)
-    def query(b: ExternBody[Term, Stmt])(using Context, Ctx): Res =
+    def query(b: ExternBody[ExternSplice, Stmt])(using Context, Ctx): Res =
       visit(b){
         case ExternBody.EffektExternBody(ff, body, span) => query(body)
         case ExternBody.StringExternBody(ff, tmpl, span) =>
@@ -1021,6 +1031,11 @@ object Tree {
 
     def query(t: Template[Term])(using Context, Ctx): Res =
       combineAll(t.args.map(query))
+
+    def query(s: ExternSplice)(using Context, Ctx): Res = s match {
+      case ExternSplice.Value(t) => query(t)
+      case ExternSplice.TypeArg(_) => empty
+    }
 
 
     inline def structuralQuery[T <: Tree](el: T, pf: PartialFunction[T, Res] = PartialFunction.empty)(using Context, Ctx): Res =

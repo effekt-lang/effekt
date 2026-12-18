@@ -24,6 +24,14 @@ import scala.util.boundary.break
 case class Template[+T](strings: List[String], args: List[T]) {
   def map[R](f: T => R): Template[R] = Template(strings, args.map(f))
   def fill(f: T => String): String = util.intercalate(strings, args.map(f)).mkString
+  /** Pastes the arguments `f` maps to `Left` into the strings */
+  def inline[R](f: T => Either[String, R]): Template[R] =
+    args.zip(strings.tail).foldLeft(Template[R](List(strings.head), Nil)) {
+      case (Template(ss, as), (arg, s)) => f(arg) match {
+        case Left(text) => Template(ss.init :+ (ss.last ++ text ++ s), as)
+        case Right(r) => Template(ss :+ s, as :+ r)
+      }
+    }
 }
 
 case class SpannedTemplate[T](strings: List[Spanned[String]], args: List[Spanned[T]]) {
@@ -761,10 +769,19 @@ class Parser(tokens: Seq[Token], source: Source) {
   def externFun(info: Info): Def =
     (`def` ~> idDef() ~ params() ~ maybeCaptureSet() ~ returnAnnotation()) match {
       case id ~ (tps, vps, bps) ~ cpt ~ ret =>
-        val bodies = maybeExternBodies{ expr() }{ stmts(inBraces = true) }
+        val typeParams = tps.unspan.map(_.name).toSet
+        val bodies = maybeExternBodies{ externSplice(typeParams) }{ stmts(inBraces = true) }
         val captures = cpt.getOrElse(defaultCapture(cpt.span.synthesized))
         ExternDef(id, tps, vps, bps, captures, ret, bodies, info, span())
     }
+
+  /** `${T}` for a type parameter `T` of the extern definition is a type splice, anything else a term. */
+  def externSplice(typeParams: Set[String]): ExternSplice =
+    nonterminal:
+      peek.kind match {
+        case Ident(name) if typeParams.contains(name) && peek(1, `}$`) => ExternSplice.TypeArg(refType())
+        case _ => ExternSplice.Value(expr())
+      }
 
   def externBody[S, E](splice: => S)(eff: => E): ExternBody[S, E] =
     nonterminal:

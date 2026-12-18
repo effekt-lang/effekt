@@ -38,12 +38,17 @@ case class Program(declarations: List[Declaration], program: List[Definition], e
  * Toplevel declarations for FFI
  */
 enum Declaration {
-  case Extern(name: String, parameters: Environment, returnType: Type, async: Boolean, body: ExternBody[Variable])
+  case Extern(name: String, parameters: Environment, returnType: Type, async: Boolean, body: ExternBody[ExternSplice])
   case ExternType(name: String, tparams: List[String], body: ExternBody[Nothing])
   case ExternInterface(name: String, tparams: List[String], body: ExternBody[Nothing])
   case Include(featureFlag: FeatureFlag, contents: String)
 }
 export Declaration.*
+
+enum ExternSplice {
+  case Value(variable: Variable)
+  case TypeArg(tpe: Type)
+}
 
 sealed trait ExternBody[+S]
 object ExternBody {
@@ -198,6 +203,11 @@ enum Statement {
   case LiteralDouble(name: Variable, value: Double, rest: Statement)
 
   /**
+   * let x = true; s
+   */
+  case LiteralBool(name: Variable, value: Boolean, rest: Statement)
+
+  /**
    * let x = "hello"; s
    */
   case LiteralUTF8String(name: Variable, utf8: Array[Byte], rest: Statement)
@@ -235,6 +245,7 @@ enum Type {
   case Stack()
   case Int()
   case Byte()
+  case Bool()
   case Double()
   case Reference(tpe: Type)
   case CTpe(tpe: CType)

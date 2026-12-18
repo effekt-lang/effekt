@@ -172,14 +172,17 @@ class TestRenamer(names: Names = Names(Map.empty), prefix: String = "$", preserv
       }
   }
 
-  override def rewrite(e: ExternBody[Expr]) = e match {
+  override def rewrite(e: ExternBody[ExternSplice]) = e match {
     case ExternBody.StringExternBody(featureFlag, contents) =>
       ExternBody.StringExternBody(featureFlag, rewriteTemplate(contents))
     case ExternBody.Unsupported(missing) => ExternBody.Unsupported(missing)
   }
 
-  def rewriteTemplate(t: Template[Expr]) = t match {
-    case Template(strings, args) => Template(strings, args map rewrite)
+  def rewriteTemplate(t: Template[ExternSplice]): Template[ExternSplice] = t match {
+    case Template(strings, args) => Template(strings, args map {
+      case ExternSplice.Value(e) => ExternSplice.Value(rewrite(e))
+      case ExternSplice.TypeArg(tpe) => ExternSplice.TypeArg(rewrite(tpe))
+    })
   }
 
   override def rewrite(e: Extern): Extern = e match {
