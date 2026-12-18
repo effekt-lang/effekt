@@ -116,9 +116,11 @@ object Transformer {
   def transform(definition: machine.Definition)(using ModuleContext): Unit = definition match {
    case machine.Definition(machine.Label(name, environment), body) =>
         MC.definition = name
-        val parameters = environment.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
+        val (inRegisters, onStack) = splitArguments(3, environment)
+        val parameters = inRegisters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
         defineLabel(name, parameters, takesReturnAddress = true) {
           emit(Comment(s"definition $name, environment length ${environment.length}"))
+          popArguments(onStack)
           eraseValues(environment, freeVariables(body))
           transform(body)
         }
@@ -130,7 +132,10 @@ object Transformer {
      case machine.Jump(label, arguments) =>
         emit(Comment(s"jump ${label.name}"))
         shareValues(arguments, Set())
-        tailCall(transform(label), returnAddressInRegister() :: arguments.map(transform))
+        val returnAddress = returnAddressInRegister()
+        val (inRegisters, onStack) = splitArguments(3, arguments)
+        pushArguments(onStack)
+        tailCall(transform(label), returnAddress :: inRegisters.map(transform))
 
       case machine.Construct(variable, tag, values, rest) =>
         emit(Comment(s"construct ${variable.name}, tag ${tag}, ${values.length} values"))
@@ -211,9 +216,11 @@ object Transformer {
 
         val clauseNames = clauses.map { clause =>
           val clauseName = freshName(variable.name + "_clause");
-          val parameters = clause.parameters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
+          val (inRegisters, onStack) = splitArguments(4, clause.parameters)
+          val parameters = inRegisters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
           defineLabel(clauseName, Parameter(objectType, "closure") +: parameters, takesReturnAddress = true) {
             emit(Comment(s"new ${clauseName}, ${clause.parameters.length} parameters"))
+            popArguments(onStack)
             consumeObject(LocalReference(objectType, "closure"), closureEnvironment, freeVariables(clause));
             eraseValues(clause.parameters, freeVariables(clause.body));
             transform(clause.body);
@@ -240,8 +247,10 @@ object Transformer {
         val objectName = freshName("closure");
         val pointerName = freshName("functionPointer_pointer");
         val functionName = freshName("functionPointer");
-        val arguments = values.map(transform)
         val returnAddress = returnAddressInRegister()
+        val (inRegisters, onStack) = splitArguments(4, values)
+        pushArguments(onStack)
+        val arguments = inRegisters.map(transform)
 
         emit(ExtractValue(vtableName, transform(value), 0));
         emit(ExtractValue(objectName, transform(value), 1));
@@ -316,11 +325,13 @@ object Transformer {
         val frameEnvironment = freeVariables(frame).toList;
 
         val returnAddressName = freshName("returnAddress");
-        val parameters = frame.parameters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
+        val (inRegisters, onStack) = splitArguments(2, frame.parameters)
+        val parameters = inRegisters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
         val sharer = getSharer(frameEnvironment, StackFrameSharer)
         val eraser = getEraser(frameEnvironment, StackFrameEraser)
         defineLabel(returnAddressName, parameters, Some(frameDescriptor(returnAddressName, sharer, eraser))) {
           emit(Comment(s"pushFrame / return address, ${frameEnvironment.length} free variables"))
+          popArguments(onStack)
           emit(Call("", Ccc(), VoidType(), ConstantGlobal("assumeFrameHeaderWasPopped"), stackArguments))
           popEnvironmentFrom(frameEnvironment);
           // eraseValues(frameEnvironment, frameEnvironment) (unnecessary)
@@ -337,7 +348,10 @@ object Transformer {
       case machine.Return(values) =>
         emit(Comment(s"return, ${values.length} values"))
         shareValues(values, Set())
-        tailCall(returnAddressInRegister(), values.map(transform))
+        val returnAddress = returnAddressInRegister()
+        val (inRegisters, onStack) = splitArguments(2, values)
+        pushArguments(onStack)
+        tailCall(returnAddress, inRegisters.map(transform))
 
       case machine.Reset(prompt, frame, rest) =>
         emit(Comment(s"Reset ${prompt.name}"))
@@ -350,11 +364,13 @@ object Transformer {
         val frameEnvironment = freeVariables(frame).toList;
 
         val returnAddressName = freshName("returnAddress");
-        val parameters = frame.parameters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
+        val (inRegisters, onStack) = splitArguments(2, frame.parameters)
+        val parameters = inRegisters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
         val sharer = getSharer(frameEnvironment, StackSharer)
         val eraser = getEraser(frameEnvironment, StackEraser)
         defineLabel(returnAddressName, parameters, Some(frameDescriptor(returnAddressName, sharer, eraser))) {
           emit(Comment(s"Reset / return address, ${frameEnvironment.length} free variables"))
+          popArguments(onStack)
           popEnvironmentFrom(frameEnvironment);
           // eraseValues(frameEnvironment, frameEnvironment) (unnecessary)
           eraseValues(frame.parameters, freeVariables(frame.body));
@@ -503,8 +519,10 @@ object Transformer {
     shareValues(arguments, Set())
 
     val returnAddress = getDirectReturn(names.map(_.tpe))
+    val (inRegisters, onStack) = splitArguments(3, arguments)
+    pushArguments(onStack)
     val returned = LocalReference(returnedType, freshName("returned"))
-    emit(Call(returned.name, Tailcc(), returnedType, transform(label), (stackArguments :+ returnAddress) ++ arguments.map(transform)))
+    emit(Call(returned.name, Tailcc(), returnedType, transform(label), (stackArguments :+ returnAddress) ++ inRegisters.map(transform)))
     // the callee pushed and popped frames, so the return address of our topmost frame is where it was
     val stack = LocalReference(stackType, freshName("stack"))
     val stackPointer = LocalReference(stackPointerType, freshName("stackPointer"))
@@ -1034,6 +1052,44 @@ object Transformer {
       BC.returnAddress = Some(returnAddress)
       returnAddress
     }
+
+  /**
+   * `effektcc` passes 24 integer words and 8 floating-point values in registers and nothing on the native
+   * stack. Arguments are passed in registers, in order, while they fit after the `taken` integer registers
+   * (stack, stack pointer, return address, closure); the others are passed on Effekt's stack, pushed by the
+   * caller right before the call and popped by the callee on entry.
+   */
+  def splitArguments(taken: Int, arguments: machine.Environment): (machine.Environment, machine.Environment) = {
+    def words(tpe: machine.Type): (Int, Int) = tpe match {
+      case machine.Type.Double() | machine.Type.CTpe(machine.CType.Double | machine.CType.Float) => (0, 1)
+      case _ => (parts(tpe).map(_.size).getOrElse(0), 0)
+    }
+    var integers = taken
+    var floats = 0
+    arguments.partition { argument =>
+      val (i, f) = words(argument.tpe)
+      val fits = integers + i <= 24 && floats + f <= 8
+      if (fits) { integers += i; floats += f }
+      fits
+    }
+  }
+
+  /** Pushes the arguments that do not fit in registers (see [[splitArguments]]). */
+  def pushArguments(arguments: machine.Environment)(using ModuleContext, FunctionContext, BlockContext): Unit =
+    if (arguments.nonEmpty) {
+      val size = environmentSize(arguments)
+      emit(Comment(s"${arguments.length} arguments on the stack"))
+      updateStack(checkLimit, stackArguments :+ ConstantInt(size))
+      val environmentPointer = getStackPointer()
+      storeEnvironmentAt(environmentPointer, arguments, StackPointer)
+      val stackPointer = LocalReference(stackPointerType, freshName("stackPointer"))
+      emit(Call(stackPointer.name, Ccc(), stackPointerType, stackAllocate, List(environmentPointer, ConstantInt(size))))
+      setStackPointer(stackPointer)
+    }
+
+  /** Pops the parameters that do not fit in registers (see [[splitArguments]]). */
+  def popArguments(parameters: machine.Environment)(using ModuleContext, FunctionContext, BlockContext): Unit =
+    popEnvironmentFrom(parameters)
 
   def popEnvironmentFrom(environment: machine.Environment)(using ModuleContext, FunctionContext, BlockContext): Unit = {
     if (environment.isEmpty) {
