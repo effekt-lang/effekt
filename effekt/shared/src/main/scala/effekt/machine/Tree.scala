@@ -100,6 +100,9 @@ case class Definition(label: Label, body: Statement)
  *     │─ [[ LiteralDouble ]]
  *     │─ [[ LiteralUTF8String ]]
  *     │─ [[ Hole ]]
+ *     │─ [[ Share ]]
+ *     │─ [[ Erase ]]
+ *     │─ [[ Consume ]]
  *
  * --------------------------------------------------
  */
@@ -117,6 +120,9 @@ enum Statement {
 
   /**
    * e.g. switch v { (x1, ...) => s1; ... }
+   *
+   * The switch inspects `v` without consuming it: the clauses bind its fields, which stay owned by `v`
+   * (see [[Consume]]).
    */
   case Switch(scrutinee: Variable, clauses: List[(Int, Clause)], default: Option[Clause])
 
@@ -211,6 +217,29 @@ enum Statement {
    * Statement that is executed when a Hole is encountered.
    */
   case Hole(span: effekt.source.Span)
+
+  /**
+   * e.g. share v; s
+   *
+   * Reference counting is explicit: every owned value of a counted type (see [[ReferenceCounting]]) is
+   * consumed exactly once, by a statement that takes it over (such as `jump`, `make` or `return`) or by
+   * `erase`. `share` gives one more owned value.
+   */
+  case Share(value: Variable, rest: Statement)
+
+  /**
+   * e.g. erase v; s
+   */
+  case Erase(value: Variable, rest: Statement)
+
+  /**
+   * e.g. consume v (x1, ...); s
+   *
+   * In a clause of a switch on `v` that binds the fields `x1, ...`: consumes `v`, after which the
+   * fields that `s` uses are values of their own (the others are erased). Means the same as sharing
+   * the fields that `s` uses and erasing `v`.
+   */
+  case Consume(value: Variable, fields: Environment, rest: Statement)
 }
 export Statement.*
 
