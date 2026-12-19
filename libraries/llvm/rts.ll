@@ -502,9 +502,10 @@ define private preserve_mostcc ptr @growStack(%Stack %stack, i64 %used, i64 %new
 
 ; Growing the stack for a frame of an Effekt function
 ;
-; The prologue of an Effekt function checks that its frame fits above the limit. If it does not, it calls
-; `effekt_grow_stack` with the frame size in x16 and its return address saved in x17.
-; `effekt_grow_stack` moves the stack (x20, x21) and preserves the registers effektcc passes arguments in.
+; The prologue of an Effekt function checks that its frame fits above the limit. If it does not, it saves
+; the registers live there that C does not preserve, calls `effektGrowStack` with the stack (x20), the
+; stack pointer (x21) and the frame size, and takes the new stack and stack pointer from its result
+; (see AArch64EffektFrames.cpp).
 
 @llvm.used = appending global [7 x ptr] [ptr @effektGrowStack, ptr @effekt_frame_bottom, ptr @effekt_finish,
     ptr @effekt_frame_share_object, ptr @effekt_frame_erase_object,
@@ -516,61 +517,6 @@ define { %Stack, %StackPointer } @effektGrowStack(%Stack %stack, %StackPointer %
 }
 
 
-module asm ".globl _effekt_grow_stack"
-module asm ".p2align 2"
-module asm "_effekt_grow_stack:"
-module asm "  stp x29, x30, [sp, #-16]!"
-module asm "  mov x29, sp"
-module asm "  stp x0, x1, [sp, #-16]!"
-module asm "  stp x2, x3, [sp, #-16]!"
-module asm "  stp x4, x5, [sp, #-16]!"
-module asm "  stp x6, x7, [sp, #-16]!"
-module asm "  stp x8, x9, [sp, #-16]!"
-module asm "  stp x10, x11, [sp, #-16]!"
-module asm "  stp x12, x13, [sp, #-16]!"
-module asm "  stp x14, x15, [sp, #-16]!"
-module asm "  stp x16, x17, [sp, #-16]!"
-module asm "  stp q0, q1, [sp, #-32]!"
-module asm "  stp q2, q3, [sp, #-32]!"
-module asm "  stp q4, q5, [sp, #-32]!"
-module asm "  stp q6, q7, [sp, #-32]!"
-module asm "  stp d16, d17, [sp, #-16]!"
-module asm "  stp d18, d19, [sp, #-16]!"
-module asm "  stp d20, d21, [sp, #-16]!"
-module asm "  stp d22, d23, [sp, #-16]!"
-module asm "  stp d24, d25, [sp, #-16]!"
-module asm "  stp d26, d27, [sp, #-16]!"
-module asm "  stp d28, d29, [sp, #-16]!"
-module asm "  stp d30, d31, [sp, #-16]!"
-module asm "  mov x0, x20"
-module asm "  mov x1, x21"
-module asm "  mov x2, x16"
-module asm "  bl _effektGrowStack"
-module asm "  mov x20, x0"
-module asm "  mov x21, x1"
-module asm "  ldp d30, d31, [sp], #16"
-module asm "  ldp d28, d29, [sp], #16"
-module asm "  ldp d26, d27, [sp], #16"
-module asm "  ldp d24, d25, [sp], #16"
-module asm "  ldp d22, d23, [sp], #16"
-module asm "  ldp d20, d21, [sp], #16"
-module asm "  ldp d18, d19, [sp], #16"
-module asm "  ldp d16, d17, [sp], #16"
-module asm "  ldp q6, q7, [sp], #32"
-module asm "  ldp q4, q5, [sp], #32"
-module asm "  ldp q2, q3, [sp], #32"
-module asm "  ldp q0, q1, [sp], #32"
-module asm "  ldp x16, x17, [sp], #16"
-module asm "  ldp x14, x15, [sp], #16"
-module asm "  ldp x12, x13, [sp], #16"
-module asm "  ldp x10, x11, [sp], #16"
-module asm "  ldp x8, x9, [sp], #16"
-module asm "  ldp x6, x7, [sp], #16"
-module asm "  ldp x4, x5, [sp], #16"
-module asm "  ldp x2, x3, [sp], #16"
-module asm "  ldp x0, x1, [sp], #16"
-module asm "  ldp x29, x30, [sp], #16"
-module asm "  ret"
 
 ; Switching stacks
 ;
