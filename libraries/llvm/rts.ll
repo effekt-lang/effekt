@@ -534,7 +534,7 @@ define private preserve_mostcc ptr @growStack(%Stack %stack, i64 %used, i64 %new
 ; `effekt_grow_stack` with the frame size in x16 and its return address saved in x17.
 ; `effekt_grow_stack` moves the stack (x20, x21) and preserves every other register but the flags.
 
-@llvm.used = appending global [6 x ptr] [ptr @effektGrowStack, ptr @effekt_frame_empty,
+@llvm.used = appending global [6 x ptr] [ptr @effektGrowStack, ptr @effekt_frame_bottom,
     ptr @effekt_frame_share_object, ptr @effekt_frame_erase_object,
     ptr @effekt_frame_share_resumption, ptr @effekt_frame_erase_resumption], section "llvm.metadata"
 
@@ -607,10 +607,10 @@ module asm "  ldr x21, [x22, #8]"
 module asm "  mov x22, x16"
 module asm "  br x23"
 
-; the return address at the bottom of a stack, whose frame is empty
+; the return address at the bottom of a stack
 module asm ".p2align 2"
-module asm "  .quad _effekt_frame_empty - _effekt_stack_bottom"
-module asm "  .quad _effekt_frame_empty - _effekt_stack_bottom"
+module asm "  .quad _effekt_frame_bottom - _effekt_stack_bottom"
+module asm "  .quad _effekt_frame_bottom - _effekt_stack_bottom"
 module asm ".globl _effekt_stack_bottom"
 module asm "_effekt_stack_bottom:"
 module asm "  brk #1"
@@ -620,10 +620,6 @@ declare effektcc %Return @effekt_switch()
 
 define private { %Stack, %Prompt } @resetPrepare(%Stack %stack) alwaysinline {
     %fresh = call %Stack @freshStack(%Stack %stack)
-    %bottom = getelementptr i8, %Stack %fresh, i64 -8
-    store ptr @effekt_stack_bottom, ptr %bottom, !alias.scope !12, !noalias !22
-    %stackPointer_pointer = getelementptr %StackValue, %Stack %fresh, i64 0, i32 1
-    store %StackPointer %bottom, ptr %stackPointer_pointer, !alias.scope !11, !noalias !21
     %prompt_pointer = getelementptr %StackValue, %Stack %fresh, i64 0, i32 3
     %prompt = load %Prompt, ptr %prompt_pointer, !alias.scope !11, !noalias !21
     %result.0 = insertvalue { %Stack, %Prompt } undef, %Stack %fresh, 0
@@ -666,7 +662,9 @@ define private %Stack @freshStack(%Stack %rest) {
     %size = shl i64 1, 7 ; the smallest stack capacity, the first used entry of @freeSmallStacks
     %limit = call ptr @acquireStack(i64 %size)
     %stack = call %Stack @stackAt(ptr %limit, i64 %size)
-    %stackPointer = getelementptr %StackValue, %Stack %stack, i64 0
+    ; the bottom of the stack: the return address `effekt_stack_bottom`
+    %stackPointer = getelementptr i8, %Stack %stack, i64 -8
+    store ptr @effekt_stack_bottom, ptr %stackPointer, !alias.scope !12, !noalias !22
 
     %stack.0 = insertvalue %StackValue zeroinitializer, %StackPointer %stackPointer, 1
     %stack.1 = insertvalue %StackValue %stack.0, %Limit %limit, 2
@@ -985,7 +983,8 @@ done:
 ; The frames of a stack, from its stack pointer up to its StackValue. A frame is the return address of
 ; a call and, right above it, the frame of the caller. Right before the code the call returns to are the
 ; offsets from it to the sharer and the eraser of that frame (written by LLVM, see AArch64EffektFrames.cpp):
-; they receive the start of the frame and return the start of the next one.
+; they receive the start of the frame and tail call those of the next frame. The bottom of a stack returns
+; to `effekt_stack_bottom`, whose sharer and eraser return.
 define private ptr @frameDescriptorEntry(%StackPointer %header, i64 %index) alwaysinline {
     %returnAddress = load %ReturnAddress, ptr %header, !alias.scope !12, !noalias !22
     %offsetPointer = getelementptr i64, ptr %returnAddress, i64 %index
@@ -995,23 +994,11 @@ define private ptr @frameDescriptorEntry(%StackPointer %header, i64 %index) alwa
 }
 
 define private void @walkFrames(%Stack %stack, i64 %index) alwaysinline {
-entry:
     %stackPointer_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 1
     %stackPointer = load %StackPointer, ptr %stackPointer_pointer, !alias.scope !11, !noalias !21
-    br label %frame
-
-frame:
-    %header = phi ptr [%stackPointer, %entry], [%next, %visit]
-    %atEnd = icmp uge ptr %header, %stack
-    br i1 %atEnd, label %done, label %visit
-
-visit:
-    %routine = call ptr @frameDescriptorEntry(%StackPointer %header, i64 %index)
-    %payload = getelementptr %FrameHeader, %StackPointer %header, i64 1
-    %next = call ptr %routine(ptr %payload)
-    br label %frame
-
-done:
+    %routine = call ptr @frameDescriptorEntry(%StackPointer %stackPointer, i64 %index)
+    %payload = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 1
+    call void %routine(ptr %payload)
     ret void
 }
 
@@ -1026,8 +1013,8 @@ define private void @eraseFrames(%Stack %stack) {
 }
 
 ; What the sharers and erasers of frames call
-define ptr @effekt_frame_empty(ptr %frame) {
-    ret ptr %frame
+define void @effekt_frame_bottom(ptr %frame) {
+    ret void
 }
 
 define void @effekt_frame_share_object(%Object %object) {
