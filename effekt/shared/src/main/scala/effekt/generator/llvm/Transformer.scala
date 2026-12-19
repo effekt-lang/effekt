@@ -978,7 +978,7 @@ object Transformer {
   }
 
   /**
-   * `effektcc` passes 22 integer words and 8 floating-point values in registers and nothing on the native
+   * `effektcc` passes 22 integer words and 32 floating-point values in registers and nothing on the native
    * stack. Arguments are passed in registers, in order, while they fit after the `taken` integer registers
    * (the closure); the others are passed in `@effekt_arguments`, stored by the caller right before the call
    * and loaded by the callee on entry.
@@ -992,7 +992,7 @@ object Transformer {
     var floats = 0
     arguments.partition { argument =>
       val (i, f) = words(argument.tpe)
-      val fits = integers + i <= 22 && floats + f <= 8
+      val fits = integers + i <= 22 && floats + f <= 32
       if (fits) { integers += i; floats += f }
       fits
     }
