@@ -81,7 +81,7 @@ ${indentedLines(instructions.map(show).mkString("\n"))}
 
     case Call(result, callingConvention, resultType, function, arguments, musttail, deopt) =>
       val (_, callee) = showOperand(function)
-      val bundles = deopt.map { operands => s" [ \"deopt\"(${commaSeparated(operands.map(show))}) ]" }.getOrElse("")
+      val bundles = if (deopt.isEmpty) "" else s" [ \"deopt\"(${commaSeparated(deopt.map(show))}) ]"
       val call = s"${if musttail then "musttail " else ""}call ${show(callingConvention)} ${show(resultType)} $callee(${commaSeparated(arguments.map(show))})$bundles"
       resultType match {
         case VoidType() => call

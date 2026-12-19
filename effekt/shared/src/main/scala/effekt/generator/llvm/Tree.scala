@@ -65,8 +65,9 @@ export AliasInfo.*
  *  see: https://hackage.haskell.org/package/llvm-hs-pure-9.0.0/docs/LLVM-AST-Instruction.html#t:Instruction
  */
 enum Instruction {
-  // `deopt`: the operands of a "deopt" bundle, which LLVM records in the frame descriptor of the call
-  case Call(result: String, callingConvention: CallingConvention, resultType: Type, function: Operand, arguments: List[Operand], musttail: Boolean = false, deopt: Option[List[Operand]] = None)
+  // `deopt`: the objects of the frame that an `effektcc` call that is no tail call returns to, as the
+  // operands of a "deopt" bundle (none if empty), which LLVM records in the frame descriptor of the call
+  case Call(result: String, callingConvention: CallingConvention, resultType: Type, function: Operand, arguments: List[Operand], musttail: Boolean = false, deopt: List[Operand] = Nil)
   case Alloca(result: String, tpe: Type)
   case Load(result: String, tpe: Type, address: Operand, alignment: Int, alias: AliasInfo)
   case Store(address: Operand, value: Operand, alignment: Int, alias: AliasInfo)

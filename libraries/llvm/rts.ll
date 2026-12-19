@@ -1098,7 +1098,7 @@ define private void @leaveToC({ ptr, ptr } %saved) alwaysinline {
 define ccc void @runTopLevel(ptr %entry) noinline {
     %stack = call %Stack @withEmptyStack()
     %saved = call { ptr, ptr } @enterFromC()
-    call effektcc %Return @effekt_switch(%Stack %stack, ptr @enteredTopLevel, ptr %entry) [ "deopt"() ]
+    call effektcc %Return @effekt_switch(%Stack %stack, ptr @enteredTopLevel, ptr %entry)
     call void @leaveToC({ ptr, ptr } %saved)
     ret void
 }
@@ -1110,7 +1110,7 @@ define private effektcc %Return @enteredTopLevel(%Stack %previous, ptr %self, pt
 
 define ccc void @resume_Int(%Stack %stack, %Int %argument) noinline {
     %saved = call { ptr, ptr } @enterFromC()
-    call effektcc %Return @effekt_switch(%Stack %stack, ptr @enteredResume_Int, %Int %argument) [ "deopt"() ]
+    call effektcc %Return @effekt_switch(%Stack %stack, ptr @enteredResume_Int, %Int %argument)
     call void @leaveToC({ ptr, ptr } %saved)
     ret void
 }
@@ -1122,7 +1122,7 @@ define private effektcc %Return @enteredResume_Int(%Stack %previous, ptr %self, 
 
 define ccc void @resume_Pos(%Stack %stack, %Pos %argument) noinline {
     %saved = call { ptr, ptr } @enterFromC()
-    call effektcc %Return @effekt_switch(%Stack %stack, ptr @enteredResume_Pos, %Pos %argument) [ "deopt"() ]
+    call effektcc %Return @effekt_switch(%Stack %stack, ptr @enteredResume_Pos, %Pos %argument)
     call void @leaveToC({ ptr, ptr } %saved)
     ret void
 }
@@ -1138,7 +1138,7 @@ define private effektcc %Return @enteredResume_Pos(%Stack %previous, ptr %self, 
 define ccc void @run(%Neg %function) noinline {
     %stack = call %Stack @withEmptyStack()
     %saved = call { ptr, ptr } @enterFromC()
-    call effektcc %Return @effekt_switch(%Stack %stack, ptr @enteredRun, %Neg %function) [ "deopt"() ]
+    call effektcc %Return @effekt_switch(%Stack %stack, ptr @enteredRun, %Neg %function)
     call void @leaveToC({ ptr, ptr } %saved)
     ret void
 }
@@ -1154,7 +1154,7 @@ define private effektcc %Return @enteredRun(%Stack %previous, ptr %self, %Neg %f
 define ccc void @run_Int(%Neg %function, %Int %argument) noinline {
     %stack = call %Stack @withEmptyStack()
     %saved = call { ptr, ptr } @enterFromC()
-    call effektcc %Return @effekt_switch(%Stack %stack, ptr @enteredRun_Int, %Neg %function, %Int %argument) [ "deopt"() ]
+    call effektcc %Return @effekt_switch(%Stack %stack, ptr @enteredRun_Int, %Neg %function, %Int %argument)
     call void @leaveToC({ ptr, ptr } %saved)
     ret void
 }
@@ -1170,7 +1170,7 @@ define private effektcc %Return @enteredRun_Int(%Stack %previous, ptr %self, %Ne
 define ccc void @run_Pos(%Neg %function, %Pos %argument) noinline {
     %stack = call %Stack @withEmptyStack()
     %saved = call { ptr, ptr } @enterFromC()
-    call effektcc %Return @effekt_switch(%Stack %stack, ptr @enteredRun_Pos, %Neg %function, %Pos %argument) [ "deopt"() ]
+    call effektcc %Return @effekt_switch(%Stack %stack, ptr @enteredRun_Pos, %Neg %function, %Pos %argument)
     call void @leaveToC({ ptr, ptr } %saved)
     ret void
 }

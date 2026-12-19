@@ -851,7 +851,7 @@ object Transformer {
   /** Calls an Effekt function natively; it returns to the next instruction. */
   def call(name: Operand, arguments: List[Operand], frameDescriptor: List[Operand])(using ModuleContext, BlockContext): Operand = {
     val returned = LocalReference(returnedType, freshName("returned"))
-    emit(Call(returned.name, Effektcc(), returnedType, name, arguments, deopt = Some(frameDescriptor)))
+    emit(Call(returned.name, Effektcc(), returnedType, name, arguments, deopt = frameDescriptor))
     returned
   }
 
