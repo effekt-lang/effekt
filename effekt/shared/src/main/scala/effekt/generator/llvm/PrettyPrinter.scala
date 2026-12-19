@@ -84,9 +84,10 @@ ${indentedLines(instructions.map(show).mkString("\n"))}
 
   def show(instruction: Instruction)(using C: Context): LLVMString = instruction match {
 
-    case Call(result, callingConvention, resultType, function, arguments, musttail) =>
+    case Call(result, callingConvention, resultType, function, arguments, musttail, deopt) =>
       val (_, callee) = showOperand(function)
-      val call = s"${if musttail then "musttail " else ""}call ${show(callingConvention)} ${show(resultType)} $callee(${commaSeparated(arguments.map(show))})${attributes(callingConvention)}"
+      val bundles = deopt.map { operands => s" [ \"deopt\"(${commaSeparated(operands.map(show))}) ]" }.getOrElse("")
+      val call = s"${if musttail then "musttail " else ""}call ${show(callingConvention)} ${show(resultType)} $callee(${commaSeparated(arguments.map(show))})${attributes(callingConvention)}$bundles"
       resultType match {
         case VoidType() => call
         case _ => s"${localName(result)} = $call"

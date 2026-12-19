@@ -534,12 +534,13 @@ define private preserve_mostcc ptr @growStack(%Stack %stack, i64 %used, i64 %new
 ; `effekt_grow_stack` with the frame size in x16 and its return address saved in x17.
 ; `effekt_grow_stack` moves the stack (x20, x21) and preserves every other register but the flags.
 
+@llvm.used = appending global [1 x ptr] [ptr @effektGrowStack], section "llvm.metadata"
+
 define { %Stack, %StackPointer } @effektGrowStack(%Stack %stack, %StackPointer %stackPointer, i64 %n) noinline {
     %grown = call {%Stack, %StackPointer} @checkLimit(%Stack %stack, %StackPointer %stackPointer, i64 %n)
     ret { %Stack, %StackPointer } %grown
 }
 
-@llvm.used = appending global [1 x ptr] [ptr @effektGrowStack], section "llvm.metadata"
 
 module asm ".globl _effekt_grow_stack"
 module asm ".p2align 2"
@@ -580,6 +581,79 @@ module asm "  ldp x2, x3, [sp], #16"
 module asm "  ldp x0, x1, [sp], #16"
 module asm "  ldp x29, x30, [sp], #16"
 module asm "  ret"
+
+; Switching stacks
+;
+; An Effekt function prepares a switch with one of the functions below, then tail calls
+; effekt_switch(stack, function, ...): it saves the stack pointer (x21) in the current stack, makes
+; `stack` the current stack, and goes on with function(previous stack, function, ...), with the other
+; arguments in their registers.
+;
+; reset: resetPrepare gives a fresh stack above the current one, whose return address is the bottom of
+;   the stack, and its prompt. Its bottom frame never returns, but leaves through the stack below.
+; underflow: switches to the stack below; the function it goes on with frees the previous one.
+; shift: shiftPrepare gives the resumption up to the prompt and the stack below it.
+; resume: resumePrepare puts the resumption on top of the current stack and gives its top stack.
+
+module asm ".globl _effekt_switch"
+module asm ".p2align 2"
+module asm "_effekt_switch:"
+module asm "  str x21, [x20, #8]"
+module asm "  mov x16, x20"
+module asm "  mov x20, x22"
+module asm "  ldr x21, [x22, #8]"
+module asm "  mov x22, x16"
+module asm "  br x23"
+
+; the return address at the bottom of a stack, with an empty frame descriptor
+module asm ".p2align 2"
+module asm "  .long 0"
+module asm "  .long 0"
+module asm ".globl _effekt_stack_bottom"
+module asm "_effekt_stack_bottom:"
+module asm "  brk #1"
+
+declare effektcc %Return @effekt_switch()
+@effekt_stack_bottom = external global i8
+
+define private { %Stack, %Prompt } @resetPrepare(%Stack %stack) alwaysinline {
+    %fresh = call %Stack @freshStack(%Stack %stack)
+    %bottom = getelementptr i8, %Stack %fresh, i64 -8
+    store ptr @effekt_stack_bottom, ptr %bottom, !alias.scope !12, !noalias !22
+    %stackPointer_pointer = getelementptr %StackValue, %Stack %fresh, i64 0, i32 1
+    store %StackPointer %bottom, ptr %stackPointer_pointer, !alias.scope !11, !noalias !21
+    %prompt_pointer = getelementptr %StackValue, %Stack %fresh, i64 0, i32 3
+    %prompt = load %Prompt, ptr %prompt_pointer, !alias.scope !11, !noalias !21
+    %result.0 = insertvalue { %Stack, %Prompt } undef, %Stack %fresh, 0
+    %result = insertvalue { %Stack, %Prompt } %result.0, %Prompt %prompt, 1
+    ret { %Stack, %Prompt } %result
+}
+
+define private %Stack @stackRest(%Stack %stack) alwaysinline {
+    %rest_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 4
+    %rest = load %Stack, ptr %rest_pointer, !alias.scope !11, !noalias !21
+    ret %Stack %rest
+}
+
+define private { %Resumption, %Stack } @shiftPrepare(%Stack %stack, %Prompt %prompt) alwaysinline {
+    %resumption_pointer = getelementptr %PromptValue, %Prompt %prompt, i64 0, i32 1
+    %resumption = load %Stack, ptr %resumption_pointer, !alias.scope !13, !noalias !23
+    %next_pointer = getelementptr %StackValue, %Stack %resumption, i64 0, i32 4
+    %next = load %Stack, ptr %next_pointer, !alias.scope !11, !noalias !21
+    store %Stack %stack, ptr %next_pointer, !alias.scope !11, !noalias !21
+    %result.0 = insertvalue { %Resumption, %Stack } undef, %Resumption %resumption, 0
+    %result = insertvalue { %Resumption, %Stack } %result.0, %Stack %next, 1
+    ret { %Resumption, %Stack } %result
+}
+
+define private %Stack @resumePrepare(%Stack %stack, %Resumption %resumption) alwaysinline {
+    %uniqueResumption = call %Resumption @uniqueStack(%Resumption %resumption)
+    %rest_pointer = getelementptr %StackValue, %Resumption %uniqueResumption, i64 0, i32 4
+    %start = load %Stack, ptr %rest_pointer, !alias.scope !11, !noalias !21
+    call void @revalidate(%Stack %start)
+    store %Stack %stack, ptr %rest_pointer, !alias.scope !11, !noalias !21
+    ret %Stack %start
+}
 
 ; Meta-stack management
 
@@ -785,7 +859,7 @@ define private %Stack @copyStack(%Stack %stack) alwaysinline {
     store %StackPointer %newStackPointer, ptr %newStackPointer_pointer, !alias.scope !11, !noalias !21, !invariant.group !60
     store %Limit %newLimit, ptr %newLimit_pointer, !alias.scope !11, !noalias !21
 
-    call void @shareFrames(%StackPointer %newStackPointer)
+    call void @shareFrames(%Stack %newStack)
 
     %prompt_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 3
     %prompt = load %Prompt, ptr %prompt_pointer, !alias.scope !11, !noalias !21
@@ -889,8 +963,11 @@ clearPrompt:
     br label %free
 
 free:
-    call void @eraseFrames(%StackPointer %stackPointer)
+    call void @eraseFrames(%Stack %stack)
     call void @erasePrompt(%Prompt %prompt)
+    %capacity = call i64 @stackCapacity(%Stack %stack)
+    %allocation = call ptr @stackAllocation(%Stack %stack)
+    call void @releaseStack(ptr %allocation, i64 %capacity)
 
     %isNull = icmp eq %Stack %rest, null
     br i1 %isNull, label %done, label %next
@@ -903,28 +980,99 @@ done:
     ret void
 }
 
-; The frame's sharer (index -2) or eraser (index -1) are an offset stored before its return address's code.
-; Its sharer and eraser receive the address of its payload, right above its header.
-define private ptr @frameDescriptorEntry(%StackPointer %header, i64 %index) alwaysinline {
-    %returnAddressPointer = getelementptr %FrameHeader, %StackPointer %header, i64 0, i32 0
-    %returnAddress = load %ReturnAddress, ptr %returnAddressPointer, !alias.scope !12, !noalias !22
-    %offsetPointer = getelementptr i64, ptr %returnAddress, i64 %index
-    %offset = load i64, ptr %offsetPointer, align 1
-    %entry = getelementptr i8, ptr %returnAddress, i64 %offset
-    ret ptr %entry
-}
+; The frames of a stack, from its stack pointer up to its StackValue. A frame is the return address of
+; a call and, right above it, the frame of the caller. The frame descriptor of the call is right before
+; the code it returns to, in 32-bit words read backwards: the number of entries, the size of the frame,
+; the entries. An entry is the offset of a value in the frame, shifted left by 2, plus its kind:
+; 0 nothing, 1 object, 2 resumption, 3 C object (see AArch64EffektFrames.cpp in LLVM).
+define private void @walkFrames(%Stack %stack, i1 %share) {
+entry:
+    %stackPointer_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 1
+    %stackPointer = load %StackPointer, ptr %stackPointer_pointer, !alias.scope !11, !noalias !21
+    br label %frame
 
-define private void @shareFrames(%StackPointer %stackPointer) alwaysinline {
-    %payload = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 1
-    %sharer = call %Sharer @frameDescriptorEntry(%StackPointer %stackPointer, i64 -2)
-    tail call void %sharer(%StackPointer %payload)
+frame:
+    %header = phi ptr [%stackPointer, %entry], [%next, %frameDone]
+    %atEnd = icmp uge ptr %header, %stack
+    br i1 %atEnd, label %done, label %descriptor
+
+descriptor:
+    %returnAddress = load ptr, ptr %header, !alias.scope !12, !noalias !22
+    %count_pointer = getelementptr i8, ptr %returnAddress, i64 -4
+    %count32 = load i32, ptr %count_pointer, align 1
+    %count = zext i32 %count32 to i64
+    %size_pointer = getelementptr i8, ptr %returnAddress, i64 -8
+    %size32 = load i32, ptr %size_pointer, align 1
+    %size = zext i32 %size32 to i64
+    %frameStart = getelementptr i8, ptr %header, i64 8
+    %entriesSize = mul i64 %count, -4
+    %entries = getelementptr i8, ptr %size_pointer, i64 %entriesSize
+    br label %entryLoop
+
+entryLoop:
+    %i = phi i64 [0, %descriptor], [%i.1, %entryNext]
+    %more = icmp ult i64 %i, %count
+    br i1 %more, label %visit, label %frameDone
+
+visit:
+    %entry_pointer = getelementptr i32, ptr %entries, i64 %i
+    %descriptorEntry = load i32, ptr %entry_pointer, align 1
+    %kind = and i32 %descriptorEntry, 3
+    %offset32 = lshr i32 %descriptorEntry, 2
+    %offset = zext i32 %offset32 to i64
+    %slot = getelementptr i8, ptr %frameStart, i64 %offset
+    %value = load ptr, ptr %slot, !alias.scope !12, !noalias !22
+    switch i32 %kind, label %entryNext [i32 1, label %object
+                                        i32 2, label %resumption
+                                        i32 3, label %cobject]
+
+object:
+    br i1 %share, label %shareObject, label %eraseObject
+shareObject:
+    call void @shareObject(%Object %value)
+    br label %entryNext
+eraseObject:
+    %positive = insertvalue %Pos zeroinitializer, %Object %value, 1
+    call void @erasePositive(%Pos %positive)
+    br label %entryNext
+
+resumption:
+    br i1 %share, label %shareResumption, label %eraseResumption
+shareResumption:
+    call void @shareResumption(%Resumption %value)
+    br label %entryNext
+eraseResumption:
+    call void @eraseResumption(%Resumption %value)
+    br label %entryNext
+
+cobject:
+    br i1 %share, label %shareCObject, label %eraseCObject
+shareCObject:
+    call void @effekt_share(%CObject %value)
+    br label %entryNext
+eraseCObject:
+    call void @effekt_erase(%CObject %value)
+    br label %entryNext
+
+entryNext:
+    %i.1 = add i64 %i, 1
+    br label %entryLoop
+
+frameDone:
+    %next = getelementptr i8, ptr %frameStart, i64 %size
+    br label %frame
+
+done:
     ret void
 }
 
-define private void @eraseFrames(%StackPointer %stackPointer) alwaysinline {
-    %payload = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 1
-    %eraser = call %Eraser @frameDescriptorEntry(%StackPointer %stackPointer, i64 -1)
-    tail call void %eraser(%StackPointer %payload)
+define private void @shareFrames(%Stack %stack) {
+    call void @walkFrames(%Stack %stack, i1 true)
+    ret void
+}
+
+define private void @eraseFrames(%Stack %stack) {
+    call void @walkFrames(%Stack %stack, i1 false)
     ret void
 }
 
