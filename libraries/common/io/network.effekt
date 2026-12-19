@@ -55,6 +55,9 @@ extern def showBuiltin(address: Address) at {}: String =
   jsNode "${address}"
   llvm "ret %Pos ${address}"
 
+def Address::repr(address: Address): Unit / repr =
+  repr::opaque("Address") { repr::literal(showBuiltin(address)) }
+
 /// Resolves the given `host`, a name or an IPv4 or IPv6 address, to its addresses, in the order which the system prefers.
 /// Raises the error of the resolver, such as `EAI_NONAME`, if it has none.
 def resolve(host: String): List[Address] / Exception[IOError] = {

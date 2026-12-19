@@ -67,7 +67,7 @@ def solveHard(ranges: Array[Range]): Int = {
 
 def generate(n: Int): String = stringBuffer {
   with minstd(42)
-  each(0, n) { i =>
+  repeat(n) { i =>
     if (i > 0) { do write(",") }
     val digits = randomInt(2, 6)
     var from = 1

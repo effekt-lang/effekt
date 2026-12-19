@@ -46,7 +46,7 @@ private def free(statement: Statement, rc: Boolean): ListSet[Variable] =
       free(frame, rc) ++ free(rest, rc)
     case Return(values) =>
       ListSet.from(values)
-    case Reset(prompt, frame, rest) =>
+    case Reset(prompt, frame, _, rest) =>
       free(frame, rc) ++ (free(rest, rc) -- Set(prompt))
     case Resume(value, rest) =>
       ListSet(value) ++ free(rest, rc)

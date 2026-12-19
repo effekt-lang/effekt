@@ -147,9 +147,9 @@ object ReferenceCounting {
     case Return(values) =>
       consume(values, Set.empty, Return(values))
 
-    case Reset(prompt, frame, rest) =>
+    case Reset(prompt, frame, abortive, rest) =>
       val environment = freeVariables(frame)
-      moveInto(environment.toList, Reset(prompt, owningClause(frame), transform(rest)(using C.borrowing(environment))))
+      moveInto(environment.toList, Reset(prompt, owningClause(frame), abortive, transform(rest)(using C.borrowing(environment))))
 
     case Resume(stack, rest) =>
       consume(List(stack), freeVariables(rest), Resume(stack, transform(rest)))

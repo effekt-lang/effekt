@@ -842,9 +842,9 @@ object Named {
     case IdTarget   => symbols.TermSymbol
 
     // Others
-    case Handler => symbols.BlockTypeConstructor.Interface
+    case Handler => symbols.TypeSymbol
     case OpClause => symbols.Operation
-    case Implementation => symbols.BlockTypeConstructor.Interface
+    case Implementation => symbols.TypeSymbol
     case TagPattern => symbols.Constructor
   }
 

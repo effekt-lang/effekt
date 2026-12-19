@@ -1,0 +1,10 @@
+import repr
+
+type Color { Red() }
+// two written instances for `Color`: the field call in `Pixel`'s derived instance is ambiguous
+def repr(c: Color): Unit / repr = repr::literal("one")
+def Color::repr(c: Color): Unit / repr = repr::literal("two")
+
+record Pixel(color: Color) // ERROR
+
+def main() = ()

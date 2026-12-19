@@ -108,7 +108,7 @@ trait Transformer {
     case Alloc(id, init, region, body) =>
       chez.Let(List(Binding(nameDef(id), chez.Builtin("fresh", chez.Variable(nameRef(region)), toChez(init)))), toChez(body))
 
-    case Reset(body) => chez.Reset(toChez(body))
+    case Reset(body, _) => chez.Reset(toChez(body))
 
     case Shift(p, k, body) =>
       val resumed = nameDef(Id("resumed"))

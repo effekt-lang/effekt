@@ -1,6 +1,10 @@
 UnionFindTests
 ✓ three elements
+✓ sets of an empty union-find
+✓ sets of singletons
+✓ sets after unions, ascending within and by their smallest element
+✓ sets does not change the union-find
 
- 1 pass
+ 5 pass
  0 fail
- 1 tests total
+ 5 tests total

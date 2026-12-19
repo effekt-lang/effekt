@@ -303,7 +303,7 @@ object Transformer {
       // on with the given function on the given stack; its own frame is then gone. The function receives the
       // previous stack and itself, then the other arguments, in their registers.
 
-      case machine.Reset(prompt, frame, rest) =>
+      case machine.Reset(prompt, frame, _, rest) =>
         emit(Comment(s"reset ${prompt.name}"))
         val frameEnvironment = freeVariables(frame).toList
         if (!returnedInRegisters(frame.parameters)) notYet(s"returning more than $returnedWordCount words (${frame.parameters.map(_.tpe).mkString(", ")})")

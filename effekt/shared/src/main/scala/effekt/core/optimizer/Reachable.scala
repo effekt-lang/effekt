@@ -159,7 +159,7 @@ class Reachable(
       process(ref); process(tpe); process(body)
     case Stmt.Put(ref, capt, value, body) =>
       process(ref); process(value); process(body)
-    case Stmt.Reset(body) => process(body)
+    case Stmt.Reset(body, _) => process(body)
     case Stmt.Shift(prompt, k, body) => process(prompt); process(k); process(body)
     case Stmt.Resume(k, body) => process(k); process(body)
     case Stmt.Region(body) => process(body)

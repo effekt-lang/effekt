@@ -43,6 +43,20 @@ class ReplTests extends munit.FunSuite {
     assertNoDiff(runRepl(in), out)
   }
 
+  test("Data types declared in the REPL") {
+    // a type declared in the REPL gets a derived repr instance, next to the `main` the REPL wraps the expression in
+    val in =
+      """|type Color { Red() }
+         |Red()
+         |""".stripMargin
+
+    val out =
+      """|Red()
+         |""".stripMargin
+
+    assertNoDiff(runRepl(in), out)
+  }
+
   test("Regression (#168)") {
     // defining the same function twice lead to a cache inconsistency.
     val in =

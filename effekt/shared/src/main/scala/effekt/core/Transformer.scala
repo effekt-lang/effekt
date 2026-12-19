@@ -404,15 +404,26 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
       val promptVar: core.BlockVar = core.BlockVar(promptId, promptTpe, Set(promptCapt))
       val promptParam: core.BlockParam = core.BlockParam(promptId, promptTpe, Set(promptCapt))
 
-      Reset(BlockLit(Nil, List(promptCapt), Nil, List(promptParam),
-        insertBindings {
-          handlers.foreach {
-            case h @ source.Handler(cap, impl, _) =>
-              val id = h.capability.get.symbol
-              Context.emit(Binding.Def(id, New(transform(impl, Some(promptVar)))))
-          }
-          transform(prog)
-        }))
+      val implementations = scala.collection.mutable.ListBuffer.empty[core.Implementation]
+      val body = insertBindings {
+        handlers.foreach {
+          case h @ source.Handler(cap, impl, _) =>
+            val id = h.capability.get.symbol
+            val implementation = transform(impl, Some(promptVar))
+            implementations += implementation
+            Context.emit(Binding.Def(id, New(implementation)))
+        }
+        transform(prog)
+      }
+
+      // A handler is abortive if no clause resumes: each clause is `shift(p) { k => def resume = ...; s }`
+      // where `resume` does not occur in `s`.
+      val abortive = implementations.forall { _.operations.forall {
+        case core.Operation(_, _, _, _, _, core.Shift(_, _, core.Stmt.Def(resume, _, rest))) => !rest.free.contains(resume)
+        case _ => false
+      }}
+
+      Reset(BlockLit(Nil, List(promptCapt), Nil, List(promptParam), body), abortive)
 
     case r @ source.Region(name, body, _) =>
       val region = r.symbol
@@ -518,9 +529,13 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
   def transform(impl: source.Implementation, prompt: Option[core.BlockVar])(using Context): core.Implementation = {
     val members = impl.clauses
     val clauses = members.map { cl => (cl.definition, cl) }.toMap
-    val sig = impl.definition
+    val tpe = Context.inferredBlockTypeOf(impl)
+    val sig = tpe.asInterfaceType match {
+      case InterfaceType(i: Interface, _) => i
+      case _ => Context.panic("Should be an interface type.")
+    }
 
-    val coreType = transform(Context.inferredBlockTypeOf(impl)) match {
+    val coreType = transform(tpe) match {
       case i: core.BlockType.Interface => i
       case _ => Context.panic("Should be an interface type.")
     }

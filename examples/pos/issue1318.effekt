@@ -1,0 +1,35 @@
+interface Term {
+  def num(n: Int): Unit
+}
+
+// an effect alias of exactly one interface can be handled like the interface itself
+effect Readback = Term
+
+interface Cell[A] {
+  def put(a: A): Unit
+}
+
+effect IntCell = Cell[Int]
+
+def main() = {
+  try {
+    do num(1)
+    do num(2)
+  } with Readback {
+    def num(n) = { println(n); resume(()) }
+  }
+
+  var sum = 0
+  try {
+    do put(3)
+    do put(4)
+  } with IntCell {
+    def put(a) = { sum = sum + a; resume(()) }
+  }
+  println(sum)
+
+  def readback = new Readback {
+    def num(n) = println(n * 10)
+  }
+  readback.num(5)
+}

@@ -1,0 +1,5 @@
+module examples/stdlib/repr/aliased_home
+
+record Thing(n: Int)
+
+def main() = ()

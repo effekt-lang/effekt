@@ -1,0 +1,20 @@
+42
+2.5
+true
+'x'
+"hello"
+"say \"hi\"\tand\\or\nnot"
+'\''
+()
+[1, 2, 3]
+[[1], [2, 3], []]
+[red, green]
+<Array(1, 2)>
+<Set(1, 2, 3)>
+<Map(1 -> "one", 2 -> "two")>
+<ByteArray(0x61, 0x62)>
+[green, green]
+["s", "s"]
+===
+1
+[red]
