@@ -534,7 +534,9 @@ define private preserve_mostcc ptr @growStack(%Stack %stack, i64 %used, i64 %new
 ; `effekt_grow_stack` with the frame size in x16 and its return address saved in x17.
 ; `effekt_grow_stack` moves the stack (x20, x21) and preserves every other register but the flags.
 
-@llvm.used = appending global [1 x ptr] [ptr @effektGrowStack], section "llvm.metadata"
+@llvm.used = appending global [6 x ptr] [ptr @effektGrowStack, ptr @effekt_frame_empty,
+    ptr @effekt_frame_share_object, ptr @effekt_frame_erase_object,
+    ptr @effekt_frame_share_resumption, ptr @effekt_frame_erase_resumption], section "llvm.metadata"
 
 define { %Stack, %StackPointer } @effektGrowStack(%Stack %stack, %StackPointer %stackPointer, i64 %n) noinline {
     %grown = call {%Stack, %StackPointer} @checkLimit(%Stack %stack, %StackPointer %stackPointer, i64 %n)
@@ -605,10 +607,10 @@ module asm "  ldr x21, [x22, #8]"
 module asm "  mov x22, x16"
 module asm "  br x23"
 
-; the return address at the bottom of a stack, with an empty frame descriptor
+; the return address at the bottom of a stack, whose frame is empty
 module asm ".p2align 2"
-module asm "  .long 0"
-module asm "  .long 0"
+module asm "  .quad _effekt_frame_empty - _effekt_stack_bottom"
+module asm "  .quad _effekt_frame_empty - _effekt_stack_bottom"
 module asm ".globl _effekt_stack_bottom"
 module asm "_effekt_stack_bottom:"
 module asm "  brk #1"
@@ -981,85 +983,32 @@ done:
 }
 
 ; The frames of a stack, from its stack pointer up to its StackValue. A frame is the return address of
-; a call and, right above it, the frame of the caller. The frame descriptor of the call is right before
-; the code it returns to, in 32-bit words read backwards: the number of entries, the size of the frame,
-; the entries. An entry is the offset of a value in the frame, shifted left by 2, plus its kind:
-; 0 nothing, 1 object, 2 resumption, 3 C object (see AArch64EffektFrames.cpp in LLVM).
-define private void @walkFrames(%Stack %stack, i1 %share) {
+; a call and, right above it, the frame of the caller. Right before the code the call returns to are the
+; offsets from it to the sharer and the eraser of that frame (written by LLVM, see AArch64EffektFrames.cpp):
+; they receive the start of the frame and return the start of the next one.
+define private ptr @frameDescriptorEntry(%StackPointer %header, i64 %index) alwaysinline {
+    %returnAddress = load %ReturnAddress, ptr %header, !alias.scope !12, !noalias !22
+    %offsetPointer = getelementptr i64, ptr %returnAddress, i64 %index
+    %offset = load i64, ptr %offsetPointer, align 1
+    %entry = getelementptr i8, ptr %returnAddress, i64 %offset
+    ret ptr %entry
+}
+
+define private void @walkFrames(%Stack %stack, i64 %index) alwaysinline {
 entry:
     %stackPointer_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 1
     %stackPointer = load %StackPointer, ptr %stackPointer_pointer, !alias.scope !11, !noalias !21
     br label %frame
 
 frame:
-    %header = phi ptr [%stackPointer, %entry], [%next, %frameDone]
+    %header = phi ptr [%stackPointer, %entry], [%next, %visit]
     %atEnd = icmp uge ptr %header, %stack
-    br i1 %atEnd, label %done, label %descriptor
-
-descriptor:
-    %returnAddress = load ptr, ptr %header, !alias.scope !12, !noalias !22
-    %count_pointer = getelementptr i8, ptr %returnAddress, i64 -4
-    %count32 = load i32, ptr %count_pointer, align 1
-    %count = zext i32 %count32 to i64
-    %size_pointer = getelementptr i8, ptr %returnAddress, i64 -8
-    %size32 = load i32, ptr %size_pointer, align 1
-    %size = zext i32 %size32 to i64
-    %frameStart = getelementptr i8, ptr %header, i64 8
-    %entriesSize = mul i64 %count, -4
-    %entries = getelementptr i8, ptr %size_pointer, i64 %entriesSize
-    br label %entryLoop
-
-entryLoop:
-    %i = phi i64 [0, %descriptor], [%i.1, %entryNext]
-    %more = icmp ult i64 %i, %count
-    br i1 %more, label %visit, label %frameDone
+    br i1 %atEnd, label %done, label %visit
 
 visit:
-    %entry_pointer = getelementptr i32, ptr %entries, i64 %i
-    %descriptorEntry = load i32, ptr %entry_pointer, align 1
-    %kind = and i32 %descriptorEntry, 3
-    %offset32 = lshr i32 %descriptorEntry, 2
-    %offset = zext i32 %offset32 to i64
-    %slot = getelementptr i8, ptr %frameStart, i64 %offset
-    %value = load ptr, ptr %slot, !alias.scope !12, !noalias !22
-    switch i32 %kind, label %entryNext [i32 1, label %object
-                                        i32 2, label %resumption
-                                        i32 3, label %cobject]
-
-object:
-    br i1 %share, label %shareObject, label %eraseObject
-shareObject:
-    call void @shareObject(%Object %value)
-    br label %entryNext
-eraseObject:
-    %positive = insertvalue %Pos zeroinitializer, %Object %value, 1
-    call void @erasePositive(%Pos %positive)
-    br label %entryNext
-
-resumption:
-    br i1 %share, label %shareResumption, label %eraseResumption
-shareResumption:
-    call void @shareResumption(%Resumption %value)
-    br label %entryNext
-eraseResumption:
-    call void @eraseResumption(%Resumption %value)
-    br label %entryNext
-
-cobject:
-    br i1 %share, label %shareCObject, label %eraseCObject
-shareCObject:
-    call void @effekt_share(%CObject %value)
-    br label %entryNext
-eraseCObject:
-    call void @effekt_erase(%CObject %value)
-    br label %entryNext
-
-entryNext:
-    %i.1 = add i64 %i, 1
-    br label %entryLoop
-
-frameDone:
-    %next = getelementptr i8, ptr %frameStart, i64 %size
+    %routine = call ptr @frameDescriptorEntry(%StackPointer %header, i64 %index)
+    %payload = getelementptr %FrameHeader, %StackPointer %header, i64 1
+    %next = call ptr %routine(ptr %payload)
     br label %frame
 
 done:
@@ -1067,12 +1016,38 @@ done:
 }
 
 define private void @shareFrames(%Stack %stack) {
-    call void @walkFrames(%Stack %stack, i1 true)
+    call void @walkFrames(%Stack %stack, i64 -2)
     ret void
 }
 
 define private void @eraseFrames(%Stack %stack) {
-    call void @walkFrames(%Stack %stack, i1 false)
+    call void @walkFrames(%Stack %stack, i64 -1)
+    ret void
+}
+
+; What the sharers and erasers of frames call
+define ptr @effekt_frame_empty(ptr %frame) {
+    ret ptr %frame
+}
+
+define void @effekt_frame_share_object(%Object %object) {
+    call void @shareObject(%Object %object)
+    ret void
+}
+
+define void @effekt_frame_erase_object(%Object %object) {
+    %positive = insertvalue %Pos zeroinitializer, %Object %object, 1
+    call void @erasePositive(%Pos %positive)
+    ret void
+}
+
+define void @effekt_frame_share_resumption(%Resumption %resumption) {
+    call void @shareResumption(%Resumption %resumption)
+    ret void
+}
+
+define void @effekt_frame_erase_resumption(%Resumption %resumption) {
+    call void @eraseResumption(%Resumption %resumption)
     ret void
 }
 
@@ -1131,7 +1106,7 @@ define ccc void @runTopLevel(ptr %entry) noinline {
     %savedStackPointer = call ptr @llvm.aarch64.effekt.get.sp()
     call void @llvm.aarch64.effekt.set.stack(%Stack %stack)
     call void @llvm.aarch64.effekt.set.sp(%StackPointer %stackPointer)
-    call effektcc %Return %entry()
+    call effektcc %Return %entry() [ "deopt"() ]
     %finished = call %Stack @llvm.aarch64.effekt.get.stack()
     call %Stack @finishStack(%Stack %finished)
     call void @llvm.aarch64.effekt.set.stack(ptr %savedStack)
@@ -1148,7 +1123,7 @@ define ccc void @resume_Int(%Stack %stack, %Int %argument) noinline {
     %savedStackPointer = call ptr @llvm.aarch64.effekt.get.sp()
     call void @llvm.aarch64.effekt.set.stack(%Stack %stack)
     call void @llvm.aarch64.effekt.set.sp(%StackPointer %stackPointer)
-    call effektcc %Return %returnAddress(%Int %argument)
+    call effektcc %Return %returnAddress(%Int %argument) [ "deopt"() ]
     call void @llvm.aarch64.effekt.set.stack(ptr %savedStack)
     call void @llvm.aarch64.effekt.set.sp(ptr %savedStackPointer)
     ret void
@@ -1163,7 +1138,7 @@ define ccc void @resume_Pos(%Stack %stack, %Pos %argument) noinline {
     %savedStackPointer = call ptr @llvm.aarch64.effekt.get.sp()
     call void @llvm.aarch64.effekt.set.stack(%Stack %stack)
     call void @llvm.aarch64.effekt.set.sp(%StackPointer %stackPointer)
-    call effektcc %Return %returnAddress(%Pos %argument)
+    call effektcc %Return %returnAddress(%Pos %argument) [ "deopt"() ]
     call void @llvm.aarch64.effekt.set.stack(ptr %savedStack)
     call void @llvm.aarch64.effekt.set.sp(ptr %savedStackPointer)
     ret void
@@ -1182,7 +1157,7 @@ define ccc void @run(%Neg %function) noinline {
     %savedStackPointer = call ptr @llvm.aarch64.effekt.get.sp()
     call void @llvm.aarch64.effekt.set.stack(%Stack %stack)
     call void @llvm.aarch64.effekt.set.sp(%StackPointer %stackPointer)
-    call effektcc %Return %functionPointer(%Object %object)
+    call effektcc %Return %functionPointer(%Object %object) [ "deopt"() ]
     %finished = call %Stack @llvm.aarch64.effekt.get.stack()
     call %Stack @finishStack(%Stack %finished)
     call void @llvm.aarch64.effekt.set.stack(ptr %savedStack)
@@ -1203,7 +1178,7 @@ define ccc void @run_Int(%Neg %function, %Int %argument) noinline {
     %savedStackPointer = call ptr @llvm.aarch64.effekt.get.sp()
     call void @llvm.aarch64.effekt.set.stack(%Stack %stack)
     call void @llvm.aarch64.effekt.set.sp(%StackPointer %stackPointer)
-    call effektcc %Return %functionPointer(%Object %object, %Int %argument)
+    call effektcc %Return %functionPointer(%Object %object, %Int %argument) [ "deopt"() ]
     %finished = call %Stack @llvm.aarch64.effekt.get.stack()
     call %Stack @finishStack(%Stack %finished)
     call void @llvm.aarch64.effekt.set.stack(ptr %savedStack)
@@ -1224,7 +1199,7 @@ define ccc void @run_Pos(%Neg %function, %Pos %argument) noinline {
     %savedStackPointer = call ptr @llvm.aarch64.effekt.get.sp()
     call void @llvm.aarch64.effekt.set.stack(%Stack %stack)
     call void @llvm.aarch64.effekt.set.sp(%StackPointer %stackPointer)
-    call effektcc %Return %functionPointer(%Object %object, %Pos %argument)
+    call effektcc %Return %functionPointer(%Object %object, %Pos %argument) [ "deopt"() ]
     %finished = call %Stack @llvm.aarch64.effekt.get.stack()
     call %Stack @finishStack(%Stack %finished)
     call void @llvm.aarch64.effekt.set.stack(ptr %savedStack)
