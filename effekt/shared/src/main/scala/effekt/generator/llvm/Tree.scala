@@ -37,6 +37,7 @@ enum AliasInfo {
   case Object;
   case Prompt;
   case VTable;
+  case Arguments;
 
   def scope = {
     this match {
@@ -45,6 +46,7 @@ enum AliasInfo {
       case Prompt => "!13"
       case Object => "!14"
       case VTable => "!15"
+      case Arguments => "!16"
     }
   }
   def noalias = {
@@ -54,6 +56,7 @@ enum AliasInfo {
       case Prompt => "!23"
       case Object => "!24"
       case VTable => "!25"
+      case Arguments => "!26"
     }
   }
 }

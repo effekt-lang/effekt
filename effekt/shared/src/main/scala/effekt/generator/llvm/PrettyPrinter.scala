@@ -104,9 +104,9 @@ ${indentedLines(instructions.map(show).mkString("\n"))}
     case Store(address, value, alignment, alias) =>
       s"store ${show(value)}, ${show(address)}, align $alignment, !noalias ${alias.noalias}, !alias.scope ${alias.scope}"
 
-    case GetElementPtr(result, tpe, ptr @ LocalReference(_, name), i :: is) =>
+    case GetElementPtr(result, tpe, ptr, i :: is) =>
       s"${localName(result)} = getelementptr ${show(tpe)}, ${show(ptr)}, i64 $i" + is.map(", i32 " + _).mkString
-    case GetElementPtr(_, _, operand, _) => C.abort(s"can only form a pointer to a local reference, not: $operand")
+    case GetElementPtr(_, _, operand, Nil) => C.abort(s"a pointer to $operand without indices")
 
     case BitCast(result, operand, tpe) =>
       s"${localName(result)} = bitcast ${show(operand)} to ${show(tpe)}"

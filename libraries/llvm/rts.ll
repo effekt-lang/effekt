@@ -1064,6 +1064,10 @@ define private void @topLevelEraser(%Environment %environment) {
     unreachable ; should never be called
 }
 
+; Arguments beyond the registers: the caller stores them here right before the call, the callee
+; loads them on entry (see `splitArguments` in the generator).
+@effekt_arguments = global [64 x i64] zeroinitializer
+
 ; Entering Effekt code from C, and leaving it
 ;
 ; C enters Effekt code only through the functions below. Each runs a stack: a fresh one, whose bottom
@@ -1424,6 +1428,7 @@ define ccc %CObject @coercePosObj(%Pos %input) {
 !3 = !{!"prompt", !0}
 !4 = !{!"object", !0}
 !5 = !{!"vtable", !0}
+!6 = !{!"arguments", !0}
 
 ; Scope lists
 !11 = !{!1} ; stackBase
@@ -1431,12 +1436,14 @@ define ccc %CObject @coercePosObj(%Pos %input) {
 !13 = !{!3} ; prompt
 !14 = !{!4} ; object
 !15 = !{!5} ; vtable
+!16 = !{!6} ; arguments
 
-!21 = !{    !2, !3, !4, !5} ; not stackBase
-!22 = !{!1,     !3, !4, !5} ; not stackPointer
-!23 = !{!1, !2,     !4, !5} ; not prompt
-!24 = !{!1, !2, !3,     !5} ; not object
-!25 = !{!1, !2, !3, !4    } ; not vtable
+!21 = !{    !2, !3, !4, !5, !6} ; not stackBase
+!22 = !{!1,     !3, !4, !5, !6} ; not stackPointer
+!23 = !{!1, !2,     !4, !5, !6} ; not prompt
+!24 = !{!1, !2, !3,     !5, !6} ; not object
+!25 = !{!1, !2, !3, !4,     !6} ; not vtable
+!26 = !{!1, !2, !3, !4, !5    } ; not arguments
 
 ; Ranges
 !41 = !{i64 0, i64 9223372036854775807} ; positive i64
