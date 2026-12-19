@@ -226,9 +226,9 @@ enum Statement {
   /**
    * e.g. share v; s
    *
-   * Reference counting is explicit: every value of a counted type (see [[ReferenceCounting]]) is
+   * Reference counting is explicit: every owned value of a counted type (see [[ReferenceCounting]]) is
    * consumed exactly once, by a statement that takes it over (such as `jump`, `make` or `return`) or by
-   * `erase`. `share` gives one more value to consume.
+   * `erase`. `share` gives one more owned value.
    */
   case Share(value: Variable, rest: Statement)
 
