@@ -287,7 +287,7 @@ object Transformer {
         val frameEnvironment = freeVariables(frame).toList
         emit(Comment(s"call, ${frameEnvironment.length} free variables live across it"))
         shareValues(frameEnvironment, freeVariables(rest))
-        if (!returnedInRegisters(frame.parameters)) notYet(s"returning more than two words (${frame.parameters.map(_.tpe).mkString(", ")})")
+        if (!returnedInRegisters(frame.parameters)) notYet(s"returning more than $returnedWordCount words (${frame.parameters.map(_.tpe).mkString(", ")})")
         val returned = callNatively(rest, frameEnvironment, Nil)
         unpackReturned(frame.parameters, returned)
         eraseValues(frame.parameters, freeVariables(frame.body))
@@ -306,7 +306,7 @@ object Transformer {
         emit(Comment(s"reset ${prompt.name}"))
         val frameEnvironment = freeVariables(frame).toList
         shareValues(frameEnvironment, freeVariables(rest))
-        if (!returnedInRegisters(frame.parameters)) notYet(s"returning more than two words (${frame.parameters.map(_.tpe).mkString(", ")})")
+        if (!returnedInRegisters(frame.parameters)) notYet(s"returning more than $returnedWordCount words (${frame.parameters.map(_.tpe).mkString(", ")})")
         val passed = (frameEnvironment ++ freeVariables(rest).toList).distinct.filterNot(_ == prompt)
 
         // the return clause, on the stack below, which frees the stack of the reset
@@ -698,19 +698,23 @@ object Transformer {
     emit(function)
   }
 
-  /** What returning these values returns: the two words of `%Return`. */
+  /** What returning these values returns: the words of `%Return` they need, the others poison. */
   def returnValues(values: machine.Environment)(using ModuleContext, FunctionContext, BlockContext): Operand = {
-    if (!returnedInRegisters(values)) notYet(s"returning more than two words (${values.map(_.tpe).mkString(", ")})")
+    if (!returnedInRegisters(values)) notYet(s"returning more than $returnedWordCount words (${values.map(_.tpe).mkString(", ")})")
     val words = returnedWords(values.flatMap(packValue), values.flatMap { v => parts(v.tpe).get })
-    words.zipWithIndex.foldLeft[Operand](ConstantAggregateZero(returnedType)) { case (aggregate, (part, i)) =>
+    words.foldLeft[Operand](ConstantPoison(returnedType)) { case (aggregate, (slot, word)) =>
       val next = LocalReference(returnedType, freshName("returned"))
-      emit(InsertValue(next.name, aggregate, part, i))
+      emit(InsertValue(next.name, aggregate, word, slot))
       next
     }
   }
 
-  // The results of a native call are returned in the two words of `%Return`, an `i64` and a `ptr`.
-  // Each value consists of parts that are an `i64` or a `ptr`; with two parts of the same kind, one is converted.
+  // The results of a native call are returned in the words of `%Return`, pairs of an `i64` and a `ptr`
+  // (in registers, see RetCC_AArch64_Effekt in LLVM). Each value consists of parts that are an `i64` or a
+  // `ptr`; when the words of one kind run out, a part takes one of the other kind and is converted.
+
+  /** The number of words in `%Return` (see rts.ll). */
+  val returnedWordCount = 20
 
   def parts(tpe: machine.Type): Option[List[Type]] = tpe match {
     case machine.Positive() => Some(List(IntegerType64(), PointerType()))
@@ -724,15 +728,21 @@ object Transformer {
   }
 
   def returnedInRegisters(values: machine.Environment): Boolean =
-    values.map { v => parts(v.tpe) }.foldLeft[Option[Int]](Some(0)) { (n, p) => for { n <- n; p <- p } yield n + p.size }.exists(_ <= 2)
+    values.map { v => parts(v.tpe) }.foldLeft[Option[Int]](Some(0)) { (n, p) => for { n <- n; p <- p } yield n + p.size }.exists(_ <= returnedWordCount)
 
-  /** Where each part goes: the indices into `%Return` (0 is the `i64`, 1 the `ptr`). */
-  def slots(kinds: List[Type]): List[Int] = kinds match {
-    case List(PointerType()) => List(1)
-    case List(_) => List(0)
-    case List(PointerType(), IntegerType64()) => List(1, 0)
-    case List(_, _) => List(0, 1)
-    case _ => Nil
+  /** The type of a word of `%Return`: `i64` at even indices, `ptr` at odd ones. */
+  def wordType(slot: Int): Type = if (slot % 2 == 0) IntegerType64() else PointerType()
+
+  /** Where each part goes: an index into `%Return`, the next free word of its kind, or else of the other kind. */
+  def slots(kinds: List[Type]): List[Int] = {
+    var integers = (0 until returnedWordCount by 2).toList
+    var pointers = (1 until returnedWordCount by 2).toList
+    kinds.map { kind =>
+      val (mine, other) = if (kind == PointerType()) (pointers, integers) else (integers, pointers)
+      val slot = mine.headOption.getOrElse(other.head)
+      integers = integers.filterNot(_ == slot); pointers = pointers.filterNot(_ == slot)
+      slot
+    }
   }
 
   def packValue(value: machine.Variable)(using ModuleContext, FunctionContext, BlockContext): List[Operand] = {
@@ -757,28 +767,25 @@ object Transformer {
     }
   }
 
-  /** The two words of `%Return` holding these parts. */
-  def returnedWords(parts: List[Operand], kinds: List[Type])(using ModuleContext, FunctionContext, BlockContext): List[Operand] = {
-    val words: Array[Operand] = Array(ConstantInt(0), ConstantNull(PointerType()))
-    parts.zip(kinds).zip(slots(kinds)).foreach { case ((part, kind), slot) =>
-      words(slot) = (kind, slot) match {
-        case (PointerType(), 0) => val r = LocalReference(IntegerType64(), freshName("word")); emit(Cast(r.name, "ptrtoint", part, IntegerType64())); r
-        case (IntegerType64(), 1) => val r = LocalReference(PointerType(), freshName("word")); emit(Cast(r.name, "inttoptr", part, PointerType())); r
-        case _ => part
+  /** The words of `%Return` holding these parts, with their indices. */
+  def returnedWords(parts: List[Operand], kinds: List[Type])(using ModuleContext, FunctionContext, BlockContext): List[(Int, Operand)] =
+    parts.zip(kinds).zip(slots(kinds)).map { case ((part, kind), slot) =>
+      (kind, wordType(slot)) match {
+        case (PointerType(), IntegerType64()) => val r = LocalReference(IntegerType64(), freshName("word")); emit(Cast(r.name, "ptrtoint", part, IntegerType64())); (slot, r)
+        case (IntegerType64(), PointerType()) => val r = LocalReference(PointerType(), freshName("word")); emit(Cast(r.name, "inttoptr", part, PointerType())); (slot, r)
+        case _ => (slot, part)
       }
     }
-    words.toList
-  }
 
-  /** Binds the parameters of a frame to what a native call returned. */
+  /** Binds the parameters to what a native call returned. */
   def unpackReturned(parameters: machine.Environment, returned: Operand)(using ModuleContext, FunctionContext, BlockContext): Unit = {
     val kinds = parameters.flatMap { p => parts(p.tpe).get }
     val words = slots(kinds).zip(kinds).map { (slot, kind) =>
-      val word = LocalReference(if (slot == 0) IntegerType64() else PointerType(), freshName("word"))
+      val word = LocalReference(wordType(slot), freshName("word"))
       emit(ExtractValue(word.name, returned, slot))
-      (slot, kind) match {
-        case (0, PointerType()) => val r = LocalReference(PointerType(), freshName("part")); emit(Cast(r.name, "inttoptr", word, PointerType())); r
-        case (1, IntegerType64()) => val r = LocalReference(IntegerType64(), freshName("part")); emit(Cast(r.name, "ptrtoint", word, IntegerType64())); r
+      (wordType(slot), kind) match {
+        case (IntegerType64(), PointerType()) => val r = LocalReference(PointerType(), freshName("part")); emit(Cast(r.name, "inttoptr", word, PointerType())); r
+        case (PointerType(), IntegerType64()) => val r = LocalReference(IntegerType64(), freshName("part")); emit(Cast(r.name, "ptrtoint", word, IntegerType64())); r
         case _ => word
       }
     }

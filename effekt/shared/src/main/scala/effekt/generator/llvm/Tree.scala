@@ -110,6 +110,7 @@ object Operand {
   case class ConstantByte(n: Int) extends Operand
   case class ConstantDouble(x: Double) extends Operand
   case class ConstantAggregateZero(typ: Type) extends Operand
+  case class ConstantPoison(typ: Type) extends Operand
   case class ConstantGlobal(name: String) extends Operand
   case class ConstantNull(tpe: Type) extends Operand
   case class ConstantArray(memberType: Type, members: List[Operand]) extends Operand // members should be homogeneous

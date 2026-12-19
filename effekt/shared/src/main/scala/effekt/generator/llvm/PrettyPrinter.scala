@@ -166,6 +166,7 @@ ${indentedLines(instructions.map(show).mkString("\n"))}
     case ConstantByte(n)                    => (IntegerType8(), s"$n")
     case ConstantDouble(n)                  => (DoubleType(), s"$n")
     case ConstantAggregateZero(tpe)         => (tpe, "zeroinitializer")
+    case ConstantPoison(tpe)                => (tpe, "poison")
     case ConstantNull(tpe)                  => (tpe, "null")
     case ConstantArray(IntegerType8(), members) =>
       val bytes = members.map { ini => ini match {

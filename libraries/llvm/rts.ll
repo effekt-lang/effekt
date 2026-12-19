@@ -85,12 +85,12 @@
 ;   - as part of an intrusive linked-list of stacks (meta stack)
 %StackValue = type { %ReferenceCount, %StackPointer, %Limit, %Prompt, %Stack }
 
-; Effekt functions return the current stack, its stack pointer, and two words of results. Their
-; guaranteed tail calls pass on what the callee returns, so a function only returns at the end of
-; a chain of tail calls, to whoever called the first one natively.
-; What an Effekt function returns natively: two words. The current stack and its stack pointer are in
+; What an Effekt function returns: up to twenty words of results, in registers (x0 first, see
+; RetCC_AArch64_Effekt in LLVM); the words a function does not return are poison. Guaranteed tail
+; calls pass on what the callee returns, so a function only returns at the end of a chain of tail
+; calls, to whoever called the first one natively. The current stack and its stack pointer are in
 ; x20 and x21 (see the intrinsics below).
-%Return = type { i64, ptr }
+%Return = type { i64, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr }
 
 declare ptr @llvm.aarch64.effekt.get.stack()
 declare void @llvm.aarch64.effekt.set.stack(ptr)
