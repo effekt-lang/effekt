@@ -124,7 +124,6 @@ object Transformer {
         val parameters = environment.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
         defineLabel(name, parameters) {
           emit(Comment(s"definition $name, environment length ${environment.length}"))
-          eraseValues(environment, freeVariables(body))
           transform(body)
         }
   }
@@ -134,18 +133,16 @@ object Transformer {
 
      case machine.Jump(label, arguments) =>
         emit(Comment(s"jump ${label.name}"))
-        shareValues(arguments, Set())
         emit(callLabel(transform(label), arguments.map(transform)))
         RetVoid()
 
       case machine.Construct(variable, tag, values, rest) =>
         emit(Comment(s"construct ${variable.name}, tag ${tag}, ${values.length} values"))
-        val fields = produceObject("fields", values, freeVariables(rest))
+        val fields = produceObject("fields", values)
         val temporaryName = freshName(variable.name + "_temporary")
         emit(InsertValue(temporaryName, ConstantAggregateZero(positiveType), ConstantInt(tag), 0))
         emit(InsertValue(variable.name, LocalReference(positiveType, temporaryName), fields, 1))
 
-        eraseValues(List(variable), freeVariables(rest))
         transform(rest)
 
       // No clauses and no default: the scrutinee's type is uninhabited ~> unreachable
@@ -154,8 +151,6 @@ object Transformer {
 
       case machine.Switch(value, clauses, default) =>
         emit(Comment(s"switch ${value.name}, ${clauses.length} clauses"))
-        val freeInClauses = ListSet.from(clauses.flatMap(freeVariables)) ++ default.map(freeVariables).getOrElse(ListSet.empty)
-        shareValues(List(value), freeInClauses)
 
         // a `Bool` is its own tag (in range by its type) and has no fields
         val (tag, fields) = value.tpe match {
@@ -185,11 +180,12 @@ object Transformer {
           BC.stackPointer = stackPointer
 
           fields match {
-            case Some(fields) => consumeObject(fields, clause.parameters, freeVariables(clause.body))
+            case Some(fields) =>
+              // the fields stay owned by the scrutinee (see `machine.Consume`)
+              loadObject(fields, clause.parameters)
+              FC.objects = FC.objects.updated(value.name, fields)
             case None => assert(clause.parameters.isEmpty, "A `Bool` has no fields")
           }
-          eraseValues(freeInClauses.toList, freeVariables(clause));
-          if (isDefault) eraseValue(value)
 
           val terminator = transform(clause.body);
 
@@ -234,7 +230,6 @@ object Transformer {
           defineLabel(clauseName, Parameter(objectType, "closure") +: parameters) {
             emit(Comment(s"new ${clauseName}, ${clause.parameters.length} parameters"))
             consumeObject(LocalReference(objectType, "closure"), closureEnvironment, freeVariables(clause));
-            eraseValues(clause.parameters, freeVariables(clause.body));
             transform(clause.body);
           }
           ConstantGlobal(clauseName)
@@ -243,17 +238,15 @@ object Transformer {
         val vtableName = freshName("vtable")
         emit(GlobalConstant(vtableName, ConstantArray(methodType, clauseNames)))
 
-        val vtable = produceObject("closure", closureEnvironment, freeVariables(rest));
+        val vtable = produceObject("closure", closureEnvironment);
         val temporaryName = freshName("vtable_temporary");
         emit(InsertValue(temporaryName, ConstantAggregateZero(negativeType), ConstantGlobal(vtableName), 0));
         emit(InsertValue(variable.name, LocalReference(negativeType, temporaryName), vtable, 1));
 
-        eraseValues(List(variable), freeVariables(rest));
         transform(rest)
 
       case machine.Invoke(value, tag, values) =>
         emit(Comment(s"invoke ${value.name}, tag ${tag}, ${values.length} values"))
-        shareValues(value :: values, Set());
 
         val vtableName = freshName("vtable");
         val objectName = freshName("closure");
@@ -287,7 +280,6 @@ object Transformer {
 
         emit(Call(name, Ccc(), referenceType, newReference, stackArguments))
 
-        shareValues(environment, freeVariables(rest));
         pushFrameOnto(environment, returnAddressName);
 
         transform(rest)
@@ -307,7 +299,6 @@ object Transformer {
         shareValue(oldVal)
 
         emit(Load(name.name, transform(name.tpe), ptrRef, 1, StackPointer))
-        eraseValues(List(name), freeVariables(rest))
         transform(rest)
 
       case machine.StoreVar(ref, value, rest) =>
@@ -322,7 +313,6 @@ object Transformer {
         eraseValue(oldVal)
 
         emit(Store(ptrRef, transform(value), 1, StackPointer))
-        shareValues(List(value), freeVariables(rest))
         transform(rest)
 
       case machine.PushFrame(frame, rest) =>
@@ -336,20 +326,16 @@ object Transformer {
           emit(Comment(s"pushFrame / return address, ${frameEnvironment.length} free variables"))
           emit(Call("", Ccc(), VoidType(), ConstantGlobal("assumeFrameHeaderWasPopped"), stackArguments))
           popEnvironmentFrom(frameEnvironment);
-          // eraseValues(frameEnvironment, frameEnvironment) (unnecessary)
-          eraseValues(frame.parameters, freeVariables(frame.body))
 
           transform(frame.body);
         }
 
-        shareValues(frameEnvironment, freeVariables(rest));
         pushFrameOnto(frameEnvironment, returnAddressName);
 
         transform(rest)
 
       case machine.Return(values) =>
         emit(Comment(s"return, ${values.length} values"))
-        shareValues(values, Set())
 
         val returnAddress = LocalReference(returnAddressType, freshName("returnAddress"));
         popReturnAddressFrom(returnAddress.name);
@@ -372,15 +358,11 @@ object Transformer {
         defineLabel(returnAddressName, parameters, Some(frameDescriptor(returnAddressName, sharer, eraser))) {
           emit(Comment(s"Reset / return address, ${frameEnvironment.length} free variables"))
           popEnvironmentFrom(frameEnvironment);
-          // eraseValues(frameEnvironment, frameEnvironment) (unnecessary)
-          eraseValues(frame.parameters, freeVariables(frame.body));
 
           updateStack(underflowStack, stackArguments)
 
           transform(frame.body);
         }
-
-        shareValues(frameEnvironment, freeVariables(rest));
 
         pushFrameOnto(frameEnvironment, returnAddressName);
 
@@ -388,7 +370,6 @@ object Transformer {
 
       case machine.Resume(value, rest) =>
         emit(Comment(s"Resume ${value.name}"))
-        shareValues(List(value), freeVariables(rest));
         updateStack(resume, stackArguments :+ transform(value))
         transform(rest)
 
@@ -403,7 +384,6 @@ object Transformer {
         emit(ExtractValue(stackAndPointer.name, pair, 1))
         setStackFrom(stackAndPointer);
 
-        eraseValues(List(variable), freeVariables(rest));
         transform(rest)
 
       case machine.LiteralInt(machine.Variable(name, _), n, rest) =>
@@ -447,12 +427,10 @@ object Transformer {
         emit(InsertValue(bind, LocalReference(positiveType, temporaryName), laundered, 1))
         shareValue(v)
 
-        eraseValues(List(v), freeVariables(rest));
         transform(rest)
 
       case machine.ForeignJump(foreign, values) =>
         emit(Comment(s"foreignJump $foreign, ${values.length} values"))
-        shareValues(values, Set())
         // the foreign code receives the stack, so its stack pointer is saved in it
         val saved = LocalReference(stackType, freshName("saved"))
         emit(Call(saved.name, Ccc(), stackType, saveStackPointer, stackArguments))
@@ -461,31 +439,20 @@ object Transformer {
 
       case machine.ForeignCall(variable @ machine.Variable(resultName, resultType), foreign, values, rest) =>
         emit(Comment(s"foreignCall $resultName : $resultType, foreign $foreign, ${values.length} values"))
-        shareValues(values, freeVariables(rest));
         emit(Call(resultName, Ccc(), transform(resultType), ConstantGlobal(foreign), values.map(transform)));
-        eraseValues(List(variable), freeVariables(rest))
         transform(rest)
 
       case machine.Coerce(name, value, rest) =>
         emit(Comment(s"coerce from ${value.tpe} to ${name.tpe}"));
-        // Only share and erase negative types
         (value.tpe, name.tpe) match {
           case (machine.Type.Positive(), machine.Type.Negative()) =>
-            shareValues(List(value), freeVariables(rest))
             emit(Call(name.name, Ccc(), transform(name.tpe), ConstantGlobal("coercePosNeg"), List(transform(value))))
-            eraseValues(List(name), freeVariables(rest))
           case (machine.Type.Negative(), machine.Type.Positive()) =>
-            shareValues(List(value), freeVariables(rest))
             emit(Call(name.name, Ccc(), transform(name.tpe), ConstantGlobal("coerceNegPos"), List(transform(value))))
-            eraseValues(List(name), freeVariables(rest))
           case (machine.Type.Positive(), machine.Type.CTpe(machine.CType.Obj)) =>
-            shareValues(List(value), freeVariables(rest))
             emit(Call(name.name, Ccc(), transform(name.tpe), ConstantGlobal("coercePosObj"), List(transform(value))))
-            eraseValues(List(name), freeVariables(rest))
           case (machine.Type.CTpe(machine.CType.Obj), machine.Type.Positive()) =>
-            shareValues(List(value), freeVariables(rest))
             emit(Call(name.name, Ccc(), transform(name.tpe), ConstantGlobal("coerceObjPos"), List(transform(value))))
-            eraseValues(List(name), freeVariables(rest))
           case (from, into) =>
             val coerce = (from, into) match {
               case (machine.Type.Int(), machine.Type.Positive()) => "coerceIntPos"
@@ -503,6 +470,25 @@ object Transformer {
               case (tpe1, tpe2) => sys.error(s"Should not coerce $tpe1 to $tpe2")
             }
             emit(Call(name.name, Ccc(), transform(name.tpe), ConstantGlobal(coerce), List(transform(value))))
+        }
+        transform(rest)
+
+      case machine.Share(value, rest) =>
+        shareValue(value)
+        transform(rest)
+
+      case machine.Erase(value, rest) =>
+        eraseValue(value)
+        transform(rest)
+
+      case machine.Consume(value, fields, rest) =>
+        if (fields.nonEmpty) {
+          val `object` = FC.objects.getOrElse(value.name, {
+            val extracted = LocalReference(objectType, freshName("fields"))
+            emit(ExtractValue(extracted.name, transform(value), 1))
+            extracted
+          })
+          emit(Call("_", Ccc(), VoidType(), getConsumer(fields, freeVariables(rest)), List(`object`)))
         }
         transform(rest)
 
@@ -834,7 +820,7 @@ object Transformer {
     })
   }
 
-  def produceObject(role: String, environment: machine.Environment, freeInBody: Set[machine.Variable])(using ModuleContext, FunctionContext, BlockContext): Operand = {
+  def produceObject(role: String, environment: machine.Environment)(using ModuleContext, FunctionContext, BlockContext): Operand = {
     if (environment.isEmpty) {
       ConstantNull(objectType)
     } else {
@@ -847,7 +833,6 @@ object Transformer {
         case None => emit(Call(objectReference.name, Ccc(), objectType, newObject, List(eraser, ConstantInt(environmentSize(environment)))))
       }
       emit(Call(environmentReference.name, Ccc(), environmentType, objectEnvironment, List(objectReference)));
-      shareValues(environment, freeInBody);
       storeEnvironment(environmentReference, environment, Object);
       objectReference
     }
@@ -868,6 +853,13 @@ object Transformer {
     slotSize(environment) match {
       case Some(size) => emit(Call("_", Ccc(), VoidType(), releaseSlot, List(`object`, ConstantInt(size))))
       case None => emit(Call("_", Ccc(), VoidType(), free, List(`object`)))
+    }
+
+  def loadObject(`object`: Operand, environment: machine.Environment)(using ModuleContext, FunctionContext, BlockContext): Unit =
+    if (environment.nonEmpty) {
+      val environmentReference = LocalReference(environmentType, freshName("environment"));
+      emit(Call(environmentReference.name, Ccc(), environmentType, objectEnvironment, List(`object`)));
+      loadEnvironment(environmentReference, environment, Object);
     }
 
   def consumeObject(`object`: Operand, environment: machine.Environment, freeInBody: Set[machine.Variable])(using ModuleContext, FunctionContext, BlockContext): Unit = {
@@ -1059,6 +1051,8 @@ object Transformer {
 
   class FunctionContext() {
     var basicBlocks: List[BasicBlock] = List();
+    // the objects of the scrutinees of the switches around the current statement
+    var objects: Map[String, Operand] = Map.empty;
   }
 
   def emit(basicBlock: BasicBlock)(using C: FunctionContext) =
