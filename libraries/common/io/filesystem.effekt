@@ -270,42 +270,42 @@ namespace internal {
     jsNode "$effekt.capture(callback => filesystem$open(${path}, 'r', callback))"
     llvm """
       notail call void @c_fs_open_reading(%Pos ${path}, %Stack %stack)
-      ret %Return undef
+      ret { i1, %Int } { i1 0, %Int poison }
     """
 
   extern def openForWriting(path: String) at async: Int =
     jsNode "$effekt.capture(callback => filesystem$open(${path}, 'w', callback))"
     llvm """
       notail call void @c_fs_open_writing(%Pos ${path}, %Stack %stack)
-      ret %Return undef
+      ret { i1, %Int } { i1 0, %Int poison }
     """
 
   extern def openForAppending(path: String) at async: Int =
     jsNode "$effekt.capture(callback => filesystem$open(${path}, 'a', callback))"
     llvm """
       notail call void @c_fs_open_appending(%Pos ${path}, %Stack %stack)
-      ret %Return undef
+      ret { i1, %Int } { i1 0, %Int poison }
     """
 
   extern def read(file: File, buffer: ByteArray, offset: Int, size: Int, position: Int) at async: Int =
     jsNode "$effekt.capture(callback => filesystem$read(${file}, ${buffer}, ${offset}, ${size}, ${position}, callback))"
     llvm """
       notail call void @c_fs_read(%Int ${file}, %Pos ${buffer}, %Int ${offset}, %Int ${size}, %Int ${position}, %Stack %stack)
-      ret %Return undef
+      ret { i1, %Int } { i1 0, %Int poison }
     """
 
   extern def write(file: File, buffer: ByteArray, offset: Int, size: Int, position: Int) at async: Int =
     jsNode "$effekt.capture(callback => filesystem$write(${file}, ${buffer}, ${offset}, ${size}, ${position}, callback))"
     llvm """
       notail call void @c_fs_write(%Int ${file}, %Pos ${buffer}, %Int ${offset}, %Int ${size}, %Int ${position}, %Stack %stack)
-      ret %Return undef
+      ret { i1, %Int } { i1 0, %Int poison }
     """
 
   extern def close(file: File) at async: Int =
     jsNode "$effekt.capture(callback => filesystem$close(${file}, callback))"
     llvm """
       notail call void @c_fs_close(%Int ${file}, %Stack %stack)
-      ret %Return undef
+      ret { i1, %Int } { i1 0, %Int poison }
     """
 
   /// The file whose handle `openForReading`, `openForWriting` or `openForAppending` returned.
@@ -317,7 +317,7 @@ namespace internal {
     jsNode "$effekt.capture(callback => filesystem$mkdir(${path}, callback))"
     llvm """
       notail call void @c_fs_mkdir(%Pos ${path}, %Stack %stack)
-      ret %Return undef
+      ret { i1, %Int } { i1 0, %Int poison }
     """
 
 }

@@ -143,6 +143,6 @@ namespace internal {
     jsNode "$effekt.capture(k => process$spawn(${cmd}, ${args}, ${pipeStdin}, ${stdin}, ${pipeStdout}, ${stdout}, ${pipeStderr}, ${stderr}, k))"
     llvm """
       notail call void @c_spawn(%Pos ${cmd}, %Pos ${args}, %Neg ${stdin}, %Neg ${stdout}, %Neg ${stderr}, %Int ${pipeStdin}, %Int ${pipeStdout}, %Int ${pipeStderr}, %Stack %stack)
-      ret %Return undef
+      ret { i1, %Int } { i1 0, %Int poison }
     """
 }

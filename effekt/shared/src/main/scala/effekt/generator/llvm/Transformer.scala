@@ -66,9 +66,29 @@ object Transformer {
       case machine.Extern(functionName, parameters, returnType, async, body) =>
         val transformedParameters = parameters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
         if (async) {
-          // receives only the stack, its stack pointer saved in it (see `ForeignJump`)
-          val readStack = s"%stack = call %Stack @${getStackIntrinsic.name}()\n    "
-          emit(VerbatimFunction(Tailcc(), returnedType, functionName, transformedParameters, readStack + transform(body)))
+          // The body runs in C, on the native stack, and receives the current stack, its stack pointer
+          // saved in it. It returns whether it gives a value to the stack now: if not, it has handed the
+          // stack on, to be resumed later (with `resume_Int` and the like), and Effekt code leaves to
+          // the C code that entered it (see `effekt_exit` in rts.ll).
+          val result = transform(returnType)
+          val bodyName = s"${functionName}_body"
+          val bodyType = StructureType(List(IntegerType1(), result), packed = false)
+          val arguments = transformedParameters.map { case Parameter(tpe, name, _) => s"${PrettyPrinter.show(tpe)} %$name" }
+          val values = returnedWordsText(returnType, "%value")
+          emit(VerbatimFunction(Ccc(), bodyType, bodyName, Parameter(stackType, "stack") :: transformedParameters, transform(body)))
+          emit(VerbatimFunction(Tailcc(), returnedType, functionName, transformedParameters,
+            s"""%stack = call %Stack @${getStackIntrinsic.name}()
+            |    %stackPointer = call %StackPointer @llvm.aarch64.effekt.get.sp()
+            |    call %Stack @${saveStackPointer.name}(%Stack %stack, %StackPointer %stackPointer)
+            |    %result = call ccc ${PrettyPrinter.show(bodyType)} @$bodyName(${("%Stack %stack" :: arguments).mkString(", ")})
+            |    %now = extractvalue ${PrettyPrinter.show(bodyType)} %result, 0
+            |    br i1 %now, label %return, label %leave
+            |  return:
+            |    %value = extractvalue ${PrettyPrinter.show(bodyType)} %result, 1
+            |    $values
+            |  leave:
+            |    %left = musttail call effektcc %Return @effekt_exit()
+            |    ret %Return %left""".stripMargin))
         } else {
           emit(VerbatimFunction(Ccc(), transform(returnType), functionName, transformedParameters, transform(body)))
         }
@@ -399,7 +419,11 @@ object Transformer {
         transform(rest)
 
       case machine.ForeignJump(foreign, values) =>
-        notYet("async extern")
+        emit(Comment(s"foreignJump $foreign, ${values.length} values"))
+        shareValues(values, Set())
+        val returned = LocalReference(returnedType, freshName("returned"))
+        emit(Call(returned.name, Tailcc(), returnedType, ConstantGlobal(foreign), values.map(transform), musttail = true))
+        Ret(returned)
 
       case machine.ForeignCall(variable @ machine.Variable(resultName, resultType), foreign, values, rest) =>
         emit(Comment(s"foreignCall $resultName : $resultType, foreign $foreign, ${values.length} values"))
@@ -776,6 +800,22 @@ object Transformer {
         case _ => (slot, part)
       }
     }
+
+  /** Returns `value` of type `tpe` as `returnValues` would, as text. */
+  def returnedWordsText(tpe: machine.Type, value: String): String = {
+    val kinds = parts(tpe).getOrElse(notYet(s"an async extern returning $tpe"))
+    val words: List[String] = tpe match {
+      case machine.Positive() => List("%value.0 = extractvalue %Pos " + value + ", 0", "%value.1 = extractvalue %Pos " + value + ", 1")
+      case machine.Type.Int() => Nil
+      case other => notYet(s"an async extern returning $other")
+    }
+    val names = tpe match { case machine.Type.Int() => List(value); case _ => kinds.indices.map(i => s"%value.$i").toList }
+    val inserts = slots(kinds).zip(kinds).zip(names).zipWithIndex.map { case (((slot, kind), name), i) =>
+      val before = if (i == 0) "poison" else s"%returned.${i - 1}"
+      s"%returned.$i = insertvalue %Return $before, ${PrettyPrinter.show(kind)} $name, $slot"
+    }
+    (words ++ inserts :+ s"ret %Return %returned.${kinds.size - 1}").mkString("\n    ")
+  }
 
   /** Binds the parameters to what a native call returned. */
   def unpackReturned(parameters: machine.Environment, returned: Operand)(using ModuleContext, FunctionContext, BlockContext): Unit = {

@@ -77,18 +77,18 @@ extern def fire[A, B](signal: Signal[A, B], value: A) at async: B =
     store %Stack %stack, ptr %stackPtr
     store %Pos ${value}, ptr %valuePtr
     notail call void @erasePositive(%Pos ${signal})
-    ret %Return undef
+    ret { i1, %Pos } { i1 0, %Pos poison }
   fire:
     %otherStack = load %Stack, ptr %stackPtr
     %otherValue = load %Pos, ptr %valuePtr
     store i64 3, ptr %statePtr
     notail call void @erasePositive(%Pos ${signal})
     notail call void @resume_Pos(%Stack %otherStack, %Pos ${value})
-    %returned = musttail call effektcc %Return @return_Pos(%Pos %otherValue)
-    ret %Return %returned
+    %returned = insertvalue { i1, %Pos } { i1 1, %Pos poison }, %Pos %otherValue, 1
+    ret { i1, %Pos } %returned
   panic:
     notail call void @exit(i32 1)
-    ret %Return undef
+    ret { i1, %Pos } { i1 0, %Pos poison }
   """
 
 extern def wait[A, B](signal: Signal[A, B], value: B) at async: A =
@@ -105,17 +105,17 @@ extern def wait[A, B](signal: Signal[A, B], value: B) at async: A =
     store %Stack %stack, ptr %stackPtr
     store %Pos ${value}, ptr %valuePtr
     notail call void @erasePositive(%Pos ${signal})
-    ret %Return undef
+    ret { i1, %Pos } { i1 0, %Pos poison }
   wait:
     %otherStack = load %Stack, ptr %stackPtr
     %otherValue = load %Pos, ptr %valuePtr
     store i64 3, ptr %statePtr
     notail call void @erasePositive(%Pos ${signal})
     notail call void @resume_Pos(%Stack %otherStack, %Pos ${value})
-    %returned = musttail call effektcc %Return @return_Pos(%Pos %otherValue)
-    ret %Return %returned
+    %returned = insertvalue { i1, %Pos } { i1 1, %Pos poison }, %Pos %otherValue, 1
+    ret { i1, %Pos } %returned
   panic:
     notail call void @exit(i32 1)
-    ret %Return undef
+    ret { i1, %Pos } { i1 0, %Pos poison }
   """
 

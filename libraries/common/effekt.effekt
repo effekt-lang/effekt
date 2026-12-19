@@ -75,8 +75,8 @@ extern def readln() at async: String =
   jsNode "$effekt.capture(callback => $effekt.readln(callback))"
   llvm """
     %result = call %Pos @c_io_readln()
-    %returned = musttail call effektcc %Return @return_Pos(%Pos %result)
-    ret %Return %returned
+    %returned = insertvalue { i1, %Pos } { i1 1, %Pos poison }, %Pos %result, 1
+    ret { i1, %Pos } %returned
   """
 
 extern def showBuiltin(value: Int) at {}: String =
