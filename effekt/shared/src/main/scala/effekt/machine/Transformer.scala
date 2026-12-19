@@ -282,18 +282,6 @@ object Transformer {
       case core.Return(exprs) =>
         transform(exprs).run { values => Trampoline.Done(Return(values)) }
 
-      // a call to a known definition whose captures lie within `io` and `global`
-      case core.Val(ids, binding @ core.App(core.BlockVar(id, _, capture), targs, vargs, bargs), rest)
-          if capture.subsetOf(Set(symbols.builtins.IOCapability.capture, symbols.builtins.GlobalCapability.capture))
-          && (BPC.info.get(id) match { case Some(BlockInfo.Definition(_, _, false)) => true; case _ => false }) =>
-        val BlockInfo.Definition(freeParams, blockParams, _) = BPC.info(id): @unchecked
-        val names = ids.zip(binding.tpe).map { (id, tpe) => Variable(transform(id), transform(tpe)) }
-        transform(rest).flatMap { rest =>
-          transform(vargs, bargs).run { (values, blocks) =>
-            Trampoline.Done(Call(names, Label(transform(id), blockParams ++ freeParams), values ++ blocks ++ freeParams, rest))
-          }
-        }
-
       case core.Val(ids, binding, rest) =>
         val tpe = binding.tpe
         transform(rest).flatMap { rest =>

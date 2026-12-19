@@ -90,7 +90,6 @@ case class Definition(label: Label, body: Statement)
  *     │─ [[ LoadVar ]]
  *     │─ [[ StoreVar ]]
  *     │─ [[ PushFrame ]]
- *     │─ [[ Call ]]
  *     │─ [[ Return ]]
  *     │─ [[ Reset ]]
  *     │─ [[ Resume ]]
@@ -150,16 +149,6 @@ enum Statement {
    * e.g. push { (x, ...) => s }; s
    */
   case PushFrame(frame: Clause, rest: Statement)
-
-  /**
-   * Calls the label and binds what it returns; this means the same as pushing a frame that binds the
-   * names and jumping to the label. The callee's captures lie within `io` and `global`: apart from the
-   * blocks passed to it, its code shifts only to prompts it installs, and calls no async extern.
-   * A backend may therefore run it as a native call.
-   *
-   * e.g. let (x, ...) = call l (v1, ...); s
-   */
-  case Call(names: Environment, label: Label, arguments: Environment, rest: Statement)
 
   /**
    * e.g. return (v1: t1, ...)

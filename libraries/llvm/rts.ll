@@ -27,21 +27,19 @@
 %CObject = type ptr
 
 
-; A Frame has the following layout
+; A frame is the frame of an Effekt function, laid out by LLVM, with the return address into its
+; function below it:
 ;
-;         frame (on the stack)                 return address (in code)
+;         frame (on the stack)                 return point (in code)
 ;   +-----------------------------+          +-------------------------+
-;   | Payload ...                 |          | sharer offset           |---> Sharer
-;   +-------[ FrameHeader ]-------+          | eraser offset           |---> Eraser
+;   | values, spills ...          |          | sharer offset           |---> Sharer
+;   +-----------------------------+          | eraser offset           |---> Eraser
 ;   | ReturnAddress  -------------+--------> | code ...                |
 ;   +-----------------------------+          +-------------------------+
 ;
-; A sharer / eraser of a frame are stored before its return address (as LLVM prefix data).
-;
-; Running code keeps the return address of the topmost frame in a register, as the third parameter
-; of definitions and operations, and stores it as the frame's header only when it pushes another
-; frame, or before the stack is captured, switched, or handed to C. Return addresses of frames take
-; no such parameter: they are called with the header of the frame below in memory.
+; A call pushes the return address and jumps; a return pops it and jumps to it. The sharer and
+; eraser of a return point share or erase the objects its frame holds (from the "deopt" bundle of
+; the call); LLVM emits them and stores their offsets right before the return point.
 
 ; A stack pointer points to the top-most frame followed by all other frames.
 ;
@@ -55,7 +53,7 @@
 ;     |    x               |
 ;     |    y               |
 ;     |    z               |
-;     | FrameHeader        |
+;     | ReturnAddress      |
 ;     +--------------------+ <- StackPointer
 ;     :                    :
 ;     :                    :
@@ -389,38 +387,11 @@ realloc:
     ret {%Stack, %StackPointer} %newStackAndPointer
 }
 
-define private %StackPointer @stackAllocate(%StackPointer %stackPointer, i64 %n) alwaysinline {
-    %negatedN = sub i64 0, %n
-    %nextStackPointer = getelementptr i8, %StackPointer %stackPointer, i64 %negatedN
-    ret %StackPointer %nextStackPointer
-}
-
-define private %StackPointer @stackDeallocate(%Stack %stack, %StackPointer %stackPointer, i64 %n) {
-    %limit_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 2
-    %limit = load %Limit, ptr %limit_pointer, !alias.scope !11, !noalias !21
-    %isInside = icmp uge %StackPointer %stackPointer, %limit
-    call void @llvm.assume(i1 %isInside)
-
-    %newStackPointer = getelementptr i8, %StackPointer %stackPointer, i64 %n
-
-    ret %StackPointer %newStackPointer
-}
-
 define private i64 @nextPowerOfTwo(i64 %x) {
     %leadingZeros = call i64 @llvm.ctlz.i64(i64 %x, i1 false)
     %numBits = sub i64 64, %leadingZeros
     %result = shl i64 1, %numBits
     ret i64 %result
-}
-
-define private void @assumeFrameHeaderWasPopped(%Stack %stack, %StackPointer %stackPointer) alwaysinline {
-    %oldStackPointer = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 -1
-
-    %limit_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 2
-    %limit = load %Limit, ptr %limit_pointer, !alias.scope !11, !noalias !21
-    %isInside = icmp uge %StackPointer %oldStackPointer, %limit
-    call void @llvm.assume(i1 %isInside)
-    ret void
 }
 
 ; Small stack allocator
@@ -750,21 +721,6 @@ continue:
     ret void
 }
 
-define private {%Stack, %StackPointer} @resume(%Stack %stack, %StackPointer %stackPointer, %Resumption %resumption) {
-    %oldStack = call %Stack @saveStackPointer(%Stack %stack, %StackPointer %stackPointer)
-    %uniqueResumption = call %Resumption @uniqueStack(%Resumption %resumption)
-    %rest_pointer = getelementptr %StackValue, %Resumption %uniqueResumption, i64 0, i32 4
-    %start = load %Stack, ptr %rest_pointer, !alias.scope !11, !noalias !21
-    call void @revalidate(%Stack %start)
-
-    store %Stack %oldStack, ptr %rest_pointer, !alias.scope !11, !noalias !21
-
-    %restored = call %StackPointer @restoreStackPointer(%Stack %start)
-    %stackAndPointer.0 = insertvalue {%Stack, %StackPointer} undef, %Stack %start, 0
-    %stackAndPointer = insertvalue {%Stack, %StackPointer} %stackAndPointer.0, %StackPointer %restored, 1
-    ret {%Stack, %StackPointer} %stackAndPointer
-}
-
 define private {%Resumption, {%Stack, %StackPointer}} @shift(%Stack %stack, %StackPointer %stackPointer, %Prompt %prompt) {
     %saved = call %Stack @saveStackPointer(%Stack %stack, %StackPointer %stackPointer)
     %resumpion_pointer = getelementptr %PromptValue, %Prompt %prompt, i64 0, i32 1
@@ -821,18 +777,6 @@ define private %Stack @finishStack(%Stack %stack) {
     call void @releaseStack(ptr %allocation, i64 %capacity)
 
     ret %Stack %rest
-}
-
-define private {%Stack, %StackPointer} @underflowStack(%Stack %stack, %StackPointer %stackPointer) {
-    %rest = call %Stack @finishStack(%Stack %stack)
-    %restored = call %StackPointer @restoreStackPointer(%Stack %rest)
-    %stackAndPointer.0 = insertvalue {%Stack, %StackPointer} undef, %Stack %rest, 0
-    %stackAndPointer = insertvalue {%Stack, %StackPointer} %stackAndPointer.0, %StackPointer %restored, 1
-    ret {%Stack, %StackPointer} %stackAndPointer
-}
-
-define private void @nop(%Stack %stack) {
-    ret void
 }
 
 define private %Stack @copyStack(%Stack %stack) alwaysinline {

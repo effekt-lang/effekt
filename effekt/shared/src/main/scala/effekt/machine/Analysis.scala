@@ -36,8 +36,6 @@ def freeVariables(statement: Statement): ListSet[Variable] =
       ListSet(ref, value) ++ freeVariables(rest)
     case PushFrame(frame, rest) =>
       freeVariables(frame) ++ freeVariables(rest)
-    case Call(names, _, arguments, rest) =>
-      ListSet.from(arguments) ++ (freeVariables(rest) -- names.toSet)
     case Return(values) =>
       ListSet.from(values)
     case Reset(prompt, frame, rest) =>

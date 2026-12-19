@@ -298,9 +298,6 @@ object Transformer {
         shareValues(List(value), freeVariables(rest))
         transform(rest)
 
-      case machine.Call(names, label, arguments, rest) =>
-        transform(machine.PushFrame(machine.Clause(names, rest), machine.Jump(label, arguments)))
-
       case machine.PushFrame(frame, rest) =>
         val frameEnvironment = freeVariables(frame).toList
         emit(Comment(s"call, ${frameEnvironment.length} free variables live across it"))
@@ -1181,16 +1178,7 @@ object Transformer {
   val newReference = ConstantGlobal("newReference")
   val getVarPointer = ConstantGlobal("getVarPointer")
 
-  val reset = ConstantGlobal("reset");
-  val resume = ConstantGlobal("resume");
-  val shift = ConstantGlobal("shift");
-  val currentPrompt = ConstantGlobal("currentPrompt");
-  val underflowStack = ConstantGlobal("underflowStack");
   val runTopLevel = ConstantGlobal("runTopLevel");
-  val checkLimit = ConstantGlobal("checkLimit")
-  val stackAllocate = ConstantGlobal("stackAllocate");
-  val stackDeallocate = ConstantGlobal("stackDeallocate");
-
   /**
    * Extra info in context
    */
