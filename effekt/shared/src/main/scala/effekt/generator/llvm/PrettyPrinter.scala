@@ -12,9 +12,9 @@ object PrettyPrinter {
    * A module. The functions it defines have the target attributes of the configuration, in the
    * attribute group `#0`, so that C functions compiled for the same target can be inlined into them.
    *
-   * Async externs (verbatim `tailcc` functions) have none and are not inlined, so no C function is
+   * Async externs (verbatim `effektcc` functions) have none and are not inlined, so no C function is
    * inlined into them, nor into a function that inlines them: they end in a call to C, and on AArch64,
-   * LLVM turns the calls of C code inlined there into tail calls, which `tailcc` functions must not
+   * LLVM turns the calls of C code inlined there into tail calls, which `effektcc` functions must not
    * make to C (see `notail` in their bodies, #1445).
    */
   def show(definitions: List[Definition])(using C: Context): LLVMString = {
@@ -24,22 +24,22 @@ object PrettyPrinter {
     (definitions.map(show) ++ group).mkString("\n\n")
   }
 
-  /** The attributes of a verbatim function: an async extern (`tailcc`) is not inlined and has no target. */
+  /** The attributes of a verbatim function: an async extern (`effektcc`) is not inlined and has no target. */
   def verbatimAttributes(callingConvention: CallingConvention)(using Context): LLVMString = callingConvention match {
-    case Tailcc() => attributes(callingConvention) + " noinline"
+    case Effektcc() => " noinline"
     case Ccc() => definitionAttributes(callingConvention)
   }
 
   /** The attributes of a function that the module defines, after its parameters. */
   def definitionAttributes(callingConvention: CallingConvention)(using C: Context): LLVMString =
-    attributes(callingConvention) + (if (C.config.llvmTargetAttributes().isEmpty) "" else " #0")
+    if (C.config.llvmTargetAttributes().isEmpty) "" else " #0"
 
   def show(definition: Definition)(using C: Context): LLVMString = definition match {
-    case Function(linkage, callingConvention, returnType, name, parameters, Nil, None) =>
-      s"declare ${show(linkage)} ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})${attributes(callingConvention)}"
-    case Function(linkage, callingConvention, returnType, name, parameters, basicBlocks, prefix) =>
+    case Function(linkage, callingConvention, returnType, name, parameters, Nil) =>
+      s"declare ${show(linkage)} ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})"
+    case Function(linkage, callingConvention, returnType, name, parameters, basicBlocks) =>
       s"""
-define ${show(linkage)} ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})${definitionAttributes(callingConvention)}${prefix.map(p => s" prefix ${show(p)}").getOrElse("")} {
+define ${show(linkage)} ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})${definitionAttributes(callingConvention)} {
     ${indentedLines(basicBlocks.map(show).mkString)}
 }
 """
@@ -63,14 +63,9 @@ define ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${comm
     case Private() => "private"
   }
 
-  def attributes(callingConvention: CallingConvention): LLVMString = callingConvention match {
-    case Ccc() => ""
-    case Tailcc() => ""
-  }
-
   def show(callingConvention: CallingConvention): LLVMString = callingConvention match {
     case Ccc() => "ccc"
-    case Tailcc() => "effektcc"
+    case Effektcc() => "effektcc"
   }
 
   def show(basicBlock: BasicBlock)(using Context): LLVMString = basicBlock match {
@@ -87,7 +82,7 @@ ${indentedLines(instructions.map(show).mkString("\n"))}
     case Call(result, callingConvention, resultType, function, arguments, musttail, deopt) =>
       val (_, callee) = showOperand(function)
       val bundles = deopt.map { operands => s" [ \"deopt\"(${commaSeparated(operands.map(show))}) ]" }.getOrElse("")
-      val call = s"${if musttail then "musttail " else ""}call ${show(callingConvention)} ${show(resultType)} $callee(${commaSeparated(arguments.map(show))})${attributes(callingConvention)}$bundles"
+      val call = s"${if musttail then "musttail " else ""}call ${show(callingConvention)} ${show(resultType)} $callee(${commaSeparated(arguments.map(show))})$bundles"
       resultType match {
         case VoidType() => call
         case _ => s"${localName(result)} = $call"
@@ -179,7 +174,6 @@ ${indentedLines(instructions.map(show).mkString("\n"))}
     case ConstantStruct(tpe: StructureType, members) => (tpe, s"<{${commaSeparated(members.map(show))}}>")
     case ConstantStruct(tpe, members)       => (tpe, s"{${commaSeparated(members.map(show))}}")
     case ConstantInteger8(b)                => (IntegerType8(), s"$b")
-    case ConstantOffset(target, origin)     => (IntegerType64(), s"sub (i64 ptrtoint (ptr ${globalName(target)} to i64), i64 ptrtoint (ptr ${globalName(origin)} to i64))")
   }
 
   def show(operand: Operand): LLVMString = {

@@ -76,7 +76,7 @@ object Transformer {
           val arguments = transformedParameters.map { case Parameter(tpe, name, _) => s"${PrettyPrinter.show(tpe)} %$name" }
           val values = returnedWordsText(returnType, "%value")
           emit(VerbatimFunction(Ccc(), bodyType, bodyName, Parameter(stackType, "stack") :: transformedParameters, transform(body)))
-          emit(VerbatimFunction(Tailcc(), returnedType, functionName, transformedParameters,
+          emit(VerbatimFunction(Effektcc(), returnedType, functionName, transformedParameters,
             s"""%stack = call %Stack @handOverStack()
             |    %result = call ccc ${PrettyPrinter.show(bodyType)} @$bodyName(${("%Stack %stack" :: arguments).mkString(", ")})
             |    %now = extractvalue ${PrettyPrinter.show(bodyType)} %result, 0
@@ -417,7 +417,7 @@ object Transformer {
         emit(Comment(s"foreignJump $foreign, ${values.length} values"))
         shareValues(values, Set())
         val returned = LocalReference(returnedType, freshName("returned"))
-        emit(Call(returned.name, Tailcc(), returnedType, ConstantGlobal(foreign), values.map(transform), musttail = true))
+        emit(Call(returned.name, Effektcc(), returnedType, ConstantGlobal(foreign), values.map(transform), musttail = true))
         Ret(returned)
 
       case machine.ForeignCall(variable @ machine.Variable(resultName, resultType), foreign, values, rest) =>
@@ -592,21 +592,13 @@ object Transformer {
   // TODO multiple methods (should be pointer to vtable)
   val negativeType = NamedType("Neg");
   val methodType = PointerType();
-  val returnAddressType = NamedType("ReturnAddress");
-  val sharerType = NamedType("Sharer");
-  val eraserType = NamedType("Eraser");
-  val frameHeaderType = NamedType("FrameHeader");
-  // the size of `%FrameHeader` in rts.ll, being the return address only (sharer and eraser are computed through this)
-  val frameHeaderSize = 8
   val environmentType = NamedType("Environment");
   val objectType = NamedType("Object");
   val headerType = NamedType("Header");
   val CObjectType = NamedType("CObject");
-  val stackPointerType = NamedType("StackPointer");
   val stackType = NamedType("Stack");
   // what Effekt functions return (see `%Return` in rts.ll)
   val returnedType = NamedType("Return");
-  val stackAndPointerType = StructureType(List(stackType, stackPointerType), packed = false);
   val resumptionType = NamedType("Resumption");
   val promptType = NamedType("Prompt");
   val referenceType = NamedType("Reference");
@@ -715,7 +707,7 @@ object Transformer {
     val instructions = BC.instructions; BC.instructions = null;
 
     val entryBlock = BasicBlock("entry", FC.allocas ++ instructions, terminator);
-    val function = Function(Private(), Tailcc(), returnedType, name, parameters.inRegisters, entryBlock :: basicBlocks);
+    val function = Function(Private(), Effektcc(), returnedType, name, parameters.inRegisters, entryBlock :: basicBlocks);
 
     emit(function)
   }
@@ -852,19 +844,17 @@ object Transformer {
   /** Calls an Effekt function as a guaranteed tail call, passing on what it returns. */
   def tailCall(name: Operand, arguments: List[Operand])(using ModuleContext, BlockContext): Terminator = {
     val returned = LocalReference(returnedType, freshName("returned"))
-    emit(Call(returned.name, Tailcc(), returnedType, name, arguments, musttail = true))
+    emit(Call(returned.name, Effektcc(), returnedType, name, arguments, musttail = true))
     Ret(returned)
   }
 
   /** Calls an Effekt function natively; it returns to the next instruction. */
   def call(name: Operand, arguments: List[Operand], frameDescriptor: List[Operand])(using ModuleContext, BlockContext): Operand = {
     val returned = LocalReference(returnedType, freshName("returned"))
-    emit(Call(returned.name, Tailcc(), returnedType, name, arguments, deopt = Some(frameDescriptor)))
+    emit(Call(returned.name, Effektcc(), returnedType, name, arguments, deopt = Some(frameDescriptor)))
     returned
   }
 
-
-  def initialEnvironmentPointer = LocalReference(environmentType, "environment")
 
   def loadEnvironment(environmentPointer: Operand, environment: machine.Environment, alias: AliasInfo)(using ModuleContext, FunctionContext, BlockContext): Unit = {
     if (environment.isEmpty) {
@@ -931,82 +921,39 @@ object Transformer {
     })
   }
 
-  def getEraser(environment: machine.Environment, kind: EraserKind)(using C: ModuleContext): ConstantGlobal = {
+  def getEraser(environment: machine.Environment)(using C: ModuleContext): ConstantGlobal = {
     val types = environment.map{ _.tpe };
     val freshEnvironment = environment.map{
       case machine.Variable(name, tpe) => machine.Variable(freshName(name), tpe)
     };
 
-    C.erasers.getOrElseUpdate((types, kind), {
-      kind match {
-        case ObjectEraser =>
-          val eraser = ConstantGlobal(freshName("eraser"));
-          defineFunction(eraser.name, List(Parameter(positiveType, "value"))) {
-            emit(Comment(s"${kind} eraser, ${freshEnvironment.length} free variables"))
+    C.erasers.getOrElseUpdate(types, {
+      val eraser = ConstantGlobal(freshName("eraser"));
+      defineFunction(eraser.name, List(Parameter(positiveType, "value"))) {
+        emit(Comment(s"eraser, ${freshEnvironment.length} free variables"))
 
-            emit(ExtractValue("object", LocalReference(positiveType, "value"), 1))
-            val environment = LocalReference(environmentType, freshName("environment"))
-            emit(Call(environment.name, Ccc(), environmentType, objectEnvironment, List(LocalReference(objectType, "object"))));
-            // TODO avoid unnecessary loads
-            loadEnvironmentAt(environment, freshEnvironment, Object);
-            emit(Call("_", Ccc(), VoidType(), free, List(LocalReference(objectType, "object"))));
-            // the last field that holds an object is erased by a guaranteed tail call (see erasePositive in rts.ll)
-            val last = freshEnvironment.findLast { value => value.tpe == machine.Positive() || value.tpe == machine.Negative() }
-            eraseValues(freshEnvironment, last.toSet)
-            last.foreach { value =>
-              value.tpe match {
-                case machine.Negative() =>
-                  val boxed = LocalReference(positiveType, freshName("boxed"))
-                  emit(Call(boxed.name, Ccc(), positiveType, ConstantGlobal("coerceNegPos"), List(transform(value))))
-                  emit(Call("_", Ccc(), VoidType(), erasePositive, List(boxed), musttail = true))
-                case _ =>
-                  emit(Call("_", Ccc(), VoidType(), erasePositive, List(transform(value)), musttail = true))
-              }
-            }
-            RetVoid()
-          };
-          eraser
-        case StackEraser | StackFrameEraser =>
-          val eraser = ConstantGlobal(freshName("eraser"));
-          defineFunction(eraser.name, List(Parameter(stackPointerType, "stackPointer"))) {
-            emit(Comment(s"${kind} eraser, ${freshEnvironment.length} free variables"))
-
-            val nextStackPointer = LocalReference(stackPointerType, freshName("stackPointer"));
-            emit(GetElementPtr(nextStackPointer.name, IntegerType8(), LocalReference(stackPointerType, "stackPointer"), List(environmentSize(freshEnvironment))));
-            loadEnvironmentAt(LocalReference(stackPointerType, "stackPointer"), freshEnvironment, StackPointer);
-
-            eraseValues(freshEnvironment, Set());
-            val next = if (kind == StackEraser) freeStack else eraseFrames // TODO: improve this (in RTS?)
-            emit(Call("_", Ccc(), VoidType(), next, List(nextStackPointer)));
-            RetVoid()
-          };
-          eraser
-      }
-    })
-  }
-
-  def getSharer(environment: machine.Environment, kind: SharerKind)(using C: ModuleContext): ConstantGlobal = {
-    val types = environment.map{ _.tpe };
-    val freshEnvironment = environment.map{
-      case machine.Variable(name, tpe) => machine.Variable(freshName(name), tpe)
-    };
-
-    C.sharers.getOrElseUpdate((types, kind), {
-      val sharer = ConstantGlobal(freshName("sharer"));
-      defineFunction(sharer.name, List(Parameter(stackPointerType, "stackPointer"))) {
-        emit(Comment(s"${kind} sharer, ${freshEnvironment.length} free variables"))
-
-        val nextStackPointer = LocalReference(stackPointerType, freshName("stackPointer"));
-        emit(GetElementPtr(nextStackPointer.name, IntegerType8(), LocalReference(stackPointerType, "stackPointer"), List(environmentSize(freshEnvironment))));
-        loadEnvironmentAt(LocalReference(stackPointerType, "stackPointer"), freshEnvironment, StackPointer);
-
-        shareValues(freshEnvironment, Set.from(freshEnvironment));
-
-        if (kind == StackFrameSharer) // TODO: improve this (in RTS?)
-          emit(Call("_", Ccc(), VoidType(), shareFrames, List(nextStackPointer)));
+        emit(ExtractValue("object", LocalReference(positiveType, "value"), 1))
+        val environment = LocalReference(environmentType, freshName("environment"))
+        emit(Call(environment.name, Ccc(), environmentType, objectEnvironment, List(LocalReference(objectType, "object"))));
+        // TODO avoid unnecessary loads
+        loadEnvironmentAt(environment, freshEnvironment, Object);
+        emit(Call("_", Ccc(), VoidType(), free, List(LocalReference(objectType, "object"))));
+        // the last field that holds an object is erased by a guaranteed tail call (see erasePositive in rts.ll)
+        val last = freshEnvironment.findLast { value => value.tpe == machine.Positive() || value.tpe == machine.Negative() }
+        eraseValues(freshEnvironment, last.toSet)
+        last.foreach { value =>
+          value.tpe match {
+            case machine.Negative() =>
+              val boxed = LocalReference(positiveType, freshName("boxed"))
+              emit(Call(boxed.name, Ccc(), positiveType, ConstantGlobal("coerceNegPos"), List(transform(value))))
+              emit(Call("_", Ccc(), VoidType(), erasePositive, List(boxed), musttail = true))
+            case _ =>
+              emit(Call("_", Ccc(), VoidType(), erasePositive, List(transform(value)), musttail = true))
+          }
+        }
         RetVoid()
-      }
-      sharer
+      };
+      eraser
     })
   }
 
@@ -1017,7 +964,7 @@ object Transformer {
       val objectReference = LocalReference(objectType, freshName(role));
       val environmentReference = LocalReference(environmentType, freshName("environment"));
       val size = ConstantInt(environmentSize(environment));
-      val eraser = getEraser(environment, ObjectEraser)
+      val eraser = getEraser(environment)
 
       emit(Call(objectReference.name, Ccc(), objectType, newObject, List(eraser, size)));
       emit(Call(environmentReference.name, Ccc(), environmentType, objectEnvironment, List(objectReference)));
@@ -1160,15 +1107,12 @@ object Transformer {
   val shareNegative = ConstantGlobal("shareNegative");
   val shareCObject = ConstantGlobal("effekt_share");
   val shareResumption = ConstantGlobal("shareResumption");
-  val shareFrames = ConstantGlobal("shareFrames");
 
   val eraseCObject = ConstantGlobal("effekt_erase");
   val erasePositive = ConstantGlobal("erasePositive");
   val eraseNegative = ConstantGlobal("eraseNegative");
   val eraseResumption = ConstantGlobal("eraseResumption");
-  val eraseFrames = ConstantGlobal("eraseFrames");
 
-  val freeStack = ConstantGlobal("freeStack")
   val free = ConstantGlobal("free")
 
   val hole = ConstantGlobal("hole");
@@ -1186,8 +1130,7 @@ object Transformer {
     var counter = 0;
     var definitions: List[Definition] = List();
     val consumers = mutable.HashMap[(List[machine.Type], List[Boolean]), ConstantGlobal]();
-    val erasers = mutable.HashMap[(List[machine.Type], EraserKind), ConstantGlobal]();
-    val sharers = mutable.HashMap[(List[machine.Type], SharerKind), ConstantGlobal]();
+    val erasers = mutable.HashMap[List[machine.Type], ConstantGlobal]();
   }
 
   def emit(definition: Definition)(using C: ModuleContext) =
@@ -1213,15 +1156,4 @@ object Transformer {
 
   def emit(instruction: Instruction)(using C: BlockContext) =
     C.instructions = C.instructions :+ instruction
-
-
-  val escapeSeqs: Map[Char, String] = Map('\'' -> raw"'", '\"' -> raw"\"", '\\' -> raw"\\", '\n' -> raw"\n", '\t' -> raw"\t", '\r' -> raw"\r")
-
-  def escape(scalaString: String): String =
-    scalaString.foldLeft(StringBuilder()) { (acc, c) =>
-      escapeSeqs.get(c) match {
-        case Some(s) => acc ++= s
-        case None => acc += c
-      }
-    }.toString()
 }
