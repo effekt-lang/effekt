@@ -157,8 +157,10 @@ enum Statement {
 
   /**
    * e.g. let prompt = reset { (x, ...) => s }; s
+   *
+   * An abortive reset delimits on the current stack: no shift to its prompt uses its continuation.
    */
-  case Reset(name: Variable, frame: Clause, rest: Statement)
+  case Reset(name: Variable, frame: Clause, abortive: Boolean, rest: Statement)
 
   /**
    * e.g. resume k; s

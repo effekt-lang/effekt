@@ -389,14 +389,14 @@ object Transformer {
           Trampoline.Done(Switch(value, transformedClauses, transformedDefault))
         }
 
-      case core.Reset(core.BlockLit(Nil, cparams, Nil, List(prompt), body)) =>
+      case core.Reset(core.BlockLit(Nil, cparams, Nil, List(prompt), body), abortive) =>
         noteParameters(List(prompt))
 
         val variables = stmt.tpe.map { tpe => Variable(freshName("returned"), transform(tpe)) }
         val returnClause = Clause(variables, Return(variables))
 
         transform(body).map { body =>
-          Reset(Variable(transform(prompt.id), Type.Prompt()), returnClause, body)
+          Reset(Variable(transform(prompt.id), Type.Prompt()), returnClause, abortive, body)
         }
 
       case core.Shift(prompt, k, body) =>
@@ -425,13 +425,13 @@ object Transformer {
         transform(body).map { body =>
           returned match {
             case List(Variable(_, Positive())) =>
-              Reset(prompt, Clause(returned, Return(returned)), body)
+              Reset(prompt, Clause(returned, Return(returned)), false, body)
             case List(returned) =>
               PushFrame(Clause(List(received), Coerce(unboxed.head, received, Return(unboxed))),
-                Reset(prompt, Clause(List(returned), Coerce(boxed, returned, Return(List(boxed)))), body))
+                Reset(prompt, Clause(List(returned), Coerce(boxed, returned, Return(List(boxed)))), false, body))
             case returned =>
               PushFrame(Clause(List(received), Switch(received, List(0 -> Clause(unboxed, Return(unboxed))), None)),
-                Reset(prompt, Clause(returned, Construct(boxed, 0, returned, Return(List(boxed)))), body))
+                Reset(prompt, Clause(returned, Construct(boxed, 0, returned, Return(List(boxed)))), false, body))
           }
         }
 

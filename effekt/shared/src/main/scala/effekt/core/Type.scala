@@ -444,7 +444,7 @@ object Type {
       val Typing(valueTpe, valueCapt, valueCs) = value.typing
       Typing(bodyTpe, bodyCapt ++ annotatedCapt, valueCs ++ bodyCs)
 
-    case Stmt.Reset(body) =>
+    case Stmt.Reset(body, _) =>
       val Typing(BlockType.Function(tparams, cparams, vparams, bparams, result), bodyCapt, bodyCs) = asFunctionTyping(body.typing)
       // TODO we should check that cparams do not occur in result!
       Typing(result, bodyCapt, bodyCs)
@@ -545,7 +545,7 @@ object Type {
     case Stmt.Var(ref, init, capture, body) => body.tpe
     case Stmt.Get(id, annotatedTpe, ref, annotatedCapt, body) => body.tpe
     case Stmt.Put(ref, annotatedCapt, value, body) => body.tpe
-    case Stmt.Reset(body) => body.returnType
+    case Stmt.Reset(body, _) => body.returnType
     case Stmt.Shift(prompt, k, body) =>
       k.tpe match {
         case BlockType.Resume(from, _) => from
@@ -608,7 +608,7 @@ object Type {
       body.capt ++ annotatedCapt
     case Stmt.Put(ref, annotatedCapt, value, body) =>
       body.capt ++ annotatedCapt
-    case Stmt.Reset(body) => body.capt
+    case Stmt.Reset(body, _) => body.capt
     case Stmt.Shift(prompt, k, body) =>
       (body.capt -- k.capt) ++ Set(prompt.id)
     case Stmt.Resume(k, body) =>

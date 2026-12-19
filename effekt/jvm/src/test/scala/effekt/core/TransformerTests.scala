@@ -41,7 +41,7 @@ class TransformerTests extends CoreTests {
       case Toplevel.Def(_, BlockLit(_, _, _, _,
             Reset(BlockLit(_, _, _, _,
               Def(capability, handler @ New(_),
-                Invoke(receiver @ BlockVar(id, _, _), _, _, _, _, _))))))
+                Invoke(receiver @ BlockVar(id, _, _), _, _, _, _, _))), _)))
           if capability == id => (handler, receiver)
     }.getOrElse(fail("Expected a handled capability invocation in main"))
 

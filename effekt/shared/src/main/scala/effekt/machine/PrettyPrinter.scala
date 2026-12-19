@@ -87,8 +87,8 @@ object PrettyPrinter extends ParenPrettyPrinter {
     case Return(arguments) =>
       "return" <+> hsep(arguments map toDoc, ",")
 
-    case Reset(prompt, frame, rest) =>
-      "reset" <+> braces(prompt <+> "=>" <+> nest(line <> toDocStmts(rest)))
+    case Reset(prompt, frame, abortive, rest) =>
+      (if abortive then "reset abortive" else "reset") <+> braces(prompt <+> "=>" <+> nest(line <> toDocStmts(rest)))
 
     case Resume(stack, rest) =>
       "resume" <+> stack <> ";" <> line <> toDocStmts(rest)

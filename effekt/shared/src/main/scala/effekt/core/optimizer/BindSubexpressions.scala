@@ -90,7 +90,7 @@ object BindSubexpressions {
     // Congruences
     case Stmt.Region(body) => Stmt.Region(transform(body))
     case Stmt.Val(ids, binding, body) => Stmt.Val(ids, transform(binding), transform(body))
-    case Stmt.Reset(body) => Stmt.Reset(transform(body))
+    case Stmt.Reset(body, abortive) => Stmt.Reset(transform(body), abortive)
     case Stmt.Shift(prompt, k, body) => Stmt.Shift(transform(prompt), k, transform(body))
     case Stmt.Resume(k, body) => Stmt.Resume(transform(k), transform(body))
     case Stmt.Hole(tpe, span) => Stmt.Hole(tpe.map(transform), span)
