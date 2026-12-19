@@ -317,7 +317,8 @@ define private ptr @getVarPointer(%Reference %reference) {
 }
 
 ; A reference to the variable at the given address, as its distance below the stack's StackValue
-define private %Reference @newReference(%Stack %stack, %StackPointer %stackPointer) alwaysinline {
+define private %Reference @newReference(%StackPointer %stackPointer) alwaysinline {
+    %stack = call %Stack @llvm.aarch64.effekt.get.stack()
     %intStack = ptrtoint %StackPointer %stackPointer to i64
     %intBase = ptrtoint %Stack %stack to i64
 
@@ -618,7 +619,8 @@ module asm "  brk #1"
 declare effektcc %Return @effekt_switch()
 @effekt_stack_bottom = external global i8
 
-define private { %Stack, %Prompt } @resetPrepare(%Stack %stack) alwaysinline {
+define private { %Stack, %Prompt } @resetPrepare() alwaysinline {
+    %stack = call %Stack @llvm.aarch64.effekt.get.stack()
     %fresh = call %Stack @freshStack(%Stack %stack)
     %prompt_pointer = getelementptr %StackValue, %Stack %fresh, i64 0, i32 3
     %prompt = load %Prompt, ptr %prompt_pointer, !alias.scope !11, !noalias !21
@@ -627,13 +629,15 @@ define private { %Stack, %Prompt } @resetPrepare(%Stack %stack) alwaysinline {
     ret { %Stack, %Prompt } %result
 }
 
-define private %Stack @stackRest(%Stack %stack) alwaysinline {
+define private %Stack @stackRest() alwaysinline {
+    %stack = call %Stack @llvm.aarch64.effekt.get.stack()
     %rest_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 4
     %rest = load %Stack, ptr %rest_pointer, !alias.scope !11, !noalias !21
     ret %Stack %rest
 }
 
-define private { %Resumption, %Stack } @shiftPrepare(%Stack %stack, %Prompt %prompt) alwaysinline {
+define private { %Resumption, %Stack } @shiftPrepare(%Prompt %prompt) alwaysinline {
+    %stack = call %Stack @llvm.aarch64.effekt.get.stack()
     %resumption_pointer = getelementptr %PromptValue, %Prompt %prompt, i64 0, i32 1
     %resumption = load %Stack, ptr %resumption_pointer, !alias.scope !13, !noalias !23
     %next_pointer = getelementptr %StackValue, %Stack %resumption, i64 0, i32 4
@@ -644,7 +648,8 @@ define private { %Resumption, %Stack } @shiftPrepare(%Stack %stack, %Prompt %pro
     ret { %Resumption, %Stack } %result
 }
 
-define private %Stack @resumePrepare(%Stack %stack, %Resumption %resumption) alwaysinline {
+define private %Stack @resumePrepare(%Resumption %resumption) alwaysinline {
+    %stack = call %Stack @llvm.aarch64.effekt.get.stack()
     %uniqueResumption = call %Resumption @uniqueStack(%Resumption %resumption)
     %rest_pointer = getelementptr %StackValue, %Resumption %uniqueResumption, i64 0, i32 4
     %start = load %Stack, ptr %rest_pointer, !alias.scope !11, !noalias !21
@@ -1111,6 +1116,14 @@ define private %Stack @withEmptyStack() {
     %bottom = call %StackPointer @restoreStackPointer(%Stack %stack)
     store ptr @effekt_stack_exit, ptr %bottom, !alias.scope !12, !noalias !22
     ret %Stack %stack
+}
+
+; the current stack, its stack pointer saved in it, for an async extern to hand on
+define private %Stack @handOverStack() alwaysinline {
+    %stack = call %Stack @llvm.aarch64.effekt.get.stack()
+    %stackPointer = call %StackPointer @llvm.aarch64.effekt.get.sp()
+    %saved = call %Stack @saveStackPointer(%Stack %stack, %StackPointer %stackPointer)
+    ret %Stack %saved
 }
 
 ; makes the entry stack current, giving the current stack and stack pointer of the C code

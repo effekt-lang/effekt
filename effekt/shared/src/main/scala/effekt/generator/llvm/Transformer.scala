@@ -77,9 +77,7 @@ object Transformer {
           val values = returnedWordsText(returnType, "%value")
           emit(VerbatimFunction(Ccc(), bodyType, bodyName, Parameter(stackType, "stack") :: transformedParameters, transform(body)))
           emit(VerbatimFunction(Tailcc(), returnedType, functionName, transformedParameters,
-            s"""%stack = call %Stack @${getStackIntrinsic.name}()
-            |    %stackPointer = call %StackPointer @llvm.aarch64.effekt.get.sp()
-            |    call %Stack @${saveStackPointer.name}(%Stack %stack, %StackPointer %stackPointer)
+            s"""%stack = call %Stack @handOverStack()
             |    %result = call ccc ${PrettyPrinter.show(bodyType)} @$bodyName(${("%Stack %stack" :: arguments).mkString(", ")})
             |    %now = extractvalue ${PrettyPrinter.show(bodyType)} %result, 0
             |    br i1 %now, label %return, label %leave
@@ -256,7 +254,7 @@ object Transformer {
         FC.allocas = FC.allocas :+ Alloca(slot.name, transform(init.tpe))
         shareValues(List(init), freeVariables(rest))
         emit(Store(slot, transform(init), 1, StackPointer))
-        emit(Call(name, Ccc(), referenceType, newReference, List(currentStack(), slot)))
+        emit(Call(name, Ccc(), referenceType, newReference, List(slot)))
 
         val returned = callNatively(rest, Nil, List((slot, init.tpe)))
 
@@ -346,12 +344,12 @@ object Transformer {
           val returned = callNatively(rest, frameEnvironment, Nil)
           unpackReturned(frame.parameters, returned)
           val below = LocalReference(stackType, freshName("below"))
-          emit(Call(below.name, Ccc(), stackType, stackRest, List(currentStack())))
+          emit(Call(below.name, Ccc(), stackType, stackRest, Nil))
           tailCall(effektSwitch, below :: ConstantGlobal(clauseName) :: registerArguments(2, frame.parameters ++ frameEnvironment))
         }
 
         val prepared = LocalReference(StructureType(List(stackType, promptType), packed = false), freshName("reset"))
-        emit(Call(prepared.name, Ccc(), prepared.tpe, resetPrepare, List(currentStack())))
+        emit(Call(prepared.name, Ccc(), prepared.tpe, resetPrepare, Nil))
         val fresh = LocalReference(stackType, freshName("fresh"))
         emit(ExtractValue(fresh.name, prepared, 0))
         val freshPrompt = LocalReference(promptType, freshName("prompt"))
@@ -367,7 +365,7 @@ object Transformer {
           transform(rest)
         }
         val start = LocalReference(stackType, freshName("start"))
-        emit(Call(start.name, Ccc(), stackType, resumePrepare, List(currentStack(), transform(value))))
+        emit(Call(start.name, Ccc(), stackType, resumePrepare, List(transform(value))))
         tailCall(effektSwitch, start :: ConstantGlobal(bodyName) :: registerArguments(2, environment))
 
       case machine.Shift(variable, prompt, rest) =>
@@ -379,7 +377,7 @@ object Transformer {
           transform(rest)
         }
         val prepared = LocalReference(StructureType(List(resumptionType, stackType), packed = false), freshName("shift"))
-        emit(Call(prepared.name, Ccc(), prepared.tpe, shiftPrepare, List(currentStack(), transform(prompt))))
+        emit(Call(prepared.name, Ccc(), prepared.tpe, shiftPrepare, List(transform(prompt))))
         val resumption = LocalReference(resumptionType, freshName("resumption"))
         emit(ExtractValue(resumption.name, prepared, 0))
         val next = LocalReference(stackType, freshName("next"))
@@ -709,7 +707,6 @@ object Transformer {
   def defineLabel(name: String, parameters: Parameters)(prog: (FunctionContext, BlockContext) ?=> Terminator): ModuleContext ?=> Unit = {
     implicit val FC = FunctionContext();
     implicit val BC = BlockContext();
-    currentStack()
     if (parameters.beyond.nonEmpty) {
       emit(Comment(s"${parameters.beyond.length} parameters beyond the registers"))
       loadEnvironmentAt(argumentsArea, parameters.beyond, Arguments)
@@ -867,16 +864,6 @@ object Transformer {
     val returned = LocalReference(returnedType, freshName("returned"))
     emit(Call(returned.name, Tailcc(), returnedType, name, arguments, deopt = Some(frameDescriptor)))
     returned
-  }
-
-  // The current stack is in x20 and its stack pointer in x21, the stack pointer of Effekt functions.
-  // A callee may grow and move the stack, so the current stack is read anew each time.
-  val getStackIntrinsic = ConstantGlobal("llvm.aarch64.effekt.get.stack")
-
-  def currentStack()(using ModuleContext, BlockContext): Operand = {
-    val stack = LocalReference(stackType, freshName("stack"))
-    emit(Call(stack.name, Ccc(), stackType, getStackIntrinsic, Nil))
-    stack
   }
 
 
@@ -1203,7 +1190,6 @@ object Transformer {
   val checkLimit = ConstantGlobal("checkLimit")
   val stackAllocate = ConstantGlobal("stackAllocate");
   val stackDeallocate = ConstantGlobal("stackDeallocate");
-  val saveStackPointer = ConstantGlobal("saveStackPointer");
 
   /**
    * Extra info in context
