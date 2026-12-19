@@ -303,7 +303,28 @@ object Transformer {
       // on with the given function on the given stack; its own frame is then gone. The function receives the
       // previous stack and itself, then the other arguments, in their registers.
 
-      case machine.Reset(prompt, frame, _, rest) =>
+      // An abortive reset runs its body on the current stack: effekt_try pushes a frame of its own and jumps
+      // to the body, which takes its delimiter from where that frame is. An abort erases the frames above it
+      // and returns through it to after the call of effekt_try (see `effekt_try` and `abort` in rts.ll).
+      case machine.Reset(prompt, frame, true, rest) =>
+        emit(Comment(s"reset abortive ${prompt.name}"))
+        val frameEnvironment = freeVariables(frame).toList
+        if (!returnedInRegisters(frame.parameters)) notYet(s"returning more than $returnedWordCount words (${frame.parameters.map(_.tpe).mkString(", ")})")
+        val environment = (freeVariables(rest) - prompt).toList
+        val bodyName = freshName("abortiveBody")
+        defineLabel(bodyName, unused(1) ++: registerParameters(1, environment)) {
+          emit(Comment(s"reset abortive ${prompt.name} / body"))
+          val returnAddress = LocalReference(PointerType(), freshName("returnAddress"))
+          emit(Call(returnAddress.name, Ccc(), PointerType(), addressOfReturnAddress, Nil))
+          emit(Call(prompt.name, Ccc(), promptType, mark, List(returnAddress)))
+          transform(rest)
+        }
+        val descriptor = frameDescriptor(frameEnvironment, Nil)
+        val returned = call(effektTry, ConstantGlobal(bodyName) :: registerArguments(1, environment), descriptor)
+        unpackReturned(frame.parameters, returned)
+        transform(frame.body)
+
+      case machine.Reset(prompt, frame, false, rest) =>
         emit(Comment(s"reset ${prompt.name}"))
         val frameEnvironment = freeVariables(frame).toList
         if (!returnedInRegisters(frame.parameters)) notYet(s"returning more than $returnedWordCount words (${frame.parameters.map(_.tpe).mkString(", ")})")
@@ -320,7 +341,7 @@ object Transformer {
 
         // the bottom frame of the stack of the reset: runs `rest`, then switches to the stack below
         val bottomName = freshName("resetBottom")
-        defineLabel(bottomName, unused(2) ++: (Parameter(promptType, prompt.name) +: registerParameters(3, passed))) {
+        defineLabel(bottomName, unused(2) ++: (Parameter(promptType, prompt.name) +: registerParameters(4, passed))) {
           emit(Comment(s"reset ${prompt.name} / bottom frame"))
           val returned = callNatively(rest, frameEnvironment, Nil)
           unpackReturned(frame.parameters, returned)
@@ -335,7 +356,7 @@ object Transformer {
         emit(ExtractValue(fresh.name, prepared, 0))
         val freshPrompt = LocalReference(promptType, freshName("prompt"))
         emit(ExtractValue(freshPrompt.name, prepared, 1))
-        tailCall(effektSwitch, fresh :: ConstantGlobal(bottomName) :: freshPrompt :: registerArguments(3, passed))
+        tailCall(effektSwitch, fresh :: ConstantGlobal(bottomName) :: freshPrompt :: registerArguments(4, passed))
 
       case machine.Resume(value, rest) =>
         emit(Comment(s"resume ${value.name}"))
@@ -348,20 +369,28 @@ object Transformer {
         emit(Call(start.name, Ccc(), stackType, resumePrepare, List(transform(value))))
         tailCall(effektSwitch, start :: ConstantGlobal(bodyName) :: registerArguments(2, environment))
 
-      case machine.Shift(variable, prompt, rest) =>
-        emit(Comment(s"shift ${variable.name}, prompt ${prompt.name}"))
-        val environment = (freeVariables(rest) - variable).toList
-        val bodyName = freshName("shifted")
-        defineLabel(bodyName, unused(2) ++: (Parameter(resumptionType, variable.name) +: registerParameters(3, environment))) {
-          transform(rest)
+      // A shift that erases its continuation right away aborts if the delimiter is one of an abortive reset
+      case machine.Shift(variable, prompt, erased @ machine.Erase(value, rest)) if value == variable && !freeVariables(rest).contains(variable) =>
+        emit(Comment(s"shift ${variable.name}, prompt ${prompt.name}, continuation erased"))
+        val offset = LocalReference(IntegerType64(), freshName("offset"))
+        emit(ExtractValue(offset.name, transform(prompt), 1))
+        val isAbortive = LocalReference(IntegerType1(), freshName("abortive"))
+        emit(Icmp(isAbortive.name, "ne", IntegerType64(), offset, ConstantInt(0)))
+        def block(prog: BlockContext ?=> Terminator): String = {
+          implicit val BC = BlockContext()
+          val terminator = prog
+          val instructions = BC.instructions
+          BC.instructions = null
+          val label = freshName("label")
+          emit(BasicBlock(label, instructions, terminator))
+          label
         }
-        val prepared = LocalReference(StructureType(List(resumptionType, stackType), packed = false), freshName("shift"))
-        emit(Call(prepared.name, Ccc(), prepared.tpe, shiftPrepare, List(transform(prompt))))
-        val resumption = LocalReference(resumptionType, freshName("resumption"))
-        emit(ExtractValue(resumption.name, prepared, 0))
-        val next = LocalReference(stackType, freshName("next"))
-        emit(ExtractValue(next.name, prepared, 1))
-        tailCall(effektSwitch, next :: ConstantGlobal(bodyName) :: resumption :: registerArguments(3, environment))
+        val abortLabel = block { abortTo(prompt, rest) }
+        val shiftLabel = block { shift(variable, prompt, erased) }
+        CondBr(isAbortive, abortLabel, shiftLabel)
+
+      case machine.Shift(variable, prompt, rest) =>
+        shift(variable, prompt, rest)
 
       case machine.LiteralInt(machine.Variable(name, _), n, rest) =>
         emit(Comment(s"literalInt $name, n=$n"))
@@ -468,6 +497,59 @@ object Transformer {
        Unreachable() // hole never returns
     }
 
+  /** A shift: switches to the stack below the delimiter's and goes on with `rest`, given the resumption. */
+  def shift(variable: machine.Variable, prompt: machine.Variable, rest: machine.Statement)(using ModuleContext, FunctionContext, BlockContext): Terminator = {
+    emit(Comment(s"shift ${variable.name}, prompt ${prompt.name}"))
+    val environment = (freeVariables(rest) - variable).toList
+        val bodyName = freshName("shifted")
+        defineLabel(bodyName, unused(2) ++: (Parameter(resumptionType, variable.name) +: registerParameters(3, environment))) {
+          transform(rest)
+        }
+        val prepared = LocalReference(StructureType(List(resumptionType, stackType), packed = false), freshName("shift"))
+        emit(Call(prepared.name, Ccc(), prepared.tpe, shiftPrepare, List(transform(prompt))))
+        val resumption = LocalReference(resumptionType, freshName("resumption"))
+        emit(ExtractValue(resumption.name, prepared, 0))
+        val next = LocalReference(stackType, freshName("next"))
+        emit(ExtractValue(next.name, prepared, 1))
+        tailCall(effektSwitch, next :: ConstantGlobal(bodyName) :: resumption :: registerArguments(3, environment))
+  }
+
+  /**
+   * An abort to the abortive reset of the delimiter `prompt`, which goes on with `rest` where the body of the
+   * reset returns. It tail calls a function that erases the frames above that from where its own return
+   * address is, so that the frames of its callers are erased even if this function is inlined, then
+   * switches to the stack of the reset (see `abort` in rts.ll).
+   */
+  def abortTo(prompt: machine.Variable, rest: machine.Statement)(using ModuleContext, FunctionContext, BlockContext): Terminator = {
+    emit(Comment(s"abort to ${prompt.name}"))
+    val environment = freeVariables(rest).toList
+    val passed = prompt :: environment.filterNot(_ == prompt)
+
+    val bodyName = freshName("aborted")
+    val left = freshName("left")
+    defineLabel(bodyName, (unused(2) ++ List(Parameter(stackType, left)) ++ unused(1)) ++: registerParameters(4, environment)) {
+      emit(Call("_", Ccc(), VoidType(), freeLeft, List(LocalReference(stackType, left))))
+      transform(rest)
+    }
+
+    val abortName = freshName("abort")
+    defineLabel(abortName, registerParameters(0, passed), noinline = true) {
+      val returnAddress = LocalReference(PointerType(), freshName("returnAddress"))
+      emit(Call(returnAddress.name, Ccc(), PointerType(), addressOfReturnAddress, Nil))
+      val abortedType = StructureType(List(stackType, PointerType(), stackType), packed = false)
+      val aborted = LocalReference(abortedType, freshName("aborted"))
+      emit(Call(aborted.name, Ccc(), abortedType, abort, List(returnAddress, transform(prompt))))
+      val target = LocalReference(stackType, freshName("target"))
+      emit(ExtractValue(target.name, aborted, 0))
+      val markPointer = LocalReference(PointerType(), freshName("mark"))
+      emit(ExtractValue(markPointer.name, aborted, 1))
+      val leftStack = LocalReference(stackType, freshName("left"))
+      emit(ExtractValue(leftStack.name, aborted, 2))
+      tailCall(effektAbortSwitch, target :: markPointer :: leftStack :: ConstantGlobal(bodyName) :: registerArguments(4, environment))
+    }
+    tailCall(ConstantGlobal(abortName), registerArguments(0, passed))
+  }
+
   def notYet(what: String): Nothing =
     sys.error(s"LLVM with frames on Effekt's stack: ${what} is not supported yet")
 
@@ -525,6 +607,12 @@ object Transformer {
     List.fill(n)(Parameter(PointerType(), freshName("unused")))
 
   val effektSwitch = ConstantGlobal("effekt_switch")
+  val effektAbortSwitch = ConstantGlobal("effekt_abort_switch")
+  val effektTry = ConstantGlobal("effekt_try")
+  val addressOfReturnAddress = ConstantGlobal("llvm.addressofreturnaddress.p0")
+  val mark = ConstantGlobal("mark")
+  val abort = ConstantGlobal("abort")
+  val freeLeft = ConstantGlobal("freeLeft")
   val resetPrepare = ConstantGlobal("resetPrepare")
   val shiftPrepare = ConstantGlobal("shiftPrepare")
   val resumePrepare = ConstantGlobal("resumePrepare")
@@ -586,7 +674,7 @@ object Transformer {
   // what Effekt functions return (see `%Return` in rts.ll)
   val returnedType = NamedType("Return");
   val resumptionType = NamedType("Resumption");
-  val promptType = NamedType("Prompt");
+  val promptType = NamedType("Delimiter");
   val referenceType = NamedType("Reference");
 
   def transform(tpe: machine.CType): Type = tpe match {
@@ -624,7 +712,7 @@ object Transformer {
     tpe match {
       case machine.Positive() => 16
       case machine.Negative() => 16
-      case machine.Type.Prompt() => 8
+      case machine.Type.Prompt() => 16
       case machine.Type.Stack() => 8
       case machine.Type.Int() => 8
       case machine.Type.Byte() => 8 // rounded up to full word
@@ -679,7 +767,7 @@ object Transformer {
    * stack at entry: a side effect, so that LLVM never takes it for a function without side effects
    * (its prologue may grow and move the stack).
    */
-  def defineLabel(name: String, parameters: Parameters)(prog: (FunctionContext, BlockContext) ?=> Terminator): ModuleContext ?=> Unit = {
+  def defineLabel(name: String, parameters: Parameters, noinline: Boolean = false)(prog: (FunctionContext, BlockContext) ?=> Terminator): ModuleContext ?=> Unit = {
     implicit val FC = FunctionContext();
     implicit val BC = BlockContext();
     if (parameters.beyond.nonEmpty) {
@@ -693,7 +781,7 @@ object Transformer {
     val instructions = BC.instructions; BC.instructions = null;
 
     val entryBlock = BasicBlock("entry", FC.allocas ++ instructions, terminator);
-    val function = Function(Private(), Effektcc(), returnedType, name, parameters.inRegisters, entryBlock :: basicBlocks);
+    val function = Function(Private(), Effektcc(), returnedType, name, parameters.inRegisters, entryBlock :: basicBlocks, noinline);
 
     emit(function)
   }
@@ -721,7 +809,8 @@ object Transformer {
     case machine.Negative() => Some(List(PointerType(), PointerType()))
     case machine.Type.Reference(_) => Some(List(PointerType(), IntegerType64()))
     case machine.Type.Int() | machine.Type.Byte() | machine.Type.Double() => Some(List(IntegerType64()))
-    case machine.Type.Prompt() | machine.Type.Stack() => Some(List(PointerType()))
+    case machine.Type.Prompt() => Some(List(PointerType(), IntegerType64()))
+    case machine.Type.Stack() => Some(List(PointerType()))
     case machine.Type.CTpe(machine.CType.Ptr | machine.CType.Obj) => Some(List(PointerType()))
     case machine.Type.CTpe(machine.CType.Integer(_, _) | machine.CType.Double | machine.CType.Float) => Some(List(IntegerType64()))
     case machine.Type.CTpe(machine.CType.Void) => None

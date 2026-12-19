@@ -91,6 +91,7 @@
 %Return = type { i64, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr }
 
 declare ptr @llvm.aarch64.effekt.get.stack()
+declare ptr @llvm.addressofreturnaddress.p0()
 declare void @llvm.aarch64.effekt.set.stack(ptr)
 declare ptr @llvm.aarch64.effekt.get.sp()
 declare void @llvm.aarch64.effekt.set.sp(ptr)
@@ -105,6 +106,11 @@ declare void @llvm.aarch64.effekt.set.sp(ptr)
 
 ; Reference to a mutable variable (prompt, offset)
 %Reference = type { %Prompt, i64 }
+
+; Where a shift goes: a prompt and an offset. The offset is 0 for an ordinary reset, whose prompt names
+; the stack it created. An abortive reset runs on the current stack and has no stack of its own: its
+; offset is where its frame is on the stack its prompt names, as the distance below its StackValue.
+%Delimiter = type { %Prompt, i64 }
 
 ; Builtin Types
 
@@ -541,6 +547,17 @@ module asm "  ldr x21, [x22, #8]"
 module asm "  mov x22, x16"
 module asm "  br x23"
 
+; abort: effekt_abort_switch(stack, mark, left, function, ...) makes `stack` the current stack with
+; stack pointer `mark`, without saving the stack pointer of the stack it leaves, and goes on with
+; function(stack, mark, left, function, ...). `left` is the stack it leaves if `abort` erased it, else null:
+; the function frees it (see `abort`).
+module asm ".globl _effekt_abort_switch"
+module asm ".p2align 2"
+module asm "_effekt_abort_switch:"
+module asm "  mov x20, x22"
+module asm "  mov x21, x23"
+module asm "  br x25"
+
 ; the return address at the bottom of a stack
 module asm ".p2align 2"
 module asm "  .quad _effekt_frame_bottom - _effekt_stack_bottom"
@@ -549,17 +566,58 @@ module asm ".globl _effekt_stack_bottom"
 module asm "_effekt_stack_bottom:"
 module asm "  brk #1"
 
+; try: effekt_try(body, ...) pushes the return address `Leffekt_try_return`, the frame of an abortive
+; reset, and goes on with body(body, ...). The body returns through it, and so does an abort, which sets
+; the stack pointer to it after erasing the frames above it (see `abort`): it returns to after the call of
+; effekt_try. Its frame is empty: its eraser stops the erasing of an abort, which sets x19 to its start
+; (see `eraseFramesTo`). The caller's limit check leaves room for its return address (see
+; AArch64EffektFrames.cpp).
+module asm ".globl _effekt_try"
+module asm ".p2align 2"
+module asm "_effekt_try:"
+module asm "  adr x16, Leffekt_try_return"
+module asm "  str x16, [x21, #-8]!"
+module asm "  br x22"
+
+module asm ".p2align 3"
+module asm "  .quad _effekt_frame_try_share - Leffekt_try_return"
+module asm "  .quad _effekt_frame_try_erase - Leffekt_try_return"
+module asm "Leffekt_try_return:"
+module asm "  ldr x16, [x21], #8"
+module asm "  br x16"
+
+module asm ".p2align 2"
+module asm "_effekt_frame_try_share:"
+module asm "  ldr x1, [x0], #8"
+module asm "  ldur x2, [x1, #-16]"
+module asm "  add x1, x1, x2"
+module asm "  br x1"
+
+module asm ".p2align 2"
+module asm "_effekt_frame_try_erase:"
+module asm "  cmp x0, x19"
+module asm "  b.ne 1f"
+module asm "  ret"
+module asm "1:"
+module asm "  ldr x1, [x0], #8"
+module asm "  ldur x2, [x1, #-8]"
+module asm "  add x1, x1, x2"
+module asm "  br x1"
+
 declare effektcc %Return @effekt_switch()
+declare effektcc %Return @effekt_abort_switch()
+declare effektcc %Return @effekt_try()
 @effekt_stack_bottom = external global i8
 
-define private { %Stack, %Prompt } @resetPrepare() alwaysinline {
+define private { %Stack, %Delimiter } @resetPrepare() alwaysinline {
     %stack = call %Stack @llvm.aarch64.effekt.get.stack()
     %fresh = call %Stack @freshStack(%Stack %stack)
     %prompt_pointer = getelementptr %StackValue, %Stack %fresh, i64 0, i32 3
     %prompt = load %Prompt, ptr %prompt_pointer, !alias.scope !11, !noalias !21
-    %result.0 = insertvalue { %Stack, %Prompt } undef, %Stack %fresh, 0
-    %result = insertvalue { %Stack, %Prompt } %result.0, %Prompt %prompt, 1
-    ret { %Stack, %Prompt } %result
+    %delimiter = insertvalue %Delimiter zeroinitializer, %Prompt %prompt, 0
+    %result.0 = insertvalue { %Stack, %Delimiter } undef, %Stack %fresh, 0
+    %result = insertvalue { %Stack, %Delimiter } %result.0, %Delimiter %delimiter, 1
+    ret { %Stack, %Delimiter } %result
 }
 
 define private %Stack @stackRest() alwaysinline {
@@ -569,7 +627,8 @@ define private %Stack @stackRest() alwaysinline {
     ret %Stack %rest
 }
 
-define private { %Resumption, %Stack } @shiftPrepare(%Prompt %prompt) alwaysinline {
+define private { %Resumption, %Stack } @shiftPrepare(%Delimiter %delimiter) alwaysinline {
+    %prompt = extractvalue %Delimiter %delimiter, 0
     %stack = call %Stack @llvm.aarch64.effekt.get.stack()
     %resumption_pointer = getelementptr %PromptValue, %Prompt %prompt, i64 0, i32 1
     %resumption = load %Stack, ptr %resumption_pointer, !alias.scope !13, !noalias !23
@@ -919,7 +978,134 @@ define private void @shareFrames(%Stack %stack) {
 }
 
 define private void @eraseFrames(%Stack %stack) {
-    call void @walkFrames(%Stack %stack, i64 -1)
+    %stackPointer_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 1
+    %stackPointer = load %StackPointer, ptr %stackPointer_pointer, !alias.scope !11, !noalias !21
+    call void @eraseFramesTo(%StackPointer %stackPointer, ptr null)
+    ret void
+}
+
+; Erases the frames from the given stack pointer up to the frame of an abortive reset that starts at
+; `limit`, or up to the bottom of the stack if `limit` is null. The eraser of the frame of an abortive reset
+; returns right away if its frame starts at x19 (see `effekt_try`); x19 is the same in all erasers.
+module asm ".globl _effekt_erase_frames"
+module asm ".p2align 2"
+module asm "_effekt_erase_frames:"
+module asm "  stp x19, x30, [sp, #-16]!"
+module asm "  mov x19, x2"
+module asm "  blr x1"
+module asm "  ldp x19, x30, [sp], #16"
+module asm "  ret"
+
+declare void @effekt_erase_frames(ptr, ptr, ptr)
+
+define private void @eraseFramesTo(%StackPointer %stackPointer, ptr %limit) alwaysinline {
+    %eraser = call ptr @frameDescriptorEntry(%StackPointer %stackPointer, i64 -1)
+    %frame = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 1
+    call void @effekt_erase_frames(ptr %frame, ptr %eraser, ptr %limit)
+    ret void
+}
+
+; The delimiter of an abortive reset whose body has its return address, `Leffekt_try_return`, at `returnAddress`
+define private %Delimiter @mark(ptr %returnAddress) alwaysinline {
+    %stack = call %Stack @llvm.aarch64.effekt.get.stack()
+    %prompt = call %Prompt @currentPrompt(%Stack %stack, %StackPointer %returnAddress)
+    %intStack = ptrtoint %Stack %stack to i64
+    %intReturnAddress = ptrtoint ptr %returnAddress to i64
+    %offset = sub i64 %intStack, %intReturnAddress
+    %delimiter.0 = insertvalue %Delimiter undef, %Prompt %prompt, 0
+    %delimiter = insertvalue %Delimiter %delimiter.0, i64 %offset, 1
+    ret %Delimiter %delimiter
+}
+
+; Aborts to the abortive reset of the delimiter, from a function whose return address is at
+; `returnAddress`: erases the frames above it, of this stack and of the stacks up to the one of the
+; reset, and of that stack up to the frame of the reset. Gives that stack, the return address of the
+; call of the body of the reset (its mark), and the current stack if it erased it: its memory is freed
+; after the switch, as the function that aborts may still use its frame.
+define private { %Stack, %StackPointer, %Stack } @abort(ptr %returnAddress, %Delimiter %delimiter) {
+entry:
+    %prompt = extractvalue %Delimiter %delimiter, 0
+    %offset = extractvalue %Delimiter %delimiter, 1
+    %target = call %Stack @getStack(%Prompt %prompt)
+    %current = call %Stack @llvm.aarch64.effekt.get.stack()
+    %isCurrent = icmp eq %Stack %current, %target
+    br i1 %isCurrent, label %found, label %eraseCurrent
+
+eraseCurrent:
+    call void @eraseStackFrom(%Stack %current, %StackPointer %returnAddress)
+    %below = call %Stack @stackRestOf(%Stack %current)
+    br label %loop
+
+loop:
+    %stack = phi %Stack [ %below, %eraseCurrent ], [ %rest, %next ]
+    %isTarget = icmp eq %Stack %stack, %target
+    br i1 %isTarget, label %foundBelow, label %next
+
+next:
+    %rest = call %Stack @stackRestOf(%Stack %stack)
+    %stackPointer_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 1
+    %stackPointer = load %StackPointer, ptr %stackPointer_pointer, !alias.scope !11, !noalias !21
+    call void @eraseStackFrom(%Stack %stack, %StackPointer %stackPointer)
+    %capacity = call i64 @stackCapacity(%Stack %stack)
+    %allocation = call ptr @stackAllocation(%Stack %stack)
+    call void @releaseStack(ptr %allocation, i64 %capacity)
+    br label %loop
+
+foundBelow:
+    %targetStackPointer_pointer = getelementptr %StackValue, %Stack %target, i64 0, i32 1
+    %targetStackPointer = load %StackPointer, ptr %targetStackPointer_pointer, !alias.scope !11, !noalias !21
+    br label %found
+
+found:
+    %from = phi %StackPointer [ %returnAddress, %entry ], [ %targetStackPointer, %foundBelow ]
+    %left = phi %Stack [ null, %entry ], [ %current, %foundBelow ]
+    %negatedOffset = sub i64 0, %offset
+    %mark = getelementptr i8, %Stack %target, i64 %negatedOffset
+    %limit = getelementptr %FrameHeader, %StackPointer %mark, i64 1
+    call void @eraseFramesTo(%StackPointer %from, ptr %limit)
+    %result.0 = insertvalue { %Stack, %StackPointer, %Stack } undef, %Stack %target, 0
+    %result.1 = insertvalue { %Stack, %StackPointer, %Stack } %result.0, %StackPointer %mark, 1
+    %result = insertvalue { %Stack, %StackPointer, %Stack } %result.1, %Stack %left, 2
+    ret { %Stack, %StackPointer, %Stack } %result
+}
+
+define private %Stack @stackRestOf(%Stack %stack) alwaysinline {
+    %rest_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 4
+    %rest = load %Stack, ptr %rest_pointer, !alias.scope !11, !noalias !21
+    ret %Stack %rest
+}
+
+; Erases the frames of a stack from the given stack pointer, and its prompt
+define private void @eraseStackFrom(%Stack %stack, %StackPointer %stackPointer) alwaysinline {
+    %prompt_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 3
+    %prompt = load %Prompt, ptr %prompt_pointer, !alias.scope !11, !noalias !21
+    %promptStack_pointer = getelementptr %PromptValue, %Prompt %prompt, i64 0, i32 1
+    %promptStack = load %Stack, ptr %promptStack_pointer, !alias.scope !13, !noalias !23
+    %isThisStack = icmp eq %Stack %promptStack, %stack
+    br i1 %isThisStack, label %clearPrompt, label %erase
+
+clearPrompt:
+    store %Stack null, ptr %promptStack_pointer, !alias.scope !13, !noalias !23
+    br label %erase
+
+erase:
+    call void @eraseFramesTo(%StackPointer %stackPointer, ptr null)
+    call void @erasePrompt(%Prompt %prompt)
+    ret void
+}
+
+; Frees the stack that an abort left, if it erased it
+define private void @freeLeft(%Stack %left) alwaysinline {
+    %isNull = icmp eq %Stack %left, null
+    br i1 %isNull, label %done, label %free
+
+free:
+    %capacity = call i64 @stackCapacity(%Stack %left)
+    %allocation = call ptr @stackAllocation(%Stack %left)
+    call void @releaseStack(ptr %allocation, i64 %capacity)
+    br label %done
+
+done:
     ret void
 }
 

@@ -35,11 +35,11 @@ object PrettyPrinter {
     if (C.config.llvmTargetAttributes().isEmpty) "" else " #0"
 
   def show(definition: Definition)(using C: Context): LLVMString = definition match {
-    case Function(linkage, callingConvention, returnType, name, parameters, Nil) =>
+    case Function(linkage, callingConvention, returnType, name, parameters, Nil, _) =>
       s"declare ${show(linkage)} ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})"
-    case Function(linkage, callingConvention, returnType, name, parameters, basicBlocks) =>
+    case Function(linkage, callingConvention, returnType, name, parameters, basicBlocks, noinline) =>
       s"""
-define ${show(linkage)} ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})${definitionAttributes(callingConvention)} {
+define ${show(linkage)} ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})${if noinline then " noinline" else ""}${definitionAttributes(callingConvention)} {
     ${indentedLines(basicBlocks.map(show).mkString)}
 }
 """
