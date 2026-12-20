@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <sys/mman.h>
 
 #define DEBUG_REFCOUNT (false)
 
@@ -16,6 +17,21 @@
 
 
 extern void effektMain();
+
+// The arena of 64-byte object slots (see rts.ll): 4 GiB, followed by a page that may not be accessed, so
+// that a program that runs out of slots stops at the first slot beyond the arena.
+void* effekt_slot_bump;
+
+static void initialize_slots(void) {
+    size_t page = (size_t)getpagesize();
+    size_t size = (size_t)4 << 30;
+    char* arena = mmap(NULL, size + page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (arena == MAP_FAILED || mprotect(arena + size, page, PROT_NONE) != 0) {
+        perror("effekt: mapping the object arena");
+        exit(1);
+    }
+    effekt_slot_bump = arena;
+}
 
 int program_argc;
 char** program_argv;
@@ -35,6 +51,7 @@ int main(int argc, char *argv[]) {
     program_argc = argc;
     program_argv = argv;
     setvbuf(stdout, NULL, _IOLBF, BUFSIZ);
+    initialize_slots();
     effektMain();
     uv_loop_t *loop = uv_default_loop();
     uv_run(loop, UV_RUN_DEFAULT);

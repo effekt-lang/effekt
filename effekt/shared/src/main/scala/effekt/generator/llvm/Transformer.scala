@@ -980,7 +980,7 @@ object Transformer {
         val uniqueLabel = freshName("unique")
         {
           implicit val BC = BlockContext()
-          emit(Call("_", Ccc(), VoidType(), free, List(`object`)))
+          emit(Call("_", Ccc(), VoidType(), if (inSlot(environment)) releaseSlot else free, List(`object`)))
           droppedValues.foreach(eraseValue)
           emit(BasicBlock(uniqueLabel, BC.instructions, RetVoid()))
         }
@@ -1019,7 +1019,7 @@ object Transformer {
         emit(Call(environment.name, Ccc(), environmentType, objectEnvironment, List(LocalReference(objectType, "object"))));
         // TODO avoid unnecessary loads
         loadEnvironmentAt(environment, freshEnvironment, Object);
-        emit(Call("_", Ccc(), VoidType(), free, List(LocalReference(objectType, "object"))));
+        emit(Call("_", Ccc(), VoidType(), if (inSlot(freshEnvironment)) releaseSlot else free, List(LocalReference(objectType, "object"))));
         // the last field that holds an object is erased by a guaranteed tail call (see erasePositive in rts.ll)
         val last = freshEnvironment.findLast { value => value.tpe == machine.Positive() || value.tpe == machine.Negative() }
         eraseValues(freshEnvironment, last.toSet)
@@ -1048,7 +1048,8 @@ object Transformer {
       val size = ConstantInt(environmentSize(environment));
       val eraser = getEraser(environment)
 
-      emit(Call(objectReference.name, Ccc(), objectType, newObject, List(eraser, size)));
+      if (inSlot(environment)) emit(Call(objectReference.name, Ccc(), objectType, newSlotObject, List(eraser)))
+      else emit(Call(objectReference.name, Ccc(), objectType, newObject, List(eraser, size)));
       emit(Call(environmentReference.name, Ccc(), environmentType, objectEnvironment, List(objectReference)));
       storeEnvironment(environmentReference, environment, Object);
       objectReference
@@ -1189,6 +1190,7 @@ object Transformer {
 
 
   val newObject = ConstantGlobal("newObject");
+  val newSlotObject = ConstantGlobal("newSlotObject");
   val objectEnvironment = ConstantGlobal("objectEnvironment");
 
   val sharePositive = ConstantGlobal("sharePositive");
@@ -1202,6 +1204,10 @@ object Transformer {
   val eraseResumption = ConstantGlobal("eraseResumption");
 
   val free = ConstantGlobal("free")
+  val releaseSlot = ConstantGlobal("releaseSlot")
+
+  /** Whether an object with these fields lives in a 64-byte slot (see newSlotObject in rts.ll) */
+  def inSlot(environment: machine.Environment): Boolean = environmentSize(environment) <= 48
 
   val hole = ConstantGlobal("hole");
   val unmatchedTag = ConstantGlobal("unmatched_tag");

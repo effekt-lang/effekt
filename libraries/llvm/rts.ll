@@ -162,11 +162,58 @@ define private noalias %Prompt @freshPrompt() {
 }
 
 ; Garbage collection
+;
+; Objects whose fields take at most 48 bytes live in 64-byte slots, taken from an arena that main.c maps
+; (with a guard page after it) and stores the start of in @effekt_slot_bump. A slot goes onto the free list
+; when its object dies (its eraser erases the fields first) or when its fields were moved out (a consumer of
+; a unique object), and is taken from there before the arena's unused rest. Larger objects, and those
+; allocated from C (effekt_alloc), are allocated with malloc.
+
+@effekt_slot_bump = external global ptr
+@effekt_slot_free = private global ptr null
+
+define private noalias ptr @acquireSlot() {
+entry:
+    %free = load ptr, ptr @effekt_slot_free
+    %hasFree = icmp ne ptr %free, null
+    br i1 %hasFree, label %reuseFree, label %bump
+
+reuseFree:
+    %freeNext = load ptr, ptr %free
+    store ptr %freeNext, ptr @effekt_slot_free
+    ret ptr %free
+
+bump:
+    %fresh = load ptr, ptr @effekt_slot_bump
+    %nextBump = getelementptr i8, ptr %fresh, i64 64
+    store ptr %nextBump, ptr @effekt_slot_bump
+    ret ptr %fresh
+}
+
+; A slot whose object died or whose fields were moved out
+define void @releaseSlot(%Object %object) alwaysinline {
+    %head = load ptr, ptr @effekt_slot_free
+    store ptr %head, ptr %object
+    store ptr %object, ptr @effekt_slot_free
+    ret void
+}
+
+; An object whose fields take at most 48 bytes, in a slot
+define private noalias %Object @newSlotObject(%Eraser %eraser) alwaysinline {
+    %object = call ptr @acquireSlot()
+    call void @initializeObject(%Object %object, %Eraser %eraser)
+    ret %Object %object
+}
 
 define private noalias %Object @newObject(%Eraser %eraser, i64 %environmentSize) alwaysinline {
     %headerSize = ptrtoint ptr getelementptr (%Header, ptr null, i64 1) to i64
     %size = add i64 %environmentSize, %headerSize
     %object = call ptr @malloc(i64 %size)
+    call void @initializeObject(%Object %object, %Eraser %eraser)
+    ret %Object %object
+}
+
+define private void @initializeObject(%Object %object, %Eraser %eraser) alwaysinline {
     %objectReferenceCount = getelementptr %Header, ptr %object, i64 0, i32 0
     %objectEraser = getelementptr %Header, ptr %object, i64 0, i32 1
     ; if malloc happens to give us memory that was used for storing an eraser before,
@@ -174,7 +221,7 @@ define private noalias %Object @newObject(%Eraser %eraser, i64 %environmentSize)
     %objectEraser_laundered = call ptr @llvm.launder.invariant.group(ptr %objectEraser)
     store %ReferenceCount 0, ptr %objectReferenceCount, !alias.scope !14, !noalias !24
     store %Eraser %eraser, ptr %objectEraser_laundered, !alias.scope !14, !noalias !24, !invariant.group !60
-    ret %Object %object
+    ret void
 }
 
 define private %Environment @objectEnvironment(%Object %object) alwaysinline {
