@@ -236,7 +236,7 @@ object FeatureFlag {
 
 enum ExternSplice {
   case Value(term: Term)
-  case TypeArg(tpe: Type)
+  case TypeArg(id: IdRef)
 }
 
 sealed trait ExternBody[+S, +E] extends Tree {

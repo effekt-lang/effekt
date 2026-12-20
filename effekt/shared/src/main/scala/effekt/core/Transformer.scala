@@ -98,7 +98,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
         case source.ExternBody.StringExternBody(ff, body, span) :: Nil =>
           ExternBody.StringExternBody(ff, Template(body.strings, body.args.map {
             case source.ExternSplice.Value(arg) => ExternSplice.Value(transformAsExpr(arg))
-            case source.ExternSplice.TypeArg(tpe) => ExternSplice.TypeArg(transform(Context.resolvedType(tpe).asInstanceOf[ValueType]))
+            case source.ExternSplice.TypeArg(id) => ExternSplice.TypeArg(core.ValueType.Var(Context.symbolOf(id)))
           }))
         case source.ExternBody.Unsupported(missing) :: Nil =>
           ExternBody.Unsupported(missing)

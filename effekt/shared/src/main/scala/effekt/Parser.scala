@@ -779,7 +779,7 @@ class Parser(tokens: Seq[Token], source: Source) {
   def externSplice(typeParams: Set[String]): ExternSplice =
     nonterminal:
       peek.kind match {
-        case Ident(name) if typeParams.contains(name) && peek(1, `}$`) => ExternSplice.TypeArg(refType())
+        case Ident(name) if typeParams.contains(name) && peek(1, `}$`) => ExternSplice.TypeArg(idRef())
         case _ => ExternSplice.Value(expr())
       }
 
