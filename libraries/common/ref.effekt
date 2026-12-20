@@ -19,6 +19,15 @@ define void @"ref_erase.%Pos"(%Pos %ref) {
   ret void
 }
 
+define void @"ref_erase.%CObject"(%Pos %ref) {
+  %object = extractvalue %Pos %ref, 1
+  %fieldPointer = getelementptr %Header, ptr %object, i64 1
+  %field = load %CObject, ptr %fieldPointer, align 8
+  call void @free(ptr %object)
+  tail call void @effekt_erase(%CObject %field)
+  ret void
+}
+
 ; a %Neg field is erased like a %Pos field (see `eraseNegative`)
 @"ref_erase.%Neg" = alias void (%Pos), ptr @"ref_erase.%Pos"
 @"ref_erase.i64" = alias void (%Pos), ptr @freeObject
@@ -26,6 +35,8 @@ define void @"ref_erase.%Pos"(%Pos %ref) {
 @"ref_erase.i16" = alias void (%Pos), ptr @freeObject
 @"ref_erase.i8" = alias void (%Pos), ptr @freeObject
 @"ref_erase.double" = alias void (%Pos), ptr @freeObject
+@"ref_erase.float" = alias void (%Pos), ptr @freeObject
+@"ref_erase.ptr" = alias void (%Pos), ptr @freeObject
 """
 
 extern chez """

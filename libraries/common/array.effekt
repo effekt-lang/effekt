@@ -46,6 +46,28 @@ exit:
     ret void
 }
 
+define void @"array_erase.%CObject"(%Pos %array) {
+entry:
+    %size = extractvalue %Pos %array, 0
+    %object = extractvalue %Pos %array, 1
+    %data_pointer = getelementptr %Header, ptr %object, i64 1
+    %size_eq_0 = icmp eq i64 %size, 0
+    br i1 %size_eq_0, label %exit, label %loop
+loop:
+    %loop_phi = phi i64 [ %inc, %loop ], [ 0, %entry ]
+
+    %element_pointer = getelementptr inbounds %CObject, ptr %data_pointer, i64 %loop_phi
+    %element = load %CObject, ptr %element_pointer
+
+    call void @effekt_erase(%CObject %element)
+    %inc = add nuw i64 %loop_phi, 1
+    %cmp = icmp ult i64 %inc, %size
+    br i1 %cmp, label %loop, label %exit
+exit:
+    call void @free(ptr %object)
+    ret void
+}
+
 ; %Neg elements are erased like %Pos elements (see `eraseNegative`)
 @"array_erase.%Neg" = alias void (%Pos), ptr @"array_erase.%Pos"
 @"array_erase.i64" = alias void (%Pos), ptr @freeObject
@@ -53,6 +75,8 @@ exit:
 @"array_erase.i16" = alias void (%Pos), ptr @freeObject
 @"array_erase.i8" = alias void (%Pos), ptr @freeObject
 @"array_erase.double" = alias void (%Pos), ptr @freeObject
+@"array_erase.float" = alias void (%Pos), ptr @freeObject
+@"array_erase.ptr" = alias void (%Pos), ptr @freeObject
 """
 
 extern js """

@@ -265,6 +265,32 @@ define void @"erase.double"(double %value) alwaysinline {
     ret void
 }
 
+define void @"share.float"(float %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.float"(float %value) alwaysinline {
+    ret void
+}
+
+define void @"share.ptr"(ptr %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.ptr"(ptr %value) alwaysinline {
+    ret void
+}
+
+define void @"share.%CObject"(%CObject %value) alwaysinline {
+    tail call void @effekt_share(%CObject %value)
+    ret void
+}
+
+define void @"erase.%CObject"(%CObject %value) alwaysinline {
+    tail call void @effekt_erase(%CObject %value)
+    ret void
+}
+
 define void @"share.%Pos"(%Pos %value) alwaysinline {
     tail call void @sharePositive(%Pos %value)
     ret void
