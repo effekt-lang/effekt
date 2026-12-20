@@ -143,8 +143,11 @@ enum Statement {
 
   /**
    * e.g. var x = 42; s
+   *
+   * The variable lives in a frame, which passes on what `rest` returns: values of `returnTypes`, if known.
+   * A variable in a region does not know them: its frame passes on whatever reaches it.
    */
-  case Var(name: Variable, init: Variable, returnTypes: List[Type], rest: Statement)
+  case Var(name: Variable, init: Variable, returnTypes: Option[List[Type]], rest: Statement)
 
   /**
    * e.g. let y = loadVar(x); s

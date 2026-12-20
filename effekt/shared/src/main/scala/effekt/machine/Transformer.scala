@@ -418,23 +418,11 @@ object Transformer {
         val prompt = transform(region)
         noteParameters(List(region))
 
-        // Variables allocated in the region live in frames below the reset, so we box the result of the region:
-        // a single value is coerced to a positive one, several values are packed into one
+        // Variables allocated in the region live in frames below the reset. The result of the region returns
+        // through them, and they pass it on without looking at it, so it needs no particular representation.
         val returned = body.tpe.map { tpe => Variable(freshName("returned"), transform(tpe)) }
-        val boxed = Variable(freshName("boxed"), Positive())
-        val received = Variable(freshName("boxed"), Positive())
-        val unboxed = returned.map { r => Variable(freshName("unboxed"), r.tpe) }
         transform(body).map { body =>
-          returned match {
-            case List(Variable(_, Positive())) =>
-              Reset(prompt, Clause(returned, Return(returned)), false, body)
-            case List(returned) =>
-              PushFrame(Clause(List(received), Coerce(unboxed.head, received, Return(unboxed))),
-                Reset(prompt, Clause(List(returned), Coerce(boxed, returned, Return(List(boxed)))), false, body))
-            case returned =>
-              PushFrame(Clause(List(received), Switch(received, List(0 -> Clause(unboxed, Return(unboxed))), None)),
-                Reset(prompt, Clause(returned, Construct(boxed, 0, returned, Return(List(boxed)))), false, body))
-          }
+          Reset(prompt, Clause(returned, Return(returned)), false, body)
         }
 
       case core.Alloc(ref, init, region, body) =>
@@ -446,7 +434,7 @@ object Transformer {
         transform(body).flatMap { body =>
           transform(init).map { value =>
             Shift(temporary, Variable(transform(region), Type.Prompt()),
-              Var(Variable(transform(ref), Type.Reference(value.tpe)), value, List(Positive()),
+              Var(Variable(transform(ref), Type.Reference(value.tpe)), value, None,
                 Resume(temporary, body)))
           }.run(x => Trampoline.Done(x))
         }
@@ -459,7 +447,7 @@ object Transformer {
         val returnTypes = body.tpe.map { tpe => transform(tpe) }
         transform(body).flatMap { body =>
           transform(init).map { value =>
-            Var(Variable(transform(ref), Type.Reference(value.tpe)), value, returnTypes, body)
+            Var(Variable(transform(ref), Type.Reference(value.tpe)), value, Some(returnTypes), body)
           }.run(x => Trampoline.Done(x))
         }
 

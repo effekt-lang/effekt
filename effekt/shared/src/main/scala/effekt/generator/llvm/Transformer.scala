@@ -250,12 +250,18 @@ object Transformer {
 
         val returned = callNatively(rest, Nil, List((slot, init.tpe)))
 
+        // Knowing what `rest` returns, the frame keeps only those words live while it erases the variable.
+        // A variable in a region does not know it, so it keeps every word of `%Return`.
+        val passed = returnTypes.map { types => types.map { t => machine.Variable(freshName("passed"), t) } }
+          .filter(returnedInRegisters)
+        passed.foreach { values => unpackReturned(values, returned) }
+
         val pointer = LocalReference(PointerType(), freshName(name + "_pointer"))
         emit(Call(pointer.name, Ccc(), PointerType(), getVarPointer, List(transform(ref))))
         val last = machine.Variable(freshName(init.name), init.tpe)
         emit(Load(last.name, transform(last.tpe), pointer, 1, StackPointer))
         eraseValue(last)
-        Ret(returned)
+        Ret(passed.fold(returned)(returnValues))
 
       case machine.Var(_, _, _, _) => ???
 
