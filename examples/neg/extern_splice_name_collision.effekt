@@ -1,0 +1,6 @@
+// `T` names both a type parameter and a value parameter, so the splice `${T}` is ambiguous
+extern def first[T](T: Int, other: T) at {}: Int =
+  js "${T}" // ERROR ambiguous
+  llvm "ret i64 ${T}"
+
+def main() = println(first(42, "unused"))

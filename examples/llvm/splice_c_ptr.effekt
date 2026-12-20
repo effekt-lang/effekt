@@ -1,0 +1,17 @@
+import array
+import ref
+
+extern def isNull(p: C::Ptr) at {}: Bool = llvm """
+  %null = icmp eq ptr ${p}, null
+  %result = zext i1 %null to i64
+  %bool = insertvalue %Pos zeroinitializer, i64 %result, 0
+  ret %Pos %bool
+"""
+
+// `Array[C::Ptr]` and `Ref[C::Ptr]` are specialized to `ptr`
+def main() = {
+  val ptrs = array(2, C::Null())
+  println(isNull(ptrs.get(1)))
+  val r = ref(C::Null())
+  println(isNull(r.get))
+}

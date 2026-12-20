@@ -1,0 +1,20 @@
+import array
+import ref
+
+// `null` is a valid `C::Obj`: `effekt_share` and `effekt_erase` skip it
+extern def nullObj() at {}: C::Obj = llvm "ret %CObject null"
+
+extern def isNull(o: C::Obj) at {}: Bool = llvm """
+  %null = icmp eq %CObject ${o}, null
+  %result = zext i1 %null to i64
+  %bool = insertvalue %Pos zeroinitializer, i64 %result, 0
+  ret %Pos %bool
+"""
+
+// `Array[C::Obj]` and `Ref[C::Obj]` are specialized to `%CObject`, which is reference counted
+def main() = {
+  val objs = array(2, nullObj())
+  println(isNull(objs.get(1)))
+  val r = ref(nullObj())
+  println(isNull(r.get))
+}
