@@ -1,0 +1,16 @@
+effect tick(): Int
+
+def counting { program: () => Unit / tick }: Int = {
+  var n = 0
+  try program() with tick { n = n + 1; resume(n) }
+  n
+}
+
+def main() = {
+  // a boolean guard
+  println(counting { while (do tick() < 3) (); () })
+  // a pattern guard
+  println(counting { while (do tick() is n and n < 5) (); () })
+  // an `else` clause
+  println(counting { while (false) () else { val _ = do tick() }; () })
+}
