@@ -26,7 +26,6 @@
 ; C-visible managed objects point at the payload, not at the header.
 %CObject = type ptr
 
-
 ; A frame is the frame of an Effekt function, laid out by LLVM, with the return address into its
 ; function below it:
 ;
@@ -96,8 +95,6 @@ declare void @llvm.aarch64.effekt.set.stack(ptr)
 declare ptr @llvm.aarch64.effekt.get.sp()
 declare void @llvm.aarch64.effekt.set.sp(ptr)
 
-
-
 ; Positive data types consist of a (type-local) tag and a heap object
 %Pos = type {i64, %Object}
 
@@ -146,7 +143,6 @@ declare double @atan(double)
 declare double @tan(double)
 declare void @exit(i32 signext)
 declare void @llvm.assume(i1)
-
 
 ; Prompts
 
@@ -407,7 +403,6 @@ define %Pos @uniqueByteArray(%Pos %array) alwaysinline {
     ret %Pos %array
 }
 
-
 ; User-facing C-helpers for GC
 
 define noalias %CObject @effekt_alloc(%Eraser %eraser, i64 %size) {
@@ -442,7 +437,6 @@ define void @effekt_erase(%CObject %object) {
     done:
     ret void
 }
-
 
 ; Arena management
 
@@ -624,8 +618,6 @@ define { %Stack, %StackPointer } @effektGrowStack(%Stack %stack, %StackPointer %
     ret { %Stack, %StackPointer } %grown
 }
 
-
-
 ; Switching stacks
 ;
 ; An Effekt function prepares a switch with one of the functions below, then tail calls
@@ -638,77 +630,8 @@ define { %Stack, %StackPointer } @effektGrowStack(%Stack %stack, %StackPointer %
 ; underflow: switches to the stack below; the function it goes on with frees the previous one.
 ; shift: shiftPrepare gives the resumption up to the prompt and the stack below it.
 ; resume: resumePrepare puts the resumption on top of the current stack and gives its top stack.
-
-module asm ".globl _effekt_switch"
-module asm ".p2align 2"
-module asm "_effekt_switch:"
-module asm "  str x21, [x20, #8]"
-module asm "  mov x16, x20"
-module asm "  mov x20, x22"
-module asm "  ldr x21, [x22, #8]"
-module asm "  mov x22, x16"
-module asm "  br x23"
-
-; abort: effekt_abort_switch(stack, mark, left, function, ...) makes `stack` the current stack with
-; stack pointer `mark`, without saving the stack pointer of the stack it leaves, and goes on with
-; function(stack, mark, left, function, ...). `left` is the stack it leaves if `abort` erased it, else null:
-; the function frees it (see `abort`).
-module asm ".globl _effekt_abort_switch"
-module asm ".p2align 2"
-module asm "_effekt_abort_switch:"
-module asm "  mov x20, x22"
-module asm "  mov x21, x23"
-module asm "  br x25"
-
-; the return address at the bottom of a stack
-module asm ".p2align 2"
-module asm "  .quad _effekt_frame_bottom - _effekt_stack_bottom"
-module asm "  .quad _effekt_frame_bottom - _effekt_stack_bottom"
-module asm ".globl _effekt_stack_bottom"
-module asm "_effekt_stack_bottom:"
-module asm "  brk #1"
-
-; try: effekt_try(body, ...) pushes the return address `Leffekt_try_return`, the frame of an abortive
-; reset, and goes on with body(body, ...). The body returns through it, and so does an abort, which sets
-; the stack pointer to it after erasing the frames above it (see `abort`): it returns to after the call of
-; effekt_try. Its frame is empty. An abort replaces its return address by `effekt_try_stop`, which returns
-; the same way and whose eraser returns, so the erasing stops there. The caller's limit check leaves room
-; for its return address (see AArch64EffektFrames.cpp).
-module asm ".globl _effekt_try"
-module asm ".p2align 2"
-module asm "_effekt_try:"
-module asm "  adr x16, Leffekt_try_return"
-module asm "  str x16, [x21, #-8]!"
-module asm "  br x22"
-
-module asm ".p2align 3"
-module asm "  .quad _effekt_frame_try_share - Leffekt_try_return"
-module asm "  .quad _effekt_frame_try_erase - Leffekt_try_return"
-module asm "Leffekt_try_return:"
-module asm "  ldr x16, [x21], #8"
-module asm "  br x16"
-
-module asm ".p2align 2"
-module asm "_effekt_frame_try_share:"
-module asm "  ldr x1, [x0], #8"
-module asm "  ldur x2, [x1, #-16]"
-module asm "  add x1, x1, x2"
-module asm "  br x1"
-
-module asm ".p2align 2"
-module asm "_effekt_frame_try_erase:"
-module asm "  ldr x1, [x0], #8"
-module asm "  ldur x2, [x1, #-8]"
-module asm "  add x1, x1, x2"
-module asm "  br x1"
-
-module asm ".p2align 3"
-module asm "  .quad _effekt_frame_try_share - _effekt_try_stop"
-module asm "  .quad _effekt_frame_bottom - _effekt_try_stop"
-module asm ".globl _effekt_try_stop"
-module asm "_effekt_try_stop:"
-module asm "  ldr x16, [x21], #8"
-module asm "  br x16"
+;
+; effekt_switch and the other routines in assembly are in rts.S.
 
 declare effektcc %Return @effekt_switch()
 declare effektcc %Return @effekt_abort_switch()
@@ -947,7 +870,6 @@ define private %Stack @copyStack(%Stack %stack) alwaysinline {
 
     ret %Stack %newStack
 }
-
 
 define private %Resumption @uniqueStack(%Resumption %resumption) alwaysinline {
 
@@ -1272,23 +1194,6 @@ define private void @topLevelEraser(%Environment %environment) {
 @effekt_entry_memory = global [4096 x ptr] zeroinitializer
 @effekt_entry = global %StackValue { %ReferenceCount 0, %StackPointer getelementptr (i8, ptr @effekt_entry_memory, i64 32768), %Limit @effekt_entry_memory, %Prompt null, %Stack null }
 
-module asm ".globl _effekt_exit"
-module asm ".p2align 2"
-module asm "_effekt_exit:"
-module asm "  adrp x20, _effekt_entry@PAGE"
-module asm "  add x20, x20, _effekt_entry@PAGEOFF"
-module asm "  ldr x21, [x20, #8]"
-module asm "  ldr x16, [x21], #8"
-module asm "  br x16"
-
-; the return address at the bottom of a fresh stack entered from C
-module asm ".p2align 2"
-module asm "  .quad _effekt_frame_bottom - _effekt_stack_exit"
-module asm "  .quad _effekt_frame_bottom - _effekt_stack_exit"
-module asm ".globl _effekt_stack_exit"
-module asm "_effekt_stack_exit:"
-module asm "  b _effekt_finish"
-
 declare effektcc %Return @effekt_exit()
 @effekt_stack_exit = external global i8
 
@@ -1426,7 +1331,6 @@ define private effektcc %Return @enteredRun_Pos(%Stack %previous, ptr %self, %Ne
     %returned = musttail call effektcc %Return %functionPointer(%Object %object, %Pos %argument)
     ret %Return %returned
 }
-
 
 define ccc %Pos @coerceNegPos(%Neg %neg) {
     %arrayPointer = extractvalue %Neg %neg, 0

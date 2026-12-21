@@ -449,9 +449,10 @@ object LLVMRunner extends Runner[String] {
     val clang = clangCmd.getOrElse(missing("clang"))
 
     val clangMainFile = (C.config.libPath / ".." / "llvm" / "main.c").unixPath
+    val clangAsmFile = (C.config.libPath / ".." / "llvm" / "rts.S").unixPath
     val executableFile = basePath
 
-    var clangArgs = Seq(clang, llPath, clangMainFile, "-Wno-override-module", "-o", executableFile)
+    var clangArgs = Seq(clang, llPath, clangMainFile, clangAsmFile, "-Wno-override-module", "-o", executableFile)
       ++ C.config.clangTarget.toOption.map(t => s"--target=$t")
 
     if (C.config.native()) {
