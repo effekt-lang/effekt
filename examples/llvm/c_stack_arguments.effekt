@@ -1,0 +1,64 @@
+// A C function with arguments beyond the registers (11 integers, 9 doubles and an int, so 3 integers, a double and
+// the int on the stack), called from Effekt code: the caller passes them on the native stack.
+extern llvm """
+define i64 @c_stack_arguments(i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5, i64 %a6, i64 %a7, i64 %a8, i64 %a9, i64 %a10, i64 %a11, double %d1, double %d2, double %d3, double %d4, double %d5, double %d6, double %d7, double %d8, double %d9, i32 %w) noinline {
+  %m1 = mul i64 %a1, 1
+  %s1 = add i64 0, %m1
+  %m2 = mul i64 %a2, 2
+  %s2 = add i64 %s1, %m2
+  %m3 = mul i64 %a3, 3
+  %s3 = add i64 %s2, %m3
+  %m4 = mul i64 %a4, 4
+  %s4 = add i64 %s3, %m4
+  %m5 = mul i64 %a5, 5
+  %s5 = add i64 %s4, %m5
+  %m6 = mul i64 %a6, 6
+  %s6 = add i64 %s5, %m6
+  %m7 = mul i64 %a7, 7
+  %s7 = add i64 %s6, %m7
+  %m8 = mul i64 %a8, 8
+  %s8 = add i64 %s7, %m8
+  %m9 = mul i64 %a9, 9
+  %s9 = add i64 %s8, %m9
+  %m10 = mul i64 %a10, 10
+  %s10 = add i64 %s9, %m10
+  %m11 = mul i64 %a11, 11
+  %s11 = add i64 %s10, %m11
+  %fm1 = fmul double %d1, 1.0
+  %fs1 = fadd double 0.0, %fm1
+  %fm2 = fmul double %d2, 2.0
+  %fs2 = fadd double %fs1, %fm2
+  %fm3 = fmul double %d3, 3.0
+  %fs3 = fadd double %fs2, %fm3
+  %fm4 = fmul double %d4, 4.0
+  %fs4 = fadd double %fs3, %fm4
+  %fm5 = fmul double %d5, 5.0
+  %fs5 = fadd double %fs4, %fm5
+  %fm6 = fmul double %d6, 6.0
+  %fs6 = fadd double %fs5, %fm6
+  %fm7 = fmul double %d7, 7.0
+  %fs7 = fadd double %fs6, %fm7
+  %fm8 = fmul double %d8, 8.0
+  %fs8 = fadd double %fs7, %fm8
+  %fm9 = fmul double %d9, 9.0
+  %fs9 = fadd double %fs8, %fm9
+  %fi = fptosi double %fs9 to i64
+  %wi = sext i32 %w to i64
+  %ww = mul i64 %wi, 1000
+  %t1 = add i64 %s11, %fi
+  %t2 = add i64 %t1, %ww
+  ret i64 %t2
+}
+"""
+
+extern def stackArguments(a1: Int, a2: Int, a3: Int, a4: Int, a5: Int, a6: Int, a7: Int, a8: Int, a9: Int, a10: Int, a11: Int, d1: Double, d2: Double, d3: Double, d4: Double, d5: Double, d6: Double, d7: Double, d8: Double, d9: Double): Int = llvm """
+  %r = call i64 @c_stack_arguments(%Int ${a1}, %Int ${a2}, %Int ${a3}, %Int ${a4}, %Int ${a5}, %Int ${a6}, %Int ${a7}, %Int ${a8}, %Int ${a9}, %Int ${a10}, %Int ${a11}, %Double ${d1}, %Double ${d2}, %Double ${d3}, %Double ${d4}, %Double ${d5}, %Double ${d6}, %Double ${d7}, %Double ${d8}, %Double ${d9}, i32 7)
+  ret %Int %r
+"""
+
+def main() = {
+  println(stackArguments(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5))
+  // again with values only known at run time, and something live across the call
+  val k = stackArguments(11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 8.5, 7.5, 6.5, 5.5, 4.5, 3.5, 2.5, 1.5, 0.5)
+  println(k + stackArguments(k, 0, 0, 0, 0, 0, 0, 0, 0, 0, k, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0))
+}
