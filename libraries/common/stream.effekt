@@ -471,16 +471,15 @@ def product[R] { stream: () => R / emit[Int] }: (R, Int) = {
 }
 
 def source[A, R] { stream: () => Unit / emit[A] } { driver: () => R / next[A] }: R = {
-  val EOS = box { None() }
-  var next = EOS
+  var next = box { None() }
   next = box {
     try {
       stream()
-      next = EOS
+      next = box { None() }
       None()
     } with emit[A] { (v) =>
       // `next` lets go of the continuation before resuming it, so that resuming does not copy it
-      next = box { next = EOS; resume(()) }
+      next = box { next = box { None() }; resume(()) }
       Some(v)
     }
   }
