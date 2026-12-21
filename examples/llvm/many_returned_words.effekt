@@ -1,0 +1,21 @@
+import map
+
+// Deleting from a map returns a key, a value and a tree; a value with many fields takes more
+// words than are returned in registers.
+record Window(id: Int, x: Int, y: Int, w: Int, a: Double, b: Double, c: Double, d: Double,
+  title: String, e: Double, f: Double, g: Double, h: Double, z: Int, s: Double, t: Double, n: Int,
+  label: String, tag: String, note: String)
+
+def window(i: Int): Window =
+  Window(i, i + 1, i + 2, i + 3, i.toDouble, 0.5, 1.5, 2.5, "w" ++ i.show, 3.5, 4.5, 5.5, 6.5, i * 2,
+    7.5, 8.5, i * 3, "l" ++ i.show, "t" ++ i.show, "n" ++ i.show)
+
+def describe(w: Window): String =
+  w.title ++ " " ++ show(w.id + w.x + w.y + w.w + w.z + w.n) ++ " " ++ show(w.a + w.b + w.c + w.d + w.e + w.f + w.g + w.h + w.s + w.t) ++ " " ++ w.label ++ w.tag ++ w.note
+
+def main() = {
+  var windows: Map[Int, Window] = map::empty(box compareInt)
+  each(0, 12) { i => windows = windows.put(i, window(i)) }
+  each(0, 12) { i => if (mod(i, 3) == 0) windows = windows.delete(i) }
+  windows.foreach { (k, w) => println(k.show ++ ": " ++ w.describe) }
+}

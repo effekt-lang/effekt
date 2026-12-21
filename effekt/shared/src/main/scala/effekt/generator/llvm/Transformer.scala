@@ -251,7 +251,8 @@ object Transformer {
         val returned = callNatively(rest, Nil, List((slot, init.tpe)))
 
         // Knowing what `rest` returns, the frame keeps only those words live while it erases the variable.
-        // A variable in a region does not know it, so it keeps every word of `%Return`.
+        // A variable in a region does not know it, so it keeps every word of `%Return` and `@effekt_arguments`;
+        // so do values that do not fit into `%Return`.
         val passed = returnTypes.map { types => types.map { t => machine.Variable(freshName("passed"), t) } }
           .filter(returnedInRegisters)
         passed.foreach { values => unpackReturned(values, returned) }
@@ -297,7 +298,6 @@ object Transformer {
       case machine.PushFrame(frame, rest) =>
         val frameEnvironment = freeVariables(frame).toList
         emit(Comment(s"call, ${frameEnvironment.length} free variables live across it"))
-        if (!returnedInRegisters(frame.parameters)) notYet(s"returning more than $returnedWordCount words (${frame.parameters.map(_.tpe).mkString(", ")})")
         val returned = callNatively(rest, frameEnvironment, Nil)
         unpackReturned(frame.parameters, returned)
         transform(frame.body)
@@ -316,7 +316,6 @@ object Transformer {
       case machine.Reset(prompt, frame, true, rest) =>
         emit(Comment(s"reset abortive ${prompt.name}"))
         val frameEnvironment = freeVariables(frame).toList
-        if (!returnedInRegisters(frame.parameters)) notYet(s"returning more than $returnedWordCount words (${frame.parameters.map(_.tpe).mkString(", ")})")
         val environment = (freeVariables(rest) - prompt).toList
         val bodyName = freshName("abortiveBody")
         defineLabel(bodyName, unused(1) ++: registerParameters(1, environment)) {
@@ -334,7 +333,6 @@ object Transformer {
       case machine.Reset(prompt, frame, false, rest) =>
         emit(Comment(s"reset ${prompt.name}"))
         val frameEnvironment = freeVariables(frame).toList
-        if (!returnedInRegisters(frame.parameters)) notYet(s"returning more than $returnedWordCount words (${frame.parameters.map(_.tpe).mkString(", ")})")
         val passed = (frameEnvironment ++ freeVariables(rest).toList).distinct.filterNot(_ == prompt)
 
         // the return clause, on the stack below, which frees the stack of the reset
@@ -793,10 +791,18 @@ object Transformer {
     emit(function)
   }
 
-  /** What returning these values returns: the words of `%Return` they need, the others poison. */
+  /**
+   * What returning these values returns: the words of `%Return` they need, the others poison. Values that
+   * do not fit are stored in `@effekt_arguments`, where `unpackReturned` loads them right after the call.
+   */
   def returnValues(values: machine.Environment)(using ModuleContext, FunctionContext, BlockContext): Operand = {
-    if (!returnedInRegisters(values)) notYet(s"returning more than $returnedWordCount words (${values.map(_.tpe).mkString(", ")})")
-    val words = returnedWords(values.flatMap(packValue), values.flatMap { v => parts(v.tpe).get })
+    val (inRegisters, beyond) = splitReturned(values)
+    if (environmentSize(beyond) > argumentsAreaSize) notYet(s"returns beyond the registers taking more than $argumentsAreaSize bytes")
+    if (beyond.nonEmpty) {
+      emit(Comment(s"${beyond.length} values returned beyond the registers"))
+      storeEnvironmentAt(argumentsArea, beyond, Arguments)
+    }
+    val words = returnedWords(inRegisters.flatMap(packValue), inRegisters.flatMap { v => parts(v.tpe).get })
     words.foldLeft[Operand](ConstantPoison(returnedType)) { case (aggregate, (slot, word)) =>
       val next = LocalReference(returnedType, freshName("returned"))
       emit(InsertValue(next.name, aggregate, word, slot))
@@ -821,6 +827,16 @@ object Transformer {
     case machine.Type.CTpe(machine.CType.Ptr | machine.CType.Obj) => Some(List(PointerType()))
     case machine.Type.CTpe(machine.CType.Integer(_, _) | machine.CType.Double | machine.CType.Float) => Some(List(IntegerType64()))
     case machine.Type.CTpe(machine.CType.Void) => None
+  }
+
+  /** The values returned in the words of `%Return`, in order while they fit, and the others. */
+  def splitReturned(values: machine.Environment): (machine.Environment, machine.Environment) = {
+    var words = 0
+    values.partition { value =>
+      val fits = words + parts(value.tpe).get.size <= returnedWordCount
+      if (fits) words += parts(value.tpe).get.size
+      fits
+    }
   }
 
   def returnedInRegisters(values: machine.Environment): Boolean =
@@ -890,7 +906,12 @@ object Transformer {
   }
 
   /** Binds the parameters to what a native call returned. */
-  def unpackReturned(parameters: machine.Environment, returned: Operand)(using ModuleContext, FunctionContext, BlockContext): Unit = {
+  def unpackReturned(values: machine.Environment, returned: Operand)(using ModuleContext, FunctionContext, BlockContext): Unit = {
+    val (parameters, beyond) = splitReturned(values)
+    if (beyond.nonEmpty) {
+      emit(Comment(s"${beyond.length} values returned beyond the registers"))
+      loadEnvironmentAt(argumentsArea, beyond, Arguments)
+    }
     val kinds = parameters.flatMap { p => parts(p.tpe).get }
     val words = slots(kinds).zip(kinds).map { (slot, kind) =>
       val word = LocalReference(wordType(slot), freshName("word"))
