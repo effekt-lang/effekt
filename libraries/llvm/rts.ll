@@ -128,6 +128,7 @@ declare noalias noundef ptr @calloc(i64 noundef zeroext, i64 noundef zeroext)
 declare ptr @memcpy(ptr, ptr, i64 zeroext)
 declare i64 @llvm.ctlz.i64 (i64 , i1)
 declare i64 @llvm.cttz.i64 (i64 , i1)
+declare i64 @llvm.umax.i64 (i64, i64)
 declare i64 @llvm.fshr.i64(i64, i64, i64)
 declare double @llvm.sqrt.f64(double)
 declare double @llvm.round.f64(double)
@@ -155,52 +156,55 @@ define private %Prompt @currentPrompt(%Stack %stack, %StackPointer %stackPointer
 }
 
 define private noalias %Prompt @freshPrompt() {
-    %promptSize = ptrtoint ptr getelementptr (%PromptValue, ptr null, i64 1) to i64
-    %prompt = call %Prompt @malloc(i64 %promptSize)
+    %prompt = call %Prompt @acquireSlot(i64 6) ; a 64-byte slot
     store %PromptValue zeroinitializer, %Prompt %prompt, !alias.scope !13, !noalias !23
     ret %Prompt %prompt
 }
 
 ; Garbage collection
 ;
-; Objects whose fields take at most 48 bytes live in 64-byte slots, taken from an arena that main.c maps
-; (with a guard page after it) and stores the start of in @effekt_slot_bump. A slot goes onto the free list
-; when its object dies (its eraser erases the fields first) or when its fields were moved out (a consumer of
-; a unique object), and is taken from there before the arena's unused rest. Larger objects, and those
-; allocated from C (effekt_alloc), are allocated with malloc.
+; Objects, stacks and prompts live in slots of 64 and 128 bytes and of 512 bytes times a power of four (2K, 8K, ...),
+; taken from one arena that main.c maps (with a guard page after it) and stores the start of in @effekt_slot_bump.
+; A slot's class is log_2 of its size, and each class has a free list in @effekt_slot_free. A slot goes onto its
+; free list when what it holds dies (an object's eraser erases its fields first) or when an object's fields were
+; moved out (a consumer of a unique object), and is taken from there before the arena's unused rest. Objects
+; allocated from C (effekt_alloc) use malloc.
 
 @effekt_slot_bump = external global ptr
-@effekt_slot_free = private global ptr null
+@effekt_slot_free = private global [64 x ptr] zeroinitializer
 
-define private noalias ptr @acquireSlot() {
+define private noalias ptr @acquireSlot(i64 %class) alwaysinline {
 entry:
-    %free = load ptr, ptr @effekt_slot_free
+    %list = getelementptr [64 x ptr], ptr @effekt_slot_free, i64 0, i64 %class
+    %free = load ptr, ptr %list
     %hasFree = icmp ne ptr %free, null
     br i1 %hasFree, label %reuseFree, label %bump
 
 reuseFree:
     %freeNext = load ptr, ptr %free
-    store ptr %freeNext, ptr @effekt_slot_free
+    store ptr %freeNext, ptr %list
     ret ptr %free
 
 bump:
     %fresh = load ptr, ptr @effekt_slot_bump
-    %nextBump = getelementptr i8, ptr %fresh, i64 64
+    %size = shl i64 1, %class
+    %nextBump = getelementptr i8, ptr %fresh, i64 %size
     store ptr %nextBump, ptr @effekt_slot_bump
     ret ptr %fresh
 }
 
-; A slot whose object died or whose fields were moved out
-define void @releaseSlot(%Object %object) alwaysinline {
-    %head = load ptr, ptr @effekt_slot_free
-    store ptr %head, ptr %object
-    store ptr %object, ptr @effekt_slot_free
+; A slot of the given class whose contents died or were moved out
+define void @releaseSlot(ptr %slot, i64 %class) alwaysinline {
+    %list = getelementptr [64 x ptr], ptr @effekt_slot_free, i64 0, i64 %class
+    %head = load ptr, ptr %list
+    store ptr %head, ptr %slot
+    store ptr %slot, ptr %list
     ret void
 }
 
-; An object whose fields take at most 48 bytes, in a slot
-define private noalias %Object @newSlotObject(%Eraser %eraser) alwaysinline {
-    %object = call ptr @acquireSlot()
+; An object in a slot of the given class, which the generator chooses: the smallest that holds its header and fields
+define private noalias %Object @newSlotObject(%Eraser %eraser, i64 %class) alwaysinline {
+    %object = call ptr @acquireSlot(i64 %class)
     call void @initializeObject(%Object %object, %Eraser %eraser)
     ret %Object %object
 }
@@ -492,7 +496,7 @@ realloc:
 
     %size = sub i64 %intEnd, %intStackPointer
     %nextSize = add i64 %size, %n
-    %newSize = call i64 @nextPowerOfTwo(i64 %nextSize)
+    %newSize = call i64 @grownStackCapacity(i64 %nextSize)
 
     %newStack = call preserve_mostcc ptr @growStack(%Stack %stack, i64 %size, i64 %newSize)
     %newEnd = getelementptr %StackValue, %Stack %newStack, i64 1
@@ -509,70 +513,30 @@ realloc:
     ret {%Stack, %StackPointer} %newStackAndPointer
 }
 
-define private i64 @nextPowerOfTwo(i64 %x) {
-    %leadingZeros = call i64 @llvm.ctlz.i64(i64 %x, i1 false)
-    %numBits = sub i64 64, %leadingZeros
-    %result = shl i64 1, %numBits
-    ret i64 %result
-}
-
-; Small stack allocator
+; Stack allocator
 ;
-; A stack is small if its capacity (from its limit to the end of its StackValue) is at most 64kB. Free
-; small stacks are kept for reuse in one list per capacity, linked through their first word, and are
-; never returned to the system allocator. Large stacks use the system allocator.
+; A stack lives in a slot of 512 bytes times a power of four; its capacity (from its limit to the end of its
+; StackValue) is the slot's size.
 
-; Indexed by log_2(capacity): only 2^7 (a fresh stack) up to 2^16 (the largest small stack) are used,
-; keeping entries 0 to 6 empty (cheaper than subtracting 7 every time).
-@freeSmallStacks = private global [17 x ptr] zeroinitializer
-
-define private i1 @isSmallStack(i64 %capacity) alwaysinline {
-    %isSmall = icmp ule i64 %capacity, 65536 ; 2^16, the last entry of @freeSmallStacks
-    ret i1 %isSmall
-}
-
-define private ptr @freeSmallStackList(i64 %capacity) alwaysinline {
-    ; log_2(capacity) via trailing zeros: 7 for a fresh stack, and at most 16
-    %class = call i64 @llvm.cttz.i64(i64 %capacity, i1 true)
-    %list = getelementptr [17 x ptr], ptr @freeSmallStacks, i64 0, i64 %class
-    ret ptr %list
+; The capacity of a stack whose used part grows to more than %size bytes
+define private i64 @grownStackCapacity(i64 %size) alwaysinline {
+    %leadingZeros = call i64 @llvm.ctlz.i64(i64 %size, i1 false)
+    %bits = sub i64 64, %leadingZeros ; 2^bits > size
+    %odd = or i64 %bits, 1
+    %class = call i64 @llvm.umax.i64(i64 %odd, i64 9)
+    %capacity = shl i64 1, %class
+    ret i64 %capacity
 }
 
 define private ptr @acquireStack(i64 %capacity) alwaysinline {
-entry:
-    %isSmall = call i1 @isSmallStack(i64 %capacity)
-    br i1 %isSmall, label %small, label %allocate
-
-small:
-    %list = call ptr @freeSmallStackList(i64 %capacity)
-    %head = load ptr, ptr %list
-    %isEmpty = icmp eq ptr %head, null
-    br i1 %isEmpty, label %allocate, label %reuse
-
-reuse:
-    %next = load ptr, ptr %head
-    store ptr %next, ptr %list
-    ret ptr %head
-
-allocate:
-    %stack = call noalias ptr @malloc(i64 %capacity)
+    %class = call i64 @llvm.cttz.i64(i64 %capacity, i1 true)
+    %stack = call ptr @acquireSlot(i64 %class)
     ret ptr %stack
 }
 
-define private void @releaseStack(%Stack %stack, i64 %capacity) alwaysinline {
-entry:
-    %isSmall = call i1 @isSmallStack(i64 %capacity)
-    br i1 %isSmall, label %small, label %large
-
-small:
-    %list = call ptr @freeSmallStackList(i64 %capacity)
-    %head = load ptr, ptr %list
-    store ptr %head, ptr %stack
-    store ptr %stack, ptr %list
-    ret void
-
-large:
-    call void @free(ptr %stack)
+define private void @releaseStack(ptr %allocation, i64 %capacity) alwaysinline {
+    %class = call i64 @llvm.cttz.i64(i64 %capacity, i1 true)
+    call void @releaseSlot(ptr %allocation, i64 %class)
     ret void
 }
 
@@ -777,7 +741,7 @@ define private %Stack @freshStack(%Stack %rest) {
 
     %prompt = call %Prompt @freshPrompt()
 
-    %size = shl i64 1, 7 ; the smallest stack capacity, the first used entry of @freeSmallStacks
+    %size = shl i64 1, 9 ; the smallest stack capacity: a 512-byte slot
     %limit = call ptr @acquireStack(i64 %size)
     %stack = call %Stack @stackAt(ptr %limit, i64 %size)
     ; the bottom of the stack: the return address `effekt_stack_bottom`
@@ -891,7 +855,7 @@ decrement:
     ret void
 
 free:
-    call void @free(%Prompt %prompt)
+    call void @releaseSlot(ptr %prompt, i64 6)
     ret void
 }
 

@@ -19,7 +19,7 @@
 
 extern void effektMain();
 
-// The arena of 64-byte object slots (see rts.ll). Its size is EFFEKT_SLOT_ARENA bytes, a number with an
+// The arena of slots for objects, stacks and prompts (see rts.ll). Its size is EFFEKT_SLOT_ARENA bytes, a number with an
 // optional suffix K, M or G (default 64G). Mapping it only reserves addresses: memory is used for the pages
 // that slots are taken from. A page that may not be accessed follows it, so that a program that runs out of
 // slots faults at the first slot beyond the arena; the handler below reports that and exits.
@@ -68,14 +68,14 @@ static void initialize_slots(void) {
 #endif
     char* arena = mmap(NULL, size + page, PROT_READ | PROT_WRITE, flags, -1, 0);
     if (arena == MAP_FAILED || mprotect(arena + size, page, PROT_NONE) != 0) {
-        perror("effekt: mapping the object arena");
+        perror("effekt: mapping the slot arena");
         exit(1);
     }
     effekt_slot_bump = arena;
     slot_guard = arena + size;
     slot_guard_size = page;
     int length = snprintf(slot_full_message, sizeof slot_full_message,
-        "effekt: the object arena is full (%zu MiB); set EFFEKT_SLOT_ARENA to a larger size, such as 128G\n", size >> 20);
+        "effekt: the slot arena is full (%zu MiB); set EFFEKT_SLOT_ARENA to a larger size, such as 128G\n", size >> 20);
     slot_full_message_length = length < (int)sizeof slot_full_message ? (size_t)length : sizeof slot_full_message - 1;
     struct sigaction action = { 0 };
     action.sa_sigaction = slot_fault;

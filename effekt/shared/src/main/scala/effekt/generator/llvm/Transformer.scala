@@ -980,7 +980,7 @@ object Transformer {
         val uniqueLabel = freshName("unique")
         {
           implicit val BC = BlockContext()
-          emit(Call("_", Ccc(), VoidType(), if (inSlot(environment)) releaseSlot else free, List(`object`)))
+          releaseObject(`object`, environment)
           droppedValues.foreach(eraseValue)
           emit(BasicBlock(uniqueLabel, BC.instructions, RetVoid()))
         }
@@ -1019,7 +1019,7 @@ object Transformer {
         emit(Call(environment.name, Ccc(), environmentType, objectEnvironment, List(LocalReference(objectType, "object"))));
         // TODO avoid unnecessary loads
         loadEnvironmentAt(environment, freshEnvironment, Object);
-        emit(Call("_", Ccc(), VoidType(), if (inSlot(freshEnvironment)) releaseSlot else free, List(LocalReference(objectType, "object"))));
+        releaseObject(LocalReference(objectType, "object"), freshEnvironment)
         // the last field that holds an object is erased by a guaranteed tail call (see erasePositive in rts.ll)
         val last = freshEnvironment.findLast { value => value.tpe == machine.Positive() || value.tpe == machine.Negative() }
         eraseValues(freshEnvironment, last.toSet)
@@ -1045,11 +1045,9 @@ object Transformer {
     } else {
       val objectReference = LocalReference(objectType, freshName(role));
       val environmentReference = LocalReference(environmentType, freshName("environment"));
-      val size = ConstantInt(environmentSize(environment));
       val eraser = getEraser(environment)
 
-      if (inSlot(environment)) emit(Call(objectReference.name, Ccc(), objectType, newSlotObject, List(eraser)))
-      else emit(Call(objectReference.name, Ccc(), objectType, newObject, List(eraser, size)));
+      emit(Call(objectReference.name, Ccc(), objectType, newSlotObject, List(eraser, ConstantInt(slotClass(environment)))))
       emit(Call(environmentReference.name, Ccc(), environmentType, objectEnvironment, List(objectReference)));
       storeEnvironment(environmentReference, environment, Object);
       objectReference
@@ -1189,7 +1187,6 @@ object Transformer {
   }
 
 
-  val newObject = ConstantGlobal("newObject");
   val newSlotObject = ConstantGlobal("newSlotObject");
   val objectEnvironment = ConstantGlobal("objectEnvironment");
 
@@ -1203,11 +1200,20 @@ object Transformer {
   val eraseNegative = ConstantGlobal("eraseNegative");
   val eraseResumption = ConstantGlobal("eraseResumption");
 
-  val free = ConstantGlobal("free")
   val releaseSlot = ConstantGlobal("releaseSlot")
 
-  /** Whether an object with these fields lives in a 64-byte slot (see newSlotObject in rts.ll) */
-  def inSlot(environment: machine.Environment): Boolean = environmentSize(environment) <= 48
+  /**
+   * The class of the slot that an object with these fields lives in (log_2 of the slot's size, see acquireSlot in rts.ll):
+   * the smallest of 64, 128, 512, 2K, ... bytes that holds the 16-byte header and the fields.
+   */
+  def slotClass(environment: machine.Environment): Int = {
+    val size = 16 + environmentSize(environment)
+    if (size <= 64) 6 else if (size <= 128) 7 else (64 - java.lang.Long.numberOfLeadingZeros(size - 1) | 1) max 9
+  }
+
+  /** Gives back the slot of an object with these fields, whose fields were erased or moved out */
+  def releaseObject(`object`: Operand, environment: machine.Environment)(using BlockContext): Unit =
+    emit(Call("_", Ccc(), VoidType(), releaseSlot, List(`object`, ConstantInt(slotClass(environment)))))
 
   val hole = ConstantGlobal("hole");
   val unmatchedTag = ConstantGlobal("unmatched_tag");
