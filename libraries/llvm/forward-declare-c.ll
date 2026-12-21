@@ -32,7 +32,7 @@ declare %Pos @c_bytearray_show_Byte(i8 zeroext)
 declare %Pos @c_bytearray_show_Double(double)
 
 declare %Pos @c_bytearray_concatenate(%Pos, %Pos)
-declare %Pos @c_bytearray_equal(%Pos, %Pos)
+declare %Bool @c_bytearray_equal(%Pos, %Pos)
 declare %Int @c_bytearray_compare(%Pos, %Pos)
 
 declare %Pos @c_bytearray_substring(%Pos, i64 zeroext, i64 zeroext)

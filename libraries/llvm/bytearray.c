@@ -204,19 +204,19 @@ struct Pos c_bytearray_concatenate(const struct Pos left, const struct Pos right
 }
 
 // TODO do this in Effekt
-struct Pos c_bytearray_equal(const struct Pos left, const struct Pos right) {
+bool c_bytearray_equal(const struct Pos left, const struct Pos right) {
     uint64_t left_size = left.tag;
     uint64_t right_size = right.tag;
     if (left_size != right_size) {
         erasePositive(left);
         erasePositive(right);
-        return BooleanFalse;
+        return false;
     }
 
     int cmp = memcmp(c_bytearray_data(left), c_bytearray_data(right), left_size);
     erasePositive(left);
     erasePositive(right);
-    return (cmp == 0 ? BooleanTrue : BooleanFalse);
+    return cmp == 0;
 }
 
 Int c_bytearray_compare(const struct Pos left, const struct Pos right) {

@@ -172,6 +172,7 @@ object ReferenceCounting {
 
     case LiteralInt(name, value, rest) => LiteralInt(name, value, transform(rest))
     case LiteralByte(name, value, rest) => LiteralByte(name, value, transform(rest))
+    case LiteralBool(name, value, rest) => LiteralBool(name, value, transform(rest))
     case LiteralDouble(name, value, rest) => LiteralDouble(name, value, transform(rest))
     case LiteralUTF8String(name, utf8, rest) => LiteralUTF8String(name, utf8, eraseUnused(List(name), transform(rest)))
 

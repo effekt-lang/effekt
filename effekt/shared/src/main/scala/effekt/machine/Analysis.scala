@@ -58,6 +58,8 @@ private def free(statement: Statement, rc: Boolean): ListSet[Variable] =
       free(rest, rc) - name
     case LiteralDouble(name, value, rest) =>
       free(rest, rc) - name
+    case LiteralBool(name, value, rest) =>
+      free(rest, rc) - name
     case LiteralUTF8String(name, utf8, rest) =>
       free(rest, rc) - name
     case ForeignCall(name, builtin, arguments, rest) =>

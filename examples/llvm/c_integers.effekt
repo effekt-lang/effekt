@@ -12,4 +12,6 @@ def main() = {
   println(C::toInt(ref(C::UInt16(65535)).get))
   println(C::toInt(ref(C::Int32(-2147483648)).get))
   println(C::toInt(ref(C::UInt32(4294967295)).get))
+  println(C::toBool(ref(C::Bool(true)).get))
+  println(C::toBool(ref(C::Bool(false)).get))
 }

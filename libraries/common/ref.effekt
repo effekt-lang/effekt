@@ -25,6 +25,7 @@ define void @"ref_erase.%Pos"(%Pos %ref) {
 @"ref_erase.i32" = alias void (%Pos), ptr @freeObject
 @"ref_erase.i16" = alias void (%Pos), ptr @freeObject
 @"ref_erase.i8" = alias void (%Pos), ptr @freeObject
+@"ref_erase.i1" = alias void (%Pos), ptr @freeObject
 @"ref_erase.double" = alias void (%Pos), ptr @freeObject
 """
 

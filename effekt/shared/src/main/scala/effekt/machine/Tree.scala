@@ -214,6 +214,11 @@ enum Statement {
   case LiteralDouble(name: Variable, value: Double, rest: Statement)
 
   /**
+   * let x = true; s
+   */
+  case LiteralBool(name: Variable, value: Boolean, rest: Statement)
+
+  /**
    * let x = "hello"; s
    */
   case LiteralUTF8String(name: Variable, utf8: Array[Byte], rest: Statement)
@@ -274,6 +279,7 @@ enum Type {
   case Stack()
   case Int()
   case Byte()
+  case Bool()
   case Double()
   case Reference(tpe: Type)
   case CTpe(tpe: CType)
