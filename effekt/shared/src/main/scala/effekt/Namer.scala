@@ -754,8 +754,8 @@ object Namer extends Phase[Parsed, NameResolved] {
 
   def resolve(m: source.MatchClause)(using Context): Unit = Context.focusing(m) {
     case source.MatchClause(pattern, guards, body, _) =>
-      val ps = resolve(pattern)
       Context scoped {
+        val ps = resolve(pattern)
         // variables bound by patterns are available in the guards.
         ps.foreach { Context.bind }
         guards.foreach { resolve }
@@ -784,7 +784,7 @@ object Namer extends Phase[Parsed, NameResolved] {
   /**
    * Resolve pattern matching
    *
-   * Returns the value params it binds
+   * Returns the value params it binds, type params are directly defined in the current scope
    */
   def resolve(p: source.MatchPattern)(using Context): List[ValueParam] = p match {
     case source.IgnorePattern(_)     => Nil
@@ -793,13 +793,14 @@ object Namer extends Phase[Parsed, NameResolved] {
       val p = ValueParam(Name(id), None, isImplicit = false, decl = id)
       Context.assignSymbol(id, p)
       List(p)
-    case source.TagPattern(id, patterns, _) =>
+    case source.TagPattern(id, tparams, patterns, _) =>
       Context.resolveTerm(id) match {
         case symbol: Constructor => ()
         case _ => Context.at(id) {
           Context.error("Can only pattern match on constructors of data types.")
         }
       }
+      tparams.foreach { resolve }
       patterns.flatMap { resolve }
     case source.MultiPattern(patterns, _) =>
       patterns.flatMap { resolve }

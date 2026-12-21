@@ -1,0 +1,6 @@
+def f(l: List[Int]) = l match {
+  case Cons[A](x, xs) => ()
+  case Nil() => ()
+}
+
+def main() = f([1, 2, 3])

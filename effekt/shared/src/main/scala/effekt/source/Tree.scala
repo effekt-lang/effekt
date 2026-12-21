@@ -692,8 +692,12 @@ enum MatchPattern extends Tree {
    * Pattern matching on a constructor
    *
    *   case Cons(a, as) => ...
+   *
+   * Existential type parameters of the constructor have to be bound explicitly
+   *
+   *   case Wrap[A](a) => ...
    */
-  case TagPattern(id: IdRef, patterns: List[MatchPattern], span: Span) extends MatchPattern, Reference
+  case TagPattern(id: IdRef, tparams: List[Id], patterns: List[MatchPattern], span: Span) extends MatchPattern, Reference
 
   /**
    * A wildcard pattern ignoring the matched value
