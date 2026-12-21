@@ -325,12 +325,11 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
     // [[ while(cond) { body } ]] =
     //   def loop$13() = if ([[cond]]) { [[ body ]]; loop$13() } else { return () }
     //   loop$13()
-    case source.While(guards, body, default, _) =>
+    case loop @ source.While(guards, body, default, _) =>
       val loopName = TmpBlock("while")
       val loopType = core.BlockType.Function(Nil, Nil, Nil, Nil, List(core.Type.TUnit))
 
-      // TODO double check: probably we are forgetting the capture of the guards!
-      val loopCapt = transform(Context.inferredCapture(body))
+      val loopCapt = transform(Context.inferredCapture(loop))
       val loopCall = Stmt.App(core.BlockVar(loopName, loopType, loopCapt), Nil, Nil, Nil)
 
       val thenBranch = Stmt.Val(List(TmpValue("while_thn")),
