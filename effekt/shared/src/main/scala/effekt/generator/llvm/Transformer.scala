@@ -409,7 +409,10 @@ object Transformer {
 
         val temporaryName = freshName(bind + "_tmp")
         emit(InsertValue(temporaryName, ConstantAggregateZero(positiveType), ConstantInt(utf8.size), 0))
-        emit(InsertValue(bind, LocalReference(positiveType, temporaryName), ConstantGlobal(s"$bind.lit"), 1))
+        // FIXME: This is a workaround to a LLVM bug that is fixed in LLVM version >= 24 
+        val laundered = LocalReference(PointerType(), freshName(bind + "_laundered"))
+        emit(Call(laundered.name, Ccc(), PointerType(), launder, List(ConstantGlobal(s"$bind.lit"))))
+        emit(InsertValue(bind, LocalReference(positiveType, temporaryName), laundered, 1))
         shareValue(v)
 
         eraseValues(List(v), freeVariables(rest));
@@ -954,6 +957,7 @@ object Transformer {
   val hole = ConstantGlobal("hole");
   val unmatchedTag = ConstantGlobal("unmatched_tag");
   val assume = ConstantGlobal("llvm.assume");
+  val launder = ConstantGlobal("llvm.launder.invariant.group");
 
   val newReference = ConstantGlobal("newReference")
   val getVarPointer = ConstantGlobal("getVarPointer")
