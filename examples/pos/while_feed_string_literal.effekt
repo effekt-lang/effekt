@@ -1,0 +1,7 @@
+def main() = {
+  boundary {
+    with feed("hhhhhh*/mmmm");
+    while (do next() != '*') ()
+    println(do next())
+  }
+}
