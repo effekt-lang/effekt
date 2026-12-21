@@ -73,20 +73,23 @@ object Transformer {
           val result = transform(returnType)
           val bodyName = s"${functionName}_body"
           val bodyType = StructureType(List(IntegerType1(), result), packed = false)
-          val arguments = transformedParameters.map { case Parameter(tpe, name, _) => s"${PrettyPrinter.show(tpe)} %$name" }
-          val values = returnedWordsText(returnType, "%value")
           emit(VerbatimFunction(Ccc(), bodyType, bodyName, Parameter(stackType, "stack") :: transformedParameters, transform(body)))
-          emit(VerbatimFunction(Effektcc(), returnedType, functionName, transformedParameters,
-            s"""%stack = call %Stack @handOverStack()
-            |    %result = call ccc ${PrettyPrinter.show(bodyType)} @$bodyName(${("%Stack %stack" :: arguments).mkString(", ")})
-            |    %now = extractvalue ${PrettyPrinter.show(bodyType)} %result, 0
-            |    br i1 %now, label %return, label %leave
-            |  return:
-            |    %value = extractvalue ${PrettyPrinter.show(bodyType)} %result, 1
-            |    $values
-            |  leave:
-            |    %left = musttail call effektcc %Return @effekt_exit()
-            |    ret %Return %left""".stripMargin))
+          // not inlined and without the target's attributes (see `show(definitions)` in PrettyPrinter)
+          defineLabel(functionName, Parameters(transformedParameters, Nil), noinline = true, targetAttributes = false) {
+            val stack = LocalReference(stackType, freshName("stack"))
+            emit(Call(stack.name, Ccc(), stackType, handOverStack, Nil))
+            val result = LocalReference(bodyType, freshName("result"))
+            emit(Call(result.name, Ccc(), bodyType, ConstantGlobal(bodyName), stack :: parameters.map(transform)))
+            val now = LocalReference(IntegerType1(), freshName("now"))
+            emit(ExtractValue(now.name, result, 0))
+            val returnLabel = block {
+              val value = machine.Variable(freshName("value"), returnType)
+              emit(ExtractValue(value.name, result, 1))
+              Ret(returnValues(List(value)))
+            }
+            val leaveLabel = block { tailCall(effektExit, Nil) }
+            CondBr(now, returnLabel, leaveLabel)
+          }
         } else {
           emit(VerbatimFunction(Ccc(), transform(returnType), functionName, transformedParameters, transform(body)))
         }
@@ -381,15 +384,6 @@ object Transformer {
         emit(ExtractValue(offset.name, transform(prompt), 1))
         val isAbortive = LocalReference(IntegerType1(), freshName("abortive"))
         emit(Icmp(isAbortive.name, "ne", IntegerType64(), offset, ConstantInt(0)))
-        def block(prog: BlockContext ?=> Terminator): String = {
-          implicit val BC = BlockContext()
-          val terminator = prog
-          val instructions = BC.instructions
-          BC.instructions = null
-          val label = freshName("label")
-          emit(BasicBlock(label, instructions, terminator))
-          label
-        }
         val abortLabel = block { abortTo(prompt, rest) }
         val shiftLabel = block { shift(variable, prompt, erased) }
         CondBr(isAbortive, abortLabel, shiftLabel)
@@ -612,6 +606,8 @@ object Transformer {
     List.fill(n)(Parameter(PointerType(), freshName("unused")))
 
   val effektSwitch = ConstantGlobal("effekt_switch")
+  val effektExit = ConstantGlobal("effekt_exit")
+  val handOverStack = ConstantGlobal("handOverStack")
   val effektAbortSwitch = ConstantGlobal("effekt_abort_switch")
   val effektTry = ConstantGlobal("effekt_try")
   val addressOfReturnAddress = ConstantGlobal("llvm.addressofreturnaddress.p0")
@@ -772,7 +768,7 @@ object Transformer {
    * stack at entry: a side effect, so that LLVM never takes it for a function without side effects
    * (its prologue may grow and move the stack).
    */
-  def defineLabel(name: String, parameters: Parameters, noinline: Boolean = false)(prog: (FunctionContext, BlockContext) ?=> Terminator): ModuleContext ?=> Unit = {
+  def defineLabel(name: String, parameters: Parameters, noinline: Boolean = false, targetAttributes: Boolean = true)(prog: (FunctionContext, BlockContext) ?=> Terminator): ModuleContext ?=> Unit = {
     implicit val FC = FunctionContext();
     implicit val BC = BlockContext();
     if (parameters.beyond.nonEmpty) {
@@ -786,7 +782,7 @@ object Transformer {
     val instructions = BC.instructions; BC.instructions = null;
 
     val entryBlock = BasicBlock("entry", FC.allocas ++ instructions, terminator);
-    val function = Function(Private(), Effektcc(), returnedType, name, parameters.inRegisters, entryBlock :: basicBlocks, noinline);
+    val function = Function(Private(), Effektcc(), returnedType, name, parameters.inRegisters, entryBlock :: basicBlocks, noinline, targetAttributes);
 
     emit(function)
   }
@@ -889,22 +885,6 @@ object Transformer {
       }
     }
 
-  /** Returns `value` of type `tpe` as `returnValues` would, as text. */
-  def returnedWordsText(tpe: machine.Type, value: String): String = {
-    val kinds = parts(tpe).getOrElse(notYet(s"an async extern returning $tpe"))
-    val words: List[String] = tpe match {
-      case machine.Positive() => List("%value.0 = extractvalue %Pos " + value + ", 0", "%value.1 = extractvalue %Pos " + value + ", 1")
-      case machine.Type.Int() => Nil
-      case other => notYet(s"an async extern returning $other")
-    }
-    val names = tpe match { case machine.Type.Int() => List(value); case _ => kinds.indices.map(i => s"%value.$i").toList }
-    val inserts = slots(kinds).zip(kinds).zip(names).zipWithIndex.map { case (((slot, kind), name), i) =>
-      val before = if (i == 0) "poison" else s"%returned.${i - 1}"
-      s"%returned.$i = insertvalue %Return $before, ${PrettyPrinter.show(kind)} $name, $slot"
-    }
-    (words ++ inserts :+ s"ret %Return %returned.${kinds.size - 1}").mkString("\n    ")
-  }
-
   /** Binds the parameters to what a native call returned. */
   def unpackReturned(values: machine.Environment, returned: Operand)(using ModuleContext, FunctionContext, BlockContext): Unit = {
     val (parameters, beyond) = splitReturned(values)
@@ -945,6 +925,17 @@ object Transformer {
   }
 
   /** Calls an Effekt function as a guaranteed tail call, passing on what it returns. */
+  /** A basic block of the current function, ending in what `prog` returns; returns its label. */
+  def block(prog: BlockContext ?=> Terminator)(using ModuleContext, FunctionContext): String = {
+    implicit val BC = BlockContext()
+    val terminator = prog
+    val instructions = BC.instructions
+    BC.instructions = null
+    val label = freshName("label")
+    emit(BasicBlock(label, instructions, terminator))
+    label
+  }
+
   def tailCall(name: Operand, arguments: List[Operand])(using ModuleContext, BlockContext): Terminator = {
     val returned = LocalReference(returnedType, freshName("returned"))
     emit(Call(returned.name, Effektcc(), returnedType, name, arguments, musttail = true))

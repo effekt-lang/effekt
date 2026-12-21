@@ -1,0 +1,42 @@
+// Async externs whose values are not positive, or take more than one word: they give them to the stack right away.
+
+extern def half(x: Double) at async: Double =
+  js "$effekt.capture(k => k(${x} / 2.0))"
+  llvm """
+    %half = fmul double ${x}, 0.5
+    %result = insertvalue { i1, double } { i1 1, double poison }, double %half, 1
+    ret { i1, double } %result
+  """
+
+extern def low(x: Int) at async: Byte =
+  js "$effekt.capture(k => k(${x} & 255))"
+  llvm """
+    %low = trunc i64 ${x} to i8
+    %result = insertvalue { i1, i8 } { i1 1, i8 poison }, i8 %low, 1
+    ret { i1, i8 } %result
+  """
+
+// a tag and an object
+extern def same(text: String) at async: String =
+  js "$effekt.capture(k => k(${text}))"
+  llvm """
+    %result = insertvalue { i1, %Pos } { i1 1, %Pos poison }, %Pos ${text}, 1
+    ret { i1, %Pos } %result
+  """
+
+// two pointers
+extern def sameFunction(f: Int => Int at {}) at async: Int => Int at {} =
+  js "$effekt.capture(k => k(${f}))"
+  llvm """
+    %result = insertvalue { i1, %Neg } { i1 1, %Neg poison }, %Neg ${f}, 1
+    ret { i1, %Neg } %result
+  """
+
+def main() = {
+  println(half(5.0))
+  println(half(half(3.0)) + 1.0)
+  println(low(258).toInt)
+  println(same("answer") ++ " " ++ same(42.show))
+  val f = sameFunction(box { x => x * 3 })
+  println(f(14))
+}
