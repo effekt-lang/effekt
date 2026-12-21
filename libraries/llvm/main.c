@@ -19,7 +19,7 @@
 
 extern void effektMain();
 
-// Two arenas of slots (see rts.ll), one for objects and prompts and one for stacks. Each is EFFEKT_SLOT_ARENA bytes,
+// Two arenas of slots (see rts.ll), one for objects and one for stacks and prompts. Each is EFFEKT_SLOT_ARENA bytes,
 // a number with an optional suffix K, M or G (default 64G). Mapping them only reserves addresses: memory is used for
 // the pages that slots are taken from. A page that may not be accessed follows each, so that a program that runs out
 // of slots faults at the first slot beyond its arena; the handler below reports that and exits.

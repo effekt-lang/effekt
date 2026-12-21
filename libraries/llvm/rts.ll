@@ -156,7 +156,7 @@ define private %Prompt @currentPrompt(%Stack %stack, %StackPointer %stackPointer
 }
 
 define private noalias %Prompt @freshPrompt() {
-    %prompt = call %Prompt @acquireSlot(i64 6) ; a 64-byte slot
+    %prompt = call %Prompt @acquireSlotIn(ptr @effekt_stacks, i64 6) ; a 64-byte slot
     store %PromptValue zeroinitializer, %Prompt %prompt, !alias.scope !13, !noalias !23
     ret %Prompt %prompt
 }
@@ -164,7 +164,7 @@ define private noalias %Prompt @freshPrompt() {
 ; Garbage collection
 ;
 ; Objects, stacks and prompts live in slots of 64 and 128 bytes and of 512 bytes times a power of four (2K, 8K, ...).
-; Stacks take their slots from one arena, objects and prompts from another; main.c maps both (each with a guard page
+; Stacks and prompts take their slots from one arena, objects from another; main.c maps both (each with a guard page
 ; after it). An arena holds where its unused rest starts and a free list for each class of slot, where a slot's
 ; class is log_2 of its size. A slot goes onto its free list when what it holds dies (an object's eraser erases its
 ; fields first) or when an object's fields were moved out (a consumer of a unique object), and is taken from there
@@ -203,13 +203,13 @@ define private void @releaseSlotIn(ptr %arena, ptr %slot, i64 %class) alwaysinli
     ret void
 }
 
-; A slot of the given class for an object or a prompt
+; A slot of the given class for an object
 define private noalias ptr @acquireSlot(i64 %class) alwaysinline {
     %slot = call ptr @acquireSlotIn(ptr @effekt_objects, i64 %class)
     ret ptr %slot
 }
 
-; A slot of the given class whose object or prompt died or whose fields were moved out
+; A slot of the given class whose object died or whose fields were moved out
 define void @releaseSlot(ptr %slot, i64 %class) alwaysinline {
     call void @releaseSlotIn(ptr @effekt_objects, ptr %slot, i64 %class)
     ret void
@@ -868,7 +868,7 @@ decrement:
     ret void
 
 free:
-    call void @releaseSlot(ptr %prompt, i64 6)
+    call void @releaseSlotIn(ptr @effekt_stacks, ptr %prompt, i64 6)
     ret void
 }
 
