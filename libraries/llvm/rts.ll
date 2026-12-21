@@ -163,19 +163,20 @@ define private noalias %Prompt @freshPrompt() {
 
 ; Garbage collection
 ;
-; Objects, stacks and prompts live in slots of 64 and 128 bytes and of 512 bytes times a power of four (2K, 8K, ...),
-; taken from one arena that main.c maps (with a guard page after it) and stores the start of in @effekt_slot_bump.
-; A slot's class is log_2 of its size, and each class has a free list in @effekt_slot_free. A slot goes onto its
-; free list when what it holds dies (an object's eraser erases its fields first) or when an object's fields were
-; moved out (a consumer of a unique object), and is taken from there before the arena's unused rest. Objects
-; allocated from C (effekt_alloc) use malloc.
+; Objects, stacks and prompts live in slots of 64 and 128 bytes and of 512 bytes times a power of four (2K, 8K, ...).
+; Stacks take their slots from one arena, objects and prompts from another; main.c maps both (each with a guard page
+; after it). An arena holds where its unused rest starts and a free list for each class of slot, where a slot's
+; class is log_2 of its size. A slot goes onto its free list when what it holds dies (an object's eraser erases its
+; fields first) or when an object's fields were moved out (a consumer of a unique object), and is taken from there
+; before the arena's unused rest. Objects allocated from C (effekt_alloc) use malloc.
 
-@effekt_slot_bump = external global ptr
-@effekt_slot_free = private global [64 x ptr] zeroinitializer
+%Arena = type { ptr, [64 x ptr] }
+@effekt_objects = external global %Arena
+@effekt_stacks = external global %Arena
 
-define private noalias ptr @acquireSlot(i64 %class) alwaysinline {
+define private noalias ptr @acquireSlotIn(ptr %arena, i64 %class) alwaysinline {
 entry:
-    %list = getelementptr [64 x ptr], ptr @effekt_slot_free, i64 0, i64 %class
+    %list = getelementptr %Arena, ptr %arena, i64 0, i32 1, i64 %class
     %free = load ptr, ptr %list
     %hasFree = icmp ne ptr %free, null
     br i1 %hasFree, label %reuseFree, label %bump
@@ -186,19 +187,31 @@ reuseFree:
     ret ptr %free
 
 bump:
-    %fresh = load ptr, ptr @effekt_slot_bump
+    %bump_pointer = getelementptr %Arena, ptr %arena, i64 0, i32 0
+    %fresh = load ptr, ptr %bump_pointer
     %size = shl i64 1, %class
     %nextBump = getelementptr i8, ptr %fresh, i64 %size
-    store ptr %nextBump, ptr @effekt_slot_bump
+    store ptr %nextBump, ptr %bump_pointer
     ret ptr %fresh
 }
 
-; A slot of the given class whose contents died or were moved out
-define void @releaseSlot(ptr %slot, i64 %class) alwaysinline {
-    %list = getelementptr [64 x ptr], ptr @effekt_slot_free, i64 0, i64 %class
+define private void @releaseSlotIn(ptr %arena, ptr %slot, i64 %class) alwaysinline {
+    %list = getelementptr %Arena, ptr %arena, i64 0, i32 1, i64 %class
     %head = load ptr, ptr %list
     store ptr %head, ptr %slot
     store ptr %slot, ptr %list
+    ret void
+}
+
+; A slot of the given class for an object or a prompt
+define private noalias ptr @acquireSlot(i64 %class) alwaysinline {
+    %slot = call ptr @acquireSlotIn(ptr @effekt_objects, i64 %class)
+    ret ptr %slot
+}
+
+; A slot of the given class whose object or prompt died or whose fields were moved out
+define void @releaseSlot(ptr %slot, i64 %class) alwaysinline {
+    call void @releaseSlotIn(ptr @effekt_objects, ptr %slot, i64 %class)
     ret void
 }
 
@@ -515,7 +528,7 @@ realloc:
 
 ; Stack allocator
 ;
-; A stack lives in a slot of 512 bytes times a power of four; its capacity (from its limit to the end of its
+; A stack lives in a slot of 512 bytes times a power of four, from the arena of stacks; its capacity (from its limit to the end of its
 ; StackValue) is the slot's size.
 
 ; The capacity of a stack whose used part grows to more than %size bytes
@@ -530,13 +543,13 @@ define private i64 @grownStackCapacity(i64 %size) alwaysinline {
 
 define private ptr @acquireStack(i64 %capacity) alwaysinline {
     %class = call i64 @llvm.cttz.i64(i64 %capacity, i1 true)
-    %stack = call ptr @acquireSlot(i64 %class)
+    %stack = call ptr @acquireSlotIn(ptr @effekt_stacks, i64 %class)
     ret ptr %stack
 }
 
 define private void @releaseStack(ptr %allocation, i64 %capacity) alwaysinline {
     %class = call i64 @llvm.cttz.i64(i64 %capacity, i1 true)
-    call void @releaseSlot(ptr %allocation, i64 %class)
+    call void @releaseSlotIn(ptr @effekt_stacks, ptr %allocation, i64 %class)
     ret void
 }
 
