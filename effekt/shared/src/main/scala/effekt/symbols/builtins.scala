@@ -43,9 +43,6 @@ object builtins {
   val TopSymbol: DataType = DataType(name("Any"), Nil, Nil, NoSource)
   val TTop = ValueTypeApp(TopSymbol, Nil)
 
-  // `Any` has a single constructor that is deliberately not bound in any scope,
-  // so users can neither name nor construct it. It makes `Any` a non-empty type
-  // for exhaustivity checking without exposing a way to build `Any` values.
   val AnyConstructor = Constructor(name("Any"), Nil, Nil, TopSymbol, NoSource)
   TopSymbol.constructors = List(AnyConstructor)
 
