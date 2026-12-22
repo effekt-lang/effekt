@@ -323,7 +323,8 @@ case class Include(path: String, span: Span) extends Tree
  * Parameters and arguments
  */
 enum Param extends Definition {
-  case ValueParam(id: IdDef, tpe: Option[ValueType], isImplicit: Boolean, span: Span)
+  /** `isBorrowed`: a parameter of an extern definition marked `borrow`, see [[effekt.machine.ReferenceCounting]] */
+  case ValueParam(id: IdDef, tpe: Option[ValueType], isImplicit: Boolean, span: Span, isBorrowed: Boolean = false)
   case BlockParam(id: IdDef, tpe: Option[BlockType], isImplicit: Boolean, span: Span)
 }
 export Param.*

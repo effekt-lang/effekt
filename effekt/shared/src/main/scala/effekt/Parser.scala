@@ -766,8 +766,15 @@ class Parser(tokens: Seq[Token], source: Source) {
       case Str(contents, _) => ExternInclude(ff, "", Some(contents), IdDef("", Span(source, posAfterExtern, posAfterExtern, Synthesized)), info, span())
     }
 
+  /** Whether value parameters may be marked `borrow`, which only those of an extern definition can. */
+  var inExternParams: Boolean = false
+
+  def externParams() =
+    inExternParams = true
+    try params() finally inExternParams = false
+
   def externFun(info: Info): Def =
-    (`def` ~> idDef() ~ params() ~ maybeCaptureSet() ~ returnAnnotation()) match {
+    (`def` ~> idDef() ~ externParams() ~ maybeCaptureSet() ~ returnAnnotation()) match {
       case id ~ (tps, vps, bps) ~ cpt ~ ret =>
         val typeParams = tps.unspan.map(_.name).toSet
         val bodies = maybeExternBodies{ externSplice(typeParams) }{ stmts(inBraces = true) }
@@ -1769,7 +1776,8 @@ class Parser(tokens: Seq[Token], source: Source) {
   def valueParam(): ValueParam =
     nonterminal:
       val isImplicit = skipIf(`?`)
-      ValueParam(idDef(), Some(valueTypeAnnotation()), isImplicit, span())
+      val isBorrowed = inExternParams && peek.kind == Ident("borrow") && peek(1).kind.isInstanceOf[Ident] && { next(); true }
+      ValueParam(idDef(), Some(valueTypeAnnotation()), isImplicit, span(), isBorrowed)
 
   def valueParamOpt(): ValueParam =
     nonterminal:

@@ -97,7 +97,7 @@ trait DocumentationGenerator {
     arr(list.map(generate))
 
   def generateVparams(list: List[ValueParam])(using C: Context): DocValue = arr(list.map {
-    case ValueParam(id, tpe, isImplicit, span) =>
+    case ValueParam(id, tpe, isImplicit, span, _) =>
       obj(HashMap(
         "kind" -> str("ValueParam"),
         "id" -> generate(id),
