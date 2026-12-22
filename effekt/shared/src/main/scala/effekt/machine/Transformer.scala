@@ -72,8 +72,6 @@ object Transformer {
         case core.ValueParam(p: symbols.ValueParam, _) => p.isBorrowed
         case _ => false
       }
-      if isExternAsync && borrowed.contains(true) then
-        ErrorReporter.abort("Async foreign functions own their arguments; they cannot borrow them.")
       body match {
         // the generated C wrapper is a function that returns in C, but async externs receive the stack as an arg and return to the stack pointer in it
         case core.ExternBody.StringExternBody(ff, _) if isExternAsync && ff.matches("c") =>
