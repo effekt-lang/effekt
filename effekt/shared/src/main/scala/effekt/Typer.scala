@@ -2027,7 +2027,7 @@ trait TyperOps extends ContextOps { self: Context =>
     }
 
   private[typer] def bind(p: ValueParam): Unit = p match {
-    case s @ ValueParam(name, Some(tpe), isImplicit, _, _) => bind(s, tpe)
+    case s @ ValueParam(name, Some(tpe), isImplicit, _) => bind(s, tpe)
     case s => panic(pretty"Internal Error: Cannot add $s to typing context.")
   }
 

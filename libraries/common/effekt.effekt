@@ -38,7 +38,7 @@ namespace llvm {
 // Showing and debugging
 // =====================
 
-extern def print(value: String): Unit =
+extern def print(borrow value: String): Unit =
   jsWeb "$effekt.println(${value})"
   jsNode "$effekt.print(${value})"
   chez "(print_impl ${value})"
@@ -47,7 +47,7 @@ extern def print(value: String): Unit =
     ret %Pos zeroinitializer ; Unit
   """
 
-extern def println(value: String): Unit =
+extern def println(borrow value: String): Unit =
   js "$effekt.println(${value})"
   chez "(println_impl ${value})"
   llvm """
@@ -115,7 +115,7 @@ extern def inspect[R](value: R) at io: Unit =
   default { println(show(value)) }
 
 /// A fatal runtime error that cannot be caught
-extern def panic(msg: String) at io: Nothing =
+extern def panic(borrow msg: String) at io: Nothing =
   js "(function() { throw ${msg} })()"
   chez "(raise ${msg})"
   llvm """
@@ -904,9 +904,8 @@ namespace C {
 
   /// Create a NUL-terminated copy of `value` as a `C::String`.
   /// The result has to be freed by the caller with `C::free`.
-  extern def String(value: effekt::String): String = llvm """
+  extern def String(borrow value: effekt::String): String = llvm """
       %conv = call ptr @c_bytearray_into_nullterminated_string(%Pos ${value})
-      call void @erasePositive(%Pos ${value})
       ret ptr %conv
     """
   extern def Double(value: effekt::Double) at {}: Double = llvm "ret %Double ${value}"

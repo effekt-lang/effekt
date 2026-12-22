@@ -198,7 +198,7 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
     * Polymorphic externs remain legal opaque boundaries.
     */
   def assertMonomorphic(module: ModuleDecl)(using Context): Unit = {
-    val externs = module.externs.collect { case Extern.Def(id, _, _, _, _, _, _, _, _) => id }.toSet
+    val externs = module.externs.collect { case Extern.Def(id, _, _, _, _, _, _, _, _, _) => id }.toSet
 
     def require(condition: Boolean, message: => String): Unit =
       if !condition then Context.abort(pretty"Lambda-set analysis expected monomorphic Core: ${message}")
@@ -1840,7 +1840,7 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
 
     private val globalIds: Set[Id] =
       module.definitions.map(_.id).toSet ++
-        module.externs.collect { case Extern.Def(id, _, _, _, _, _, _, _, _) => id }
+        module.externs.collect { case Extern.Def(id, _, _, _, _, _, _, _, _, _) => id }
 
     private var freshIndex = 0
     private def fresh(prefix: String): Id = {
@@ -1850,7 +1850,7 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
 
     private val initial: Map[Id, Entry] =
       module.externs.collect {
-        case Extern.Def(id, _, _, _, _, _, _, _, _) => id -> Entry.Open
+        case Extern.Def(id, _, _, _, _, _, _, _, _, _) => id -> Entry.Open
       }.toMap ++ module.definitions.collect {
         case Toplevel.Def(id, _: BlockLit) => id -> Entry.Known(BlockCase.Function(id))
         case Toplevel.Def(id, New(_)) => id -> Entry.Known(BlockCase.Implementation(id))
