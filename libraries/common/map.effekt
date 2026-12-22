@@ -354,6 +354,9 @@ namespace returning {
   }
 }
 
+def Map::repr[K, V](map: Map[K, V]) { ?key::repr: K => Unit / repr } { ?value::repr: V => Unit / repr }: Unit / repr =
+  repr::assoc("Map") { map.foreach { (k, v) => repr::entry { key::repr(k) } { value::repr(v) } } }
+
 // Internal tree representation
 
 /// Please don't directly use:

@@ -1,0 +1,5 @@
+type Alias[A, B] = B
+
+def f(value: Alias[Int]): Unit = ()
+
+def main() = missingAfterAlias()

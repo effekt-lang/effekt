@@ -1,0 +1,6 @@
+[error] examples/neg/namer/recovery/effect_alias_too_few_arguments.effekt:7:17: Effect alias Alias expects 2 type arguments, but got 1. [namer]
+7  def f(): Unit / Alias[Int] = ()
+                   ^^^^^^^^^^
+[error] examples/neg/namer/recovery/effect_alias_too_few_arguments.effekt:9:14: Cannot find a function named `missingAfterEffectAlias`. [namer]
+9  def main() = missingAfterEffectAlias()
+                ^^^^^^^^^^^^^^^^^^^^^^^

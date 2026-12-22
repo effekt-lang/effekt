@@ -155,6 +155,296 @@ class LSPTests extends FunSuite {
   //
   //
 
+  for (example <- List(
+    "missing_include", "invalid_region", "assign_constant", "assign_parameter", "assign_block",
+    "unknown_operation", "type_variable_arguments", "alias_too_few_arguments", "alias_too_many_arguments", "missing_function",
+    "empty_interface_alias", "multiple_interface_alias", "effect_alias_too_few_arguments", "effect_alias_too_many_arguments", "missing_effect",
+    "empty_interface_alias_body_error", "empty_interface_operation", "unknown_operation_after_interface_error"
+  )) {
+    test(s"definitions remain available after Namer errors in $example") {
+      withClientAndServer { (client, server) =>
+        val input = java.nio.file.Files.readString(java.nio.file.Paths.get(s"examples/neg/namer/recovery/$example.effekt"))
+        val text = input + "\ndef destination(): Unit = ()\ndef query(): Unit = destination()\n"
+        val textDoc = text.textDocument
+        val lines = text.linesIterator.toVector
+        val declaration = new Position(lines.indexWhere(_.startsWith("def destination")), 4)
+        val cursor = new Position(lines.size - 1, lines.last.indexOf("destination"))
+        server.didOpen(new DidOpenTextDocumentParams(textDoc))
+
+        val diagnostics = client.receivedDiagnostics().flatMap(_.getDiagnostics.asScala)
+        assert(diagnostics.nonEmpty)
+        assert(diagnostics.forall(_.getSource == "effekt [namer]"))
+
+        given effekt.context.Context = server.context
+        val compiler = server.context.compiler
+        val src = server.sources(textDoc.getUri)
+        val checked = compiler.ParserUntilTyper(src).get
+        assert(server.context.messaging.hasErrors)
+        assert(server.context.functionTypeOption(checked.mod.terms("destination").head).isEmpty)
+
+        // Repeated position queries must use the same tree and retain the resolved symbols.
+        for (_ <- 0 until 2) {
+          val definitions = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, cursor)).get().getLeft
+          assertEquals(definitions.size(), 1)
+          assertEquals(definitions.get(0).getUri, textDoc.getUri)
+          assertEquals(definitions.get(0).getRange.getStart, declaration)
+          assert(compiler.getAST(src).get eq checked.tree)
+        }
+        assert(compiler.Frontend(src).isEmpty)
+        // Other editor requests must tolerate missing types and operation symbols too.
+        server.documentSymbol(new DocumentSymbolParams(textDoc.versionedTextDocumentIdentifier)).get()
+        server.hover(new HoverParams(textDoc.versionedTextDocumentIdentifier, cursor)).get()
+        if (example == "alias_too_few_arguments" || example == "alias_too_many_arguments") {
+          val parameterLine = lines.indexWhere(_.startsWith("def f(value:"))
+          val parameterCursor = new Position(parameterLine, lines(parameterLine).indexOf("value"))
+          val hover = server.hover(new HoverParams(textDoc.versionedTextDocumentIdentifier, parameterCursor)).get()
+          val expected = if (example == "alias_too_few_arguments") "value: ?" else "value: Int"
+          val contents = hover.getContents.getRight.getValue
+          assert(contents.contains(expected), clues(contents))
+        }
+        if (example == "missing_effect") {
+          val effectLine = lines.indexWhere(_.contains("do missingEffect"))
+          val effectCursor = new Position(effectLine, lines(effectLine).indexOf("missingEffect"))
+          val definitions = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, effectCursor)).get().getLeft
+          assert(definitions.isEmpty)
+        }
+      }
+    }
+  }
+
+  for (linkSupport <- List(false, true)) {
+    test(s"unresolved names have no definition and naming resumes after edits (links=$linkSupport)") {
+      withClientAndServer { (client, server) =>
+        val definitionCapabilities = new DefinitionCapabilities()
+        definitionCapabilities.setLinkSupport(linkSupport)
+        val textCapabilities = new TextDocumentClientCapabilities()
+        textCapabilities.setDefinition(definitionCapabilities)
+        val capabilities = new ClientCapabilities()
+        capabilities.setTextDocument(textCapabilities)
+        val initializeParams = new InitializeParams()
+        initializeParams.setCapabilities(capabilities)
+        server.initialize(initializeParams).get()
+
+        val (textDoc, positions) = raw"""
+          |def destination(): Unit = ()
+          |def main(): Unit = {
+          |  missing()
+          |  ↑
+          |  destination()
+          |  ↑
+          |}
+          |""".textDocumentAndPositions
+        server.didOpen(new DidOpenTextDocumentParams(textDoc))
+        assert(client.receivedDiagnostics().flatMap(_.getDiagnostics.asScala).exists(_.getSeverity == DiagnosticSeverity.Error))
+
+        val missing = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, positions(0))).get()
+        assert(if (missing.isLeft) missing.getLeft.isEmpty else missing.getRight.isEmpty)
+        val found = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, positions(1))).get()
+        val target = if (linkSupport) found.getRight.get(0).getTargetSelectionRange else found.getLeft.get(0).getRange
+        assertEquals(target.getStart, new Position(1, 4))
+
+        given effekt.context.Context = server.context
+        val compiler = server.context.compiler
+        val before = compiler.getAST(server.sources(textDoc.getUri)).get
+        val (updated, change) = textDoc.changeTo(textDoc.getText.replace("missing()", "()"))
+        val changeParams = new DidChangeTextDocumentParams()
+        changeParams.setTextDocument(updated.versionedTextDocumentIdentifier)
+        changeParams.setContentChanges(util.List.of(change))
+        server.didChange(changeParams)
+        assert(client.receivedDiagnostics().flatMap(_.getDiagnostics.asScala).isEmpty)
+
+        val checked = compiler.ParserUntilTyper(server.sources(textDoc.getUri)).get
+        assert(!server.context.messaging.hasErrors)
+        assert(!(checked.tree eq before))
+        assert(server.context.functionTypeOption(checked.mod.terms("destination").head).nonEmpty)
+        assert(compiler.Frontend(server.sources(textDoc.getUri)).nonEmpty)
+      }
+    }
+  }
+
+  for (example <- List(
+    "must_box_function", "must_box_existing_obj", "must_box_new_obj", "must_box_recovery",
+    "must_box_block_param", "must_box_block_param_nullary", "must_box_capability", "must_box_region",
+    "must_box_resume", "constructor_as_value"
+  )) {
+    test(s"definitions remain available after unbox errors in $example") {
+      withClientAndServer { (client, server) =>
+        val input = java.nio.file.Files.readString(java.nio.file.Paths.get(s"examples/neg/$example.effekt"))
+        val text = input + "\ndef destination(): Unit = ()\ndef query(): Unit = destination()\n"
+        val textDoc = text.textDocument
+        val lines = text.linesIterator.toVector
+        val declaration = new Position(lines.indexWhere(_.startsWith("def destination")), 4)
+        val cursor = new Position(lines.size - 1, lines.last.indexOf("destination"))
+        server.didOpen(new DidOpenTextDocumentParams(textDoc))
+
+        val diagnostics = client.receivedDiagnostics().flatMap(_.getDiagnostics.asScala)
+        assert(diagnostics.nonEmpty)
+        assert(diagnostics.forall(_.getSource == "effekt [unbox]"))
+        for (_ <- 0 until 2) {
+          val definitions = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, cursor)).get().getLeft
+          assertEquals(definitions.size(), 1)
+          assertEquals(definitions.get(0).getUri, textDoc.getUri)
+          assertEquals(definitions.get(0).getRange.getStart, declaration)
+        }
+
+        if (example == "must_box_recovery") {
+          val actionDeclaration = new Position(lines.indexWhere(_.startsWith("def action")), 4)
+          for (reference <- List("val first = action", "def run() = action()", "val last = action")) {
+            val line = lines.indexWhere(_.contains(reference))
+            val action = new Position(line, lines(line).lastIndexOf("action"))
+            val definitions = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, action)).get().getLeft
+            assertEquals(definitions.size(), 1)
+            assertEquals(definitions.get(0).getRange.getStart, actionDeclaration)
+          }
+        }
+
+        given effekt.context.Context = server.context
+        val compiler = server.context.compiler
+        val src = server.sources(textDoc.getUri)
+        val checked = compiler.ParserUntilTyper(src).get
+        assert(server.context.messaging.hasErrors)
+        assert(compiler.getAST(src).get eq checked.tree)
+        assert(server.context.functionTypeOption(checked.mod.terms("destination").head).isEmpty)
+        assert(compiler.Frontend(src).isEmpty)
+      }
+    }
+  }
+
+  test("definitions remain available after unbox inference errors") {
+    withClientAndServer { (client, server) =>
+      val (textDoc, cursor) = raw"""
+        |def destination(): Unit = ()
+        |def main(): Unit = {
+        |  val value = destination
+        |              ↑
+        |  val callback = box destination
+        |  callback()
+        |  ()
+        |}
+        |""".textDocumentAndPosition
+      server.didOpen(new DidOpenTextDocumentParams(textDoc))
+      val diagnostics = client.receivedDiagnostics().flatMap(_.getDiagnostics.asScala)
+      assert(diagnostics.nonEmpty)
+      assert(diagnostics.forall(_.getSource == "effekt [unbox]"))
+      val definitions = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, cursor)).get().getLeft
+      assertEquals(definitions.size(), 1)
+      assertEquals(definitions.get(0).getRange.getStart, new Position(1, 4))
+
+      given effekt.context.Context = server.context
+      val checked = server.context.compiler.ParserUntilTyper(server.sources(textDoc.getUri)).get
+      val trees = new server.EffektTree(checked.tree)
+      // The callback call is implicitly unboxed: retain this transformation despite the earlier error.
+      assert(trees.nodes.exists { case _: effekt.source.Unbox => true; case _ => false })
+      assert(server.context.messaging.hasErrors)
+      assert(server.context.functionTypeOption(checked.mod.terms("main").head).isEmpty)
+    }
+  }
+
+  test("type errors retain inferred types, IDE queries, and cached tree identity") {
+    withClientAndServer { (client, server) =>
+      val (textDoc, positions) = raw"""
+        |def identity[A](x: A): A = x
+        |def main(): Unit = {
+        |  val result = identity(41)
+        |               ↑
+        |  println(result)
+        |          ↑
+        |  val broken: Int = "not an integer"
+        |  ()
+        |}
+        |""".textDocumentAndPositions
+      server.didOpen(new DidOpenTextDocumentParams(textDoc))
+
+      val errors = client.receivedDiagnostics().flatMap(_.getDiagnostics.asScala)
+      assertEquals(errors.count(_.getSeverity == DiagnosticSeverity.Error), 1)
+      assert(errors.exists(_.getMessage.getLeft.contains("Expected Int but got String")))
+
+      given effekt.context.Context = server.context
+      val compiler = server.context.compiler
+      val src = server.sources(textDoc.getUri)
+      server.context.messaging.clear()
+      val checked = compiler.ParserUntilTyper(src).get
+      assert(server.context.messaging.hasErrors)
+      val typingMessages = server.context.messaging.get
+
+      val definitions = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, positions(0))).get().getLeft
+      assertEquals(definitions.size(), 1)
+      assertEquals(definitions.get(0).getRange.getStart, new Position(1, 4))
+      val hover = server.hover(new HoverParams(textDoc.versionedTextDocumentIdentifier, positions(1))).get()
+      assert(hover.getContents.getRight.getValue.contains("result: Int"))
+      val references = server.references(new ReferenceParams(textDoc.versionedTextDocumentIdentifier, positions(1), new ReferenceContext(false))).get()
+      assertEquals(references.size(), 1)
+
+      server.context.messaging.clear()
+      val cached = compiler.ParserUntilTyper(src).get
+      assert(checked.tree eq cached.tree)
+      assertEquals(server.context.messaging.get, typingMessages)
+      assert(compiler.Frontend(src).isEmpty)
+
+    }
+  }
+
+  test("a resolved overload remains selected after a later type error") {
+    withClientAndServer { (client, server) =>
+      val (textDoc, positions) = raw"""
+        |def f(x: Int): Int = x
+        |def f(x: Bool): Bool = x
+        |def main(): Unit = {
+        |  val result = f(41)
+        |               ↑
+        |  println(result)
+        |          ↑
+        |  val broken: Int = "not an integer"
+        |  ()
+        |}
+        |""".textDocumentAndPositions
+      server.didOpen(new DidOpenTextDocumentParams(textDoc))
+
+      val errors = client.receivedDiagnostics().flatMap(_.getDiagnostics.asScala)
+      assertEquals(errors.count(_.getSeverity == DiagnosticSeverity.Error), 1)
+      val definitions = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, positions(0))).get().getLeft
+      assertEquals(definitions.size(), 1)
+      assertEquals(definitions.get(0).getRange.getStart, new Position(1, 4))
+      val hover = server.hover(new HoverParams(textDoc.versionedTextDocumentIdentifier, positions(1))).get()
+      assert(hover.getContents.getRight.getValue.contains("result: Int"))
+    }
+  }
+
+  for ((outcome, overloads, argument) <- List(
+    ("failed", "def f(x: Int, y: Bool): Int = x\ndef f(x: Int, y: String): Int = x", "1, ()"),
+    ("ambiguous", "def f[A](x: A): A = x\ndef f(x: Int): Int = x", "if (true) { 1 } else { 2 }")
+  )) {
+    test(s"$outcome overload resolution retains earlier types without committing candidate annotations") {
+      withClientAndServer { (client, server) =>
+        val (textDoc, cursor) = s"""
+          |$overloads
+          |def main(): Unit = {
+          |  val before = 41
+          |  println(before)
+          |          ↑
+          |  f($argument)
+          |  ()
+          |}
+          |""".textDocumentAndPosition
+        server.didOpen(new DidOpenTextDocumentParams(textDoc))
+
+        val errors = client.receivedDiagnostics().flatMap(_.getDiagnostics.asScala)
+        assertEquals(errors.count(_.getSeverity == DiagnosticSeverity.Error), 1)
+        val message = errors.find(_.getSeverity == DiagnosticSeverity.Error).get.getMessage.getLeft
+        assert(message.contains(if (outcome == "failed") "Cannot typecheck call" else "Ambiguous overload"))
+        val hover = server.hover(new HoverParams(textDoc.versionedTextDocumentIdentifier, cursor)).get()
+        assert(hover.getContents.getRight.getValue.contains("before: Int"))
+
+        given effekt.context.Context = server.context
+        val checked = server.context.compiler.ParserUntilTyper(server.sources(textDoc.getUri)).get
+        assert(server.context.messaging.hasErrors)
+        val trees = new server.EffektTree(checked.tree)
+        val literal = trees.nodes.collectFirst { case l: effekt.source.Literal if l.value == 1L => l }.get
+        assert(server.context.inferredTypeOption(literal).isEmpty)
+      }
+    }
+  }
+
   test("main function return type") {
     withClientAndServer { (client, server) =>
       val (textDoc, range) = raw"""

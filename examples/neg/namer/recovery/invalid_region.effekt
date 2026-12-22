@@ -1,0 +1,6 @@
+def main() = {
+  val r = 0
+  var cell: Int in r = 1
+  println(cell)
+  missingAfterRegion()
+}

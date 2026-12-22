@@ -1,0 +1,8 @@
+interface Empty {}
+
+def main() = {
+  def impl = new Empty {
+    def run() = ()
+  }
+  ()
+}

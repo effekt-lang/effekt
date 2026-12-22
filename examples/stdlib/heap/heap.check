@@ -5,8 +5,9 @@ HeapTests
 ✓ meld
 ✓ findMinimum
 ✓ exchange
-✓ collectHeap
+✓ collect
+✓ ties
 
- 7 pass
+ 8 pass
  0 fail
- 7 tests total
+ 8 tests total

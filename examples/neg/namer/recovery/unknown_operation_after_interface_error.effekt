@@ -1,0 +1,14 @@
+effect Empty = {}
+interface E {
+  def known(): Unit
+}
+
+def main() = {
+  def broken = new Empty {
+    def run() = ()
+  }
+  def valid = new E {
+    def missing() = ()
+  }
+  ()
+}

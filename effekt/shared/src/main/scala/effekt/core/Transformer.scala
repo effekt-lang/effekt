@@ -20,7 +20,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
     val Typechecked(source, tree, mod) = input
     Context.initTransformerState()
 
-    if (Context.messaging.hasErrors) {
+    if (Context.hasErrors) {
       None
     } else {
       val transformed = Context.timed(phaseName, source.name) { transform(mod, tree) }
@@ -328,12 +328,11 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
     // [[ while(cond) { body } ]] =
     //   def loop$13() = if ([[cond]]) { [[ body ]]; loop$13() } else { return () }
     //   loop$13()
-    case source.While(guards, body, default, _) =>
+    case loop @ source.While(guards, body, default, _) =>
       val loopName = TmpBlock("while")
       val loopType = core.BlockType.Function(Nil, Nil, Nil, Nil, List(core.Type.TUnit))
 
-      // TODO double check: probably we are forgetting the capture of the guards!
-      val loopCapt = transform(Context.inferredCapture(body))
+      val loopCapt = transform(Context.inferredCapture(loop))
       val loopCall = Stmt.App(core.BlockVar(loopName, loopType, loopCapt), Nil, Nil, Nil)
 
       val thenBranch = Stmt.Val(List(TmpValue("while_thn")),
@@ -521,9 +520,13 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
   def transform(impl: source.Implementation, prompt: Option[core.BlockVar])(using Context): core.Implementation = {
     val members = impl.clauses
     val clauses = members.map { cl => (cl.definition, cl) }.toMap
-    val sig = impl.definition
+    val tpe = Context.inferredBlockTypeOf(impl)
+    val sig = tpe.asInterfaceType match {
+      case InterfaceType(i: Interface, _) => i
+      case _ => Context.panic("Should be an interface type.")
+    }
 
-    val coreType = transform(Context.inferredBlockTypeOf(impl)) match {
+    val coreType = transform(tpe) match {
       case i: core.BlockType.Interface => i
       case _ => Context.panic("Should be an interface type.")
     }
@@ -644,7 +647,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
 
     def boundInPattern(p: source.MatchPattern): List[core.ValueParam] = p match {
       case p @ source.AnyPattern(id, _) => List(ValueParam(p.symbol))
-      case source.TagPattern(id, patterns, _) => patterns.flatMap(boundInPattern)
+      case source.TagPattern(id, _, patterns, _) => patterns.flatMap(boundInPattern)
       case _: source.LiteralPattern | _: source.IgnorePattern => Nil
       case source.MultiPattern(patterns, _) => patterns.flatMap(boundInPattern)
     }
@@ -654,7 +657,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
     }
     def boundTypesInPattern(p: source.MatchPattern): List[Id] = p match {
       case source.AnyPattern(id, _) => List()
-      case p @ source.TagPattern(id, patterns, _) => Context.annotation(Annotations.TypeParameters, p) ++ patterns.flatMap(boundTypesInPattern)
+      case source.TagPattern(id, tparams, patterns, _) => tparams.map(_.symbol) ++ patterns.flatMap(boundTypesInPattern)
       case _: source.LiteralPattern | _: source.IgnorePattern => Nil
       case source.MultiPattern(patterns, _) => patterns.flatMap(boundTypesInPattern)
     }
@@ -686,9 +689,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
     def transformPattern(p: source.MatchPattern): Pattern = p match {
       case source.AnyPattern(id, _) =>
         Pattern.Any(id.symbol)
-      case p @ source.TagPattern(id, patterns, _) =>
-        val tparams = Context.annotation(Annotations.TypeParameters, p)
-
+      case source.TagPattern(id, tparams, patterns, _) =>
         val allVariants: List[Id] = id.symbol match {
           case c: symbols.Constructor => c.tpe match {
             case TypeConstructor.DataType(name, tparams, constructors, decl) => constructors
@@ -698,7 +699,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
           case _ => INTERNAL_ERROR("Can only use constructors as tags.")
         }
 
-        Pattern.Tag(id.symbol, tparams, allVariants, patterns.map { p => (transformPattern(p), transform(Context.inferredTypeOf(p))) })
+        Pattern.Tag(id.symbol, tparams.map(_.symbol), allVariants, patterns.map { p => (transformPattern(p), transform(Context.inferredTypeOf(p))) })
       case source.IgnorePattern(_) =>
         Pattern.Ignore()
       case source.LiteralPattern(source.Literal(value, tpe, _), _) =>

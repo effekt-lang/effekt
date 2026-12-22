@@ -157,7 +157,7 @@ trait Driver { outer =>
     report(source, C.messaging.buffer, config)
 
     // exit with non-zero code if not in repl/server mode and messaging buffer contains errors
-    if (config.exitOnError() && C.messaging.hasErrors)
+    if (config.exitOnError() && C.hasErrors)
       sys.exit(1)
   }
 

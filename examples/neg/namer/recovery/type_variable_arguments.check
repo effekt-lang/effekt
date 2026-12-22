@@ -1,0 +1,6 @@
+[error] examples/neg/namer/recovery/type_variable_arguments.effekt:1:17: Type variables cannot be applied, but received 1 arguments. [namer]
+1  def f[A](value: A[Int]): Unit = ()
+                   ^^^^^^
+[error] examples/neg/namer/recovery/type_variable_arguments.effekt:3:14: Cannot find a function named `missingAfterType`. [namer]
+3  def main() = missingAfterType()
+                ^^^^^^^^^^^^^^^^

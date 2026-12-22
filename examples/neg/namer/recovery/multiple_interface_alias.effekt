@@ -1,0 +1,11 @@
+effect First(): Unit
+effect Second(): Unit
+effect Both = { First, Second }
+
+def main() = {
+  def impl = new Both {
+    def First() = ()
+    def Second() = ()
+  }
+  ()
+}

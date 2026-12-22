@@ -1,0 +1,12 @@
+"say \"hi\""
+"back\\slash"
+"two\nlines\r\n\tand a tab"
+"\${interpolation}"
+"costs $5, isn't it"
+"é😀"
+""
+""
+'"'
+'\''
+'$'
+'\n'

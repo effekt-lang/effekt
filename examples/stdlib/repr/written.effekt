@@ -1,0 +1,14 @@
+import repr
+
+type Color { Red(); Green() }
+
+// a written instance is preferred over the derived one
+def Color::repr(c: Color): Unit / repr =
+  repr::literal("written")
+
+def main() = {
+  println(toString { Red().repr })
+  println(toString { [Red(), Green()].repr })
+  // the derived one can still be chosen
+  println(toString { default::Color::repr(Red()) })
+}

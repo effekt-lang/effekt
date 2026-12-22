@@ -55,27 +55,14 @@ extern js """
   }
 """
 
-extern llvm """
-define void @assertInboundsByteArray(i64 %index, %Pos %arr) alwaysinline {
-  %size = extractvalue %Pos %arr, 0
-  %in_bounds = icmp ult i64 %index, %size
-  br i1 %in_bounds, label %ok, label %out
-out:
-  call void @exit(i32 1)
-  unreachable
-ok:
-  ret void
-}
-"""
-
 extern def get(arr: ByteArray, index: Int) at global: Byte =
   js "bytearray$get(${arr}, ${index})"
   llvm """
-    call void @assertInboundsByteArray(i64 ${index}, %Pos ${arr})
+    call void @assertInbounds(i64 ${index}, %Pos ${arr})
     %arr_ptr = extractvalue %Pos ${arr}, 1
     %arr_data_ptr = getelementptr inbounds i8, ptr %arr_ptr, i64 16
     %element_ptr = getelementptr inbounds i8, ptr %arr_data_ptr, i64 ${index}
-    %element = load i8, ptr %element_ptr, align 1
+    %element = load i8, ptr %element_ptr, align 1, !alias.scope !16, !noalias !26
     tail call void @erasePositive(%Pos ${arr})
     ret i8 %element
   """
@@ -84,11 +71,11 @@ extern def get(arr: ByteArray, index: Int) at global: Byte =
 extern def set(arr: ByteArray, index: Int, value: Byte) at global: Unit =
   js "bytearray$set(${arr}, ${index}, ${value})"
   llvm """
-    call void @assertInboundsByteArray(i64 ${index}, %Pos ${arr})
+    call void @assertInbounds(i64 ${index}, %Pos ${arr})
     %arr_ptr = extractvalue %Pos ${arr}, 1
     %arr_data_ptr = getelementptr inbounds i8, ptr %arr_ptr, i64 16
     %element_ptr = getelementptr inbounds i8, ptr %arr_data_ptr, i64 ${index}
-    store i8 ${value}, ptr %element_ptr, align 1
+    store i8 ${value}, ptr %element_ptr, align 1, !alias.scope !16, !noalias !26
     tail call void @erasePositive(%Pos ${arr})
     ret %Pos zeroinitializer
   """
@@ -295,6 +282,9 @@ extern def compareByteArrayImpl(b1: ByteArray, b2: ByteArray) at global: Int =
 
 def compareByteArray(b1: ByteArray, b2: ByteArray): Ordering =
   compareByteArrayImpl(b1, b2).fromInt
+
+def ByteArray::repr(bytes: ByteArray): Unit / repr =
+  repr::collection("ByteArray") { bytes.foreach { b => repr(b) } }
 
 
 // Streaming

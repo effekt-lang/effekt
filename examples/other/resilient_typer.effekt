@@ -1,0 +1,9 @@
+// The unrelated type error should preserve IDE queries on increment below.
+// Try go-to-definition or hover on the call in main.
+def increment(n: Int): Int = n + 1
+
+def main(): Unit = {
+  val result = increment(41)
+  val broken: Int = "not an integer"
+  println(result)
+}

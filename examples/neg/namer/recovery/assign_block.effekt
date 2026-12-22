@@ -1,0 +1,6 @@
+def f(): Unit = ()
+
+def main() = {
+  f = missingRhs()
+  missingAfterAssignment()
+}

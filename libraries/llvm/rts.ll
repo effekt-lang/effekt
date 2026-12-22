@@ -1245,6 +1245,7 @@ define ccc %CObject @coercePosObj(%Pos %input) {
 !3 = !{!"prompt", !0}
 !4 = !{!"object", !0}
 !5 = !{!"vtable", !0}
+!6 = !{!"element", !0}
 
 ; Scope lists
 !11 = !{!1} ; stackBase
@@ -1252,12 +1253,15 @@ define ccc %CObject @coercePosObj(%Pos %input) {
 !13 = !{!3} ; prompt
 !14 = !{!4} ; object
 !15 = !{!5} ; vtable
+!16 = !{!6} ; element (of an array)
 
-!21 = !{    !2, !3, !4, !5} ; not stackBase
-!22 = !{!1,     !3, !4, !5} ; not stackPointer
-!23 = !{!1, !2,     !4, !5} ; not prompt
-!24 = !{!1, !2, !3,     !5} ; not object
-!25 = !{!1, !2, !3, !4    } ; not vtable
+!21 = !{    !2, !3, !4, !5, !6} ; not stackBase
+!22 = !{!1,     !3, !4, !5, !6} ; not stackPointer
+!23 = !{!1, !2,     !4, !5, !6} ; not prompt
+!24 = !{!1, !2, !3,     !5, !6} ; not object
+!25 = !{!1, !2, !3, !4,     !6} ; not vtable
+!26 = !{!1, !2, !3, !4, !5    } ; not element
+!27 = !{!1, !2, !3, !4, !5, !6} ; none of the above
 
 ; Ranges
 !41 = !{i64 0, i64 9223372036854775807} ; positive i64

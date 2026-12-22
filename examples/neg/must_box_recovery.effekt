@@ -1,0 +1,16 @@
+module must_box_recovery
+
+interface Action {
+  def run(): Unit
+}
+
+def action(): Unit = ()
+
+def main(): Unit = {
+  val first = action
+  val object = new Action {
+    def run() = action()
+  }
+  val last = action
+  ()
+}

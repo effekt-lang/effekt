@@ -1,0 +1,6 @@
+[error] examples/neg/namer/recovery/alias_too_few_arguments.effekt:3:14: Type alias Alias expects 2 type arguments, but got 1. [namer]
+3  def f(value: Alias[Int]): Unit = ()
+                ^^^^^^^^^^
+[error] examples/neg/namer/recovery/alias_too_few_arguments.effekt:5:14: Cannot find a function named `missingAfterAlias`. [namer]
+5  def main() = missingAfterAlias()
+                ^^^^^^^^^^^^^^^^^

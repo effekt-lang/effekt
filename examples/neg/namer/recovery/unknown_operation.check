@@ -1,0 +1,9 @@
+[error] examples/neg/namer/recovery/unknown_operation.effekt:7:5: Operation missing is not part of interface E. [namer]
+7      def missing() = missingInBody()
+       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[error] examples/neg/namer/recovery/unknown_operation.effekt:7:21: Cannot find a function named `missingInBody`. [namer]
+7      def missing() = missingInBody()
+                       ^^^^^^^^^^^^^
+[error] examples/neg/namer/recovery/unknown_operation.effekt:9:3: Cannot find a function named `missingAfterOperation`. [namer]
+9    missingAfterOperation()
+     ^^^^^^^^^^^^^^^^^^^^^

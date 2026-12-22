@@ -236,7 +236,7 @@ object GenerateImplicitArgs {
    * Also annotates all symbols for the returned code correctly where necessary.
    */
   def instantiateImplicitBlock(b: ImplicitStencil, tpe: symbols.BlockType, span: source.Span = source.Span.missing)(using Context): source.Term = {
-    if(!Context.messaging.hasErrors) {
+    if(!Context.hasErrors) {
       (b, tpe) match {
         case (e @ Error(s, i, failure), _) =>
           Context.abort(util.messages.ImplicitInstantiation(e, tpe))
