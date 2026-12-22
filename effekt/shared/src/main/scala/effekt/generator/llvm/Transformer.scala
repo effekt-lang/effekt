@@ -41,7 +41,7 @@ object Transformer {
 
   def transform(declaration: machine.Declaration)(using ErrorReporter, ModuleContext): Unit =
     declaration match {
-      case machine.Extern(functionName, parameters, returnType, async, body@StringExternBody(featureFlag, contents)) if featureFlag.matches("c") =>
+      case machine.Extern(functionName, parameters, _, returnType, async, body@StringExternBody(featureFlag, contents)) if featureFlag.matches("c") =>
         val transformedParameters = parameters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
         val transformedReturnType = transform(returnType)
 
@@ -63,7 +63,7 @@ object Transformer {
             case _          => Ret(LocalReference(transformedReturnType, "ccall"))
           }
         }
-      case machine.Extern(functionName, parameters, returnType, async, body) =>
+      case machine.Extern(functionName, parameters, _, returnType, async, body) =>
         val transformedParameters = parameters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
         if (async) {
           // receives only the stack, its stack pointer saved in it (see `ForeignJump`)

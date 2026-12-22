@@ -48,7 +48,6 @@ struct Pos c_bytearray_new(const Int size) {
 }
 
 Int c_bytearray_size(const struct Pos arr) {
-  erasePositive(arr);
   return arr.tag;
 }
 
@@ -79,8 +78,6 @@ struct Pos c_bytearray_copy(const struct Pos source, const Int sourceOffset,
   // memmove, not memcpy: the ranges may overlap, and may even be the same bytearray
   memmove(c_bytearray_data(target) + targetOffset,
           c_bytearray_data(source) + sourceOffset, length);
-  erasePositive(source);
-  erasePositive(target);
   return Unit;
 }
 
@@ -208,14 +205,10 @@ struct Pos c_bytearray_equal(const struct Pos left, const struct Pos right) {
     uint64_t left_size = left.tag;
     uint64_t right_size = right.tag;
     if (left_size != right_size) {
-        erasePositive(left);
-        erasePositive(right);
         return BooleanFalse;
     }
 
     int cmp = memcmp(c_bytearray_data(left), c_bytearray_data(right), left_size);
-    erasePositive(left);
-    erasePositive(right);
     return (cmp == 0 ? BooleanTrue : BooleanFalse);
 }
 
@@ -228,15 +221,10 @@ Int c_bytearray_compare(const struct Pos left, const struct Pos right) {
     uint8_t* right_data = c_bytearray_data(right);
 
     if (left_data == right_data) {
-        erasePositive(left);
-        erasePositive(right);   
         return 0;
     }
 
     int cmp = memcmp(left_data, right_data, min_size);
-
-    erasePositive(left);
-    erasePositive(right);
 
     if (cmp < 0) {
         return -1;
@@ -259,7 +247,6 @@ struct Pos c_bytearray_substring(const struct Pos str, uint64_t start, uint64_t 
     for (uint64_t j = 0; j < substr.tag; ++j) {
         c_bytearray_data(substr)[j] = c_bytearray_data(str)[start+j];
     }
-    erasePositive(str);
     return substr;
 }
 
@@ -297,7 +284,6 @@ uint32_t c_bytearray_character_at(const struct Pos str, const uint64_t index) {
         }
     }
 
-    erasePositive(str);
     return character;
 }
 

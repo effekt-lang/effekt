@@ -59,7 +59,7 @@ object Transformer {
   }
 
   def transform(extern: core.Extern)(using BlocksParamsContext, DeclarationContext, ErrorReporter): Declaration = extern match {
-    case core.Extern.Def(name, qualifiedSignature, tps, cparams, vparams, bparams, ret, capture, body) =>
+    case core.Extern.Def(name, qualifiedSignature, tps, cparams, vparams, borrowed, bparams, ret, capture, body) =>
       // TODO delete, and/or enforce at call site (ImpureApp)
       if bparams.nonEmpty then ErrorReporter.abort("Foreign functions currently cannot take block arguments.")
 
@@ -95,7 +95,7 @@ object Transformer {
         case _ => ()
       }
       noteDefinition(name, transformedParams, Nil, isExternAsync)
-      Extern(transform(name), transformedParams, transformedRet, isExternAsync, transform(body))
+      Extern(transform(name), transformedParams, borrowed, transformedRet, isExternAsync, transform(body))
 
     case core.Extern.Include(ff, contents) =>
       Include(ff, contents)

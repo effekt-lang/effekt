@@ -15,7 +15,7 @@ import scala.collection.mutable
  *   - `jump` (the arguments for the label's owned parameters), `invoke`, `return` and `jump!`,
  *   - `make` and `new` (the values they store), `var` and `storeVar` (the value they store),
  *   - `push` and `reset` (the free variables of their frame), `resume` (the resumption),
- *   - `let!` (its arguments), and `coerce` between counted types,
+ *   - `let!` (its arguments but those for borrowed parameters of the extern), and `coerce` between counted types,
  *   - `erase`, and `consume` (the scrutinee of a switch).
  *
  * An owned value is shared before each such use but its last one, and erased right after it is bound if
@@ -26,6 +26,11 @@ import scala.collection.mutable
  *   - the borrowed parameters of a label, which its caller keeps alive while the label runs,
  *   - in the rest of `push` and `reset`, the free variables of the frame, which the frame owns,
  *   - the fields that a switch on a borrowed value binds.
+ *
+ * An extern definition marks the parameters it borrows (`borrow`): the caller keeps such an argument alive
+ * during the call, and erases it afterwards if it owns it and does not use it any more. An async extern
+ * holds the stack until it returns to it, which keeps the values borrowed here alive; the owned ones
+ * go into a frame pushed before `jump!`, which erases them when the extern returns to it.
  *
  * A borrowed value stays alive as long as the frames below are not captured, so `shift` shares the
  * borrowed values that its rest uses, which then owns them.
@@ -52,20 +57,24 @@ object ReferenceCounting {
     case _ => false
   }
 
-  /** For each label, which of its parameters are owned. */
+  /** For each label and extern, which of its parameters are owned. */
   type Ownership = Map[String, List[Boolean]]
 
   def transform(program: Program): Program = program match {
     case Program(declarations, definitions, entry) =>
       // every counted parameter starts borrowed; parameters become owned until no use demands more
-      var ownership: Ownership = definitions.map { case Definition(label, _) =>
+      val externs: Ownership = declarations.collect {
+        case Extern(name, _, borrowed, _, _, _) => name -> borrowed.map(!_)
+      }.toMap
+      val asyncReturns = declarations.collect { case Extern(name, _, _, returnType, true, _) => name -> returnType }.toMap
+      var ownership: Ownership = externs ++ definitions.map { case Definition(label, _) =>
         label.name -> label.environment.map { p => !isCounted(p.tpe) }
       }.toMap.updated(entry.name, entry.environment.map(_ => true))
       var result: List[Definition] = Nil
       var changed = true
       while (changed) {
         val demands = mutable.Set.empty[(String, Int)]
-        result = definitions.map(transform(_, ownership, demands))
+        result = definitions.map(transform(_, ownership, asyncReturns, demands))
         ownership = demands.foldLeft(ownership) { case (o, (label, i)) => o.updated(label, o(label).updated(i, true)) }
         changed = demands.nonEmpty
       }
@@ -78,7 +87,7 @@ object ReferenceCounting {
    * @param demands owned parameters this finds: of this label, when it consumes them, and of labels it
    *                jumps to, when it passes them an owned value
    */
-  case class Context(ownership: Ownership, borrowed: Set[Variable], label: String,
+  case class Context(ownership: Ownership, asyncReturns: Map[String, Type], borrowed: Set[Variable], label: String,
                      parameters: Map[Variable, Int], demands: mutable.Set[(String, Int)]) {
     def isBorrowed(v: Variable): Boolean = borrowed.contains(v)
     def borrowing(vs: Iterable[Variable]): Context = copy(borrowed = borrowed ++ vs.filter(v => isCounted(v.tpe)))
@@ -86,10 +95,10 @@ object ReferenceCounting {
     def demand(v: Variable): Unit = if (isBorrowed(v)) parameters.get(v).foreach { i => demands += ((label, i)) }
   }
 
-  def transform(definition: Definition, ownership: Ownership, demands: mutable.Set[(String, Int)]): Definition = definition match {
+  def transform(definition: Definition, ownership: Ownership, asyncReturns: Map[String, Type], demands: mutable.Set[(String, Int)]): Definition = definition match {
     case Definition(label, body) =>
       val parameters = label.environment.zip(ownership(label.name)).zipWithIndex.collect { case ((p, false), i) => p -> i }.toMap
-      given Context = Context(ownership, parameters.keySet, label.name, parameters, demands)
+      given Context = Context(ownership, asyncReturns, parameters.keySet, label.name, parameters, demands)
       Definition(label, eraseUnused(label.environment, transform(body)))
   }
 
@@ -159,10 +168,22 @@ object ReferenceCounting {
       share(borrowedInRest, Shift(name, prompt, eraseUnused(List(name), transform(rest)(using C.owning))))
 
     case ForeignCall(name, builtin, arguments, rest) =>
-      consume(arguments, freeVariables(rest), ForeignCall(name, builtin, arguments, eraseUnused(List(name), transform(rest))))
+      val owned = C.ownership.getOrElse(builtin, arguments.map(_ => true))
+      val (handed, lent) = arguments.zip(owned).partition(_._2) match { case (g, l) => (g.map(_._1), l.map(_._1).distinct) }
+      consume(handed, freeVariables(rest) ++ lent, ForeignCall(name, builtin, arguments, eraseUnused(name :: lent, transform(rest))))
 
     case ForeignJump(builtin, arguments) =>
-      consume(arguments, Set.empty, ForeignJump(builtin, arguments))
+      val owned = C.ownership.getOrElse(builtin, arguments.map(_ => true))
+      val handed = arguments.zip(owned).collect { case (argument, true) => argument }
+      // the extern holds the stack until it returns, so what is borrowed here stays alive; what is owned here
+      // goes into a frame that erases it when the extern returns to it
+      val lent = arguments.zip(owned).collect { case (argument, false) if isCounted(argument.tpe) && !C.isBorrowed(argument) => argument }.distinct
+      if (lent.isEmpty) consume(handed, Set.empty, ForeignJump(builtin, arguments))
+      else {
+        val result = Variable(Transformer.freshName("returned"), C.asyncReturns(builtin))
+        val frame = Clause(List(result), lent.foldRight(Return(List(result)): Statement)(Erase(_, _)))
+        PushFrame(frame, consume(handed, Set.empty, ForeignJump(builtin, arguments))(using C.borrowing(lent)))
+      }
 
     case Coerce(name, value, rest) if isCounted(value.tpe, name.tpe) =>
       consume(List(value), freeVariables(rest), Coerce(name, value, eraseUnused(List(name), transform(rest))))

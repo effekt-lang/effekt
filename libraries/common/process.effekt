@@ -50,14 +50,14 @@ def onStderr(opts: SpawnOptions, callback: String => Unit at {io, global}): Spaw
 def withStdin(opts: SpawnOptions, callback: WritableStream => Unit at {io, global}): SpawnOptions =
   SpawnOptions(Some(internal::chain(opts.stdin, callback)), opts.stdout, opts.stderr)
 
-extern def write(to: WritableStream, s: String) at io: Unit =
+extern def write(borrow to: WritableStream, s: String) at io: Unit =
   jsNode """${to}.write(${s})"""
   llvm """
     call void @c_write_stream(%Pos ${to}, %Pos ${s})
     ret %Pos zeroinitializer
   """
 
-extern def close(to: WritableStream) at io: Unit =
+extern def close(borrow to: WritableStream) at io: Unit =
   jsNode """${to}.end()"""
   llvm """
     call void @c_close_stream(%Pos ${to})
@@ -136,7 +136,7 @@ namespace internal {
     declare void @c_close_stream(%Pos)
   """
 
-  extern def spawn(cmd: String, args: Array[String],
+  extern def spawn(borrow cmd: String, borrow args: Array[String],
       pipeStdin: Int, stdin: WritableStream => Unit at {io, global},
       pipeStdout: Int, stdout: String => Unit at {io, global},
       pipeStderr: Int, stderr: String => Unit at {io, global}) at async: Int =

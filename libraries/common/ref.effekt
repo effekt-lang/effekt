@@ -103,7 +103,7 @@ extern def ref[T](init: T) at global: Ref[T] =
   """
 
 /// Gets the referenced element of the `ref` in constant time.
-extern def get[T](ref: Ref[T]) at global: T =
+extern def get[T](borrow ref: Ref[T]) at global: T =
   js "${ref}.value"
   chez "(ref-get ${T} ${ref})"
 llvm """
@@ -112,13 +112,12 @@ llvm """
     %refField = load ${T}, ptr %refField_pointer
 
     tail call void @"share.${T}"(${T} %refField)
-    tail call void @erasePositive(%Pos ${ref})
 
     ret ${T} %refField
   """
 
 /// Sets the referenced element of the `ref` to `value` in constant time.
-extern def set[T](ref: Ref[T], value: T) at global: Unit =
+extern def set[T](borrow ref: Ref[T], value: T) at global: Unit =
   js "ref$set(${ref}, ${value})"
   chez "(ref-set ${T} ${ref} ${value})"
   llvm """
@@ -129,7 +128,6 @@ extern def set[T](ref: Ref[T], value: T) at global: Unit =
 
     tail call void @"erase.${T}"(${T} %field)
     store ${T} ${value}, ptr %field_pointer
-    tail call void @erasePositive(%Pos ${ref})
 
     ret %Pos zeroinitializer
   """

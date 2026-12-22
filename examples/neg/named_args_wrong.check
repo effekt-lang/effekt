@@ -3,7 +3,7 @@
        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
      There are multiple overloads, which all fail to check:
- 50  * extern def println(value: String): Unit =   /libraries/common/effekt.effekt:50:12
+ 50  * extern def println(borrow value: String): Unit =   /libraries/common/effekt.effekt:50:12
                   ^^^^^^^
   4  |    println(length(y = 3.0, x = 4.0)) // ERROR named argument   examples/neg/named_args_wrong.effekt:4:11
      |            ^^^^^^^^^^^^^^^^^^^^^^^^ Cannot typecheck call.
@@ -20,7 +20,7 @@
   4  |  |  |    println(length(y = 3.0, x = 4.0)) // ERROR named argument
      |  |  |            ^^^^^^^^^^^^^^^^^^^^^^^^ Unexpected name in named argument: got x, but expected y in this position. Named arguments must still be in the correct position.
      |  |
-154  |  |  * extern def length(str: String) at {}: Int =   /libraries/common/effekt.effekt:154:12
+154  |  |  * extern def length(borrow str: String) at {}: Int =   /libraries/common/effekt.effekt:154:12
      |  |               ^^^^^^
   4  |  |  |    println(length(y = 3.0, x = 4.0)) // ERROR named argument   examples/neg/named_args_wrong.effekt:4:11
      |  |  |            ^^^^^^^^^^^^^^^^^^^^^^^^ Wrong number of arguments to length: expected 1 value argument, but got 2 value arguments
@@ -39,7 +39,7 @@
   4  |  |  |    println(length(y = 3.0, x = 4.0)) // ERROR named argument
      |  |  |            ^^^^^^^^^^^^^^^^^^^^^^^^ Unexpected name in named argument: got x, but expected y in this position. Named arguments must still be in the correct position.
      |  |
-154  |  |  * extern def length(str: String) at {}: Int =   /libraries/common/effekt.effekt:154:12
+154  |  |  * extern def length(borrow str: String) at {}: Int =   /libraries/common/effekt.effekt:154:12
      |  |               ^^^^^^
   4  |  |  |    println(length(y = 3.0, x = 4.0)) // ERROR named argument   examples/neg/named_args_wrong.effekt:4:11
      |  |  |            ^^^^^^^^^^^^^^^^^^^^^^^^ Wrong number of arguments to length: expected 1 value argument, but got 2 value arguments
