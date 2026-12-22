@@ -3,7 +3,7 @@
        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
      There are multiple overloads, which all fail to check:
- 50  * extern def println(value: String): Unit =   /libraries/common/effekt.effekt:50:12
+ 50  * extern def println(borrow value: String): Unit =   /libraries/common/effekt.effekt:50:12
                   ^^^^^^^
   4  |    println(length(y = 3.0, x = 4.0)) // ERROR named argument   examples/neg/named_args_wrong.effekt:4:11
      |            ^^^^^^^^^^^^^^^^^^^^^^^^ Cannot typecheck call.

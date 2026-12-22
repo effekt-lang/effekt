@@ -277,7 +277,7 @@ namespace internal {
     }
   """
 
-  extern def resolve(host: String) at async: Int =
+  extern def resolve(borrow host: String) at async: Int =
     jsNode "$effekt.capture(k => network$resolve(${host}, k))"
     llvm """
       notail call void @c_tcp_resolve(%Pos ${host}, %Stack %stack)
@@ -306,21 +306,21 @@ namespace internal {
       ret %Pos zeroinitializer
     """
 
-  extern def connect(address: Address, port: Int) at async: Int =
+  extern def connect(borrow address: Address, port: Int) at async: Int =
     jsNode "$effekt.capture(k => network$connect(${address}, ${port}, k))"
     llvm """
       notail call void @c_tcp_connect(%Pos ${address}, %Int ${port}, %Stack %stack)
       ret { i1, %Int } { i1 0, %Int poison }
     """
 
-  extern def read(handle: Connection, buffer: ByteArray, offset: Int, size: Int) at async: Int =
+  extern def read(handle: Connection, borrow buffer: ByteArray, offset: Int, size: Int) at async: Int =
     jsNode "$effekt.capture(k => network$read(${handle}, ${buffer}, ${offset}, ${size}, k))"
     llvm """
       notail call void @c_tcp_read(%Int ${handle}, %Pos ${buffer}, %Int ${offset}, %Int ${size}, %Stack %stack)
       ret { i1, %Int } { i1 0, %Int poison }
     """
 
-  extern def write(handle: Connection, buffer: ByteArray, offset: Int, size: Int) at async: Int =
+  extern def write(handle: Connection, borrow buffer: ByteArray, offset: Int, size: Int) at async: Int =
     jsNode "$effekt.capture(k => network$write(${handle}, ${buffer}, ${offset}, ${size}, k))"
     llvm """
       notail call void @c_tcp_write(%Int ${handle}, %Pos ${buffer}, %Int ${offset}, %Int ${size}, %Stack %stack)
@@ -334,7 +334,7 @@ namespace internal {
       ret { i1, %Pos } { i1 0, %Pos poison }
     """
 
-  extern def bind(address: Address, port: Int) at async: Int =
+  extern def bind(borrow address: Address, port: Int) at async: Int =
     jsNode "$effekt.capture(k => network$bind(${address}, ${port}, k))"
     llvm """
       notail call void @c_tcp_bind(%Pos ${address}, %Int ${port}, %Stack %stack)

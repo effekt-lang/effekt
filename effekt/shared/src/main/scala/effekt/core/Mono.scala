@@ -585,7 +585,7 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
     }
 
     private def extern(extern: Extern, env: Environment)(using Context): Flows = extern match {
-      case Extern.Def(id, _, tparams, cparams, vparams, bparams, result, _, body) =>
+      case Extern.Def(id, _, tparams, cparams, vparams, _, bparams, result, _, body) =>
         val local = env.bind(id, tparams)
         vparams.flatMap(param => valueType(param.tpe, local)._2) ++
           bparams.flatMap(param => blockType(param.tpe, local)._2) ++
@@ -1029,7 +1029,7 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
         }
 
         val polyExternDefs: Set[Id] = externs.collect {
-          case Extern.Def(id, _, tparams, _, _, _, _, _, _) if tparams.nonEmpty => id
+          case Extern.Def(id, _, tparams, _, _, _, _, _, _, _) if tparams.nonEmpty => id
         }.toSet
         val monoContext = State(solution, monoFunNames, monoTpeNames.toMap, polyExternDefs)
         val monoDecls = declarations.flatMap(monomorphize(_)(using monoContext)(using dctx))

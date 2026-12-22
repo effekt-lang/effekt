@@ -266,35 +266,35 @@ namespace internal {
     declare void @c_fs_mkdir(%Pos, %Stack)
   """
 
-  extern def openForReading(path: String) at async: Int =
+  extern def openForReading(borrow path: String) at async: Int =
     jsNode "$effekt.capture(callback => filesystem$open(${path}, 'r', callback))"
     llvm """
       notail call void @c_fs_open_reading(%Pos ${path}, %Stack %stack)
       ret { i1, %Int } { i1 0, %Int poison }
     """
 
-  extern def openForWriting(path: String) at async: Int =
+  extern def openForWriting(borrow path: String) at async: Int =
     jsNode "$effekt.capture(callback => filesystem$open(${path}, 'w', callback))"
     llvm """
       notail call void @c_fs_open_writing(%Pos ${path}, %Stack %stack)
       ret { i1, %Int } { i1 0, %Int poison }
     """
 
-  extern def openForAppending(path: String) at async: Int =
+  extern def openForAppending(borrow path: String) at async: Int =
     jsNode "$effekt.capture(callback => filesystem$open(${path}, 'a', callback))"
     llvm """
       notail call void @c_fs_open_appending(%Pos ${path}, %Stack %stack)
       ret { i1, %Int } { i1 0, %Int poison }
     """
 
-  extern def read(file: File, buffer: ByteArray, offset: Int, size: Int, position: Int) at async: Int =
+  extern def read(file: File, borrow buffer: ByteArray, offset: Int, size: Int, position: Int) at async: Int =
     jsNode "$effekt.capture(callback => filesystem$read(${file}, ${buffer}, ${offset}, ${size}, ${position}, callback))"
     llvm """
       notail call void @c_fs_read(%Int ${file}, %Pos ${buffer}, %Int ${offset}, %Int ${size}, %Int ${position}, %Stack %stack)
       ret { i1, %Int } { i1 0, %Int poison }
     """
 
-  extern def write(file: File, buffer: ByteArray, offset: Int, size: Int, position: Int) at async: Int =
+  extern def write(file: File, borrow buffer: ByteArray, offset: Int, size: Int, position: Int) at async: Int =
     jsNode "$effekt.capture(callback => filesystem$write(${file}, ${buffer}, ${offset}, ${size}, ${position}, callback))"
     llvm """
       notail call void @c_fs_write(%Int ${file}, %Pos ${buffer}, %Int ${offset}, %Int ${size}, %Int ${position}, %Stack %stack)
@@ -313,7 +313,7 @@ namespace internal {
     jsNode "${handle}"
     llvm "ret %Int ${handle}"
 
-  extern def mkdir(path: String) at async: Int =
+  extern def mkdir(borrow path: String) at async: Int =
     jsNode "$effekt.capture(callback => filesystem$mkdir(${path}, callback))"
     llvm """
       notail call void @c_fs_mkdir(%Pos ${path}, %Stack %stack)

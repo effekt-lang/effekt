@@ -122,7 +122,8 @@ case class Property(id: Id, tpe: BlockType) extends Tree
 enum Extern extends Tree {
   case Data(id: Id, tparams: List[Id], body: ExternBody[Nothing])
   case Interface(id: Id, tparams: List[Id], body: ExternBody[Nothing])
-  case Def(id: Id, qualifiedSignature: QualifiedSignature, tparams: List[Id], cparams: List[Id], vparams: List[ValueParam], bparams: List[BlockParam], ret: ValueType, annotatedCapture: Captures, body: ExternBody[ExternSplice])
+  /** `borrowed`: for each value parameter, whether it is marked `borrow` (see [[effekt.machine.ReferenceCounting]]) */
+  case Def(id: Id, qualifiedSignature: QualifiedSignature, tparams: List[Id], cparams: List[Id], vparams: List[ValueParam], borrowed: List[Boolean], bparams: List[BlockParam], ret: ValueType, annotatedCapture: Captures, body: ExternBody[ExternSplice])
   case Include(featureFlag: FeatureFlag, contents: String)
 }
 
@@ -576,8 +577,8 @@ object Tree {
     }
     def rewrite(e: Extern): Extern = e match {
       case e @ (Extern.Data(_,_,_) | Extern.Include(_,_) | Extern.Interface(_,_,_)) => e
-      case Extern.Def(id, qualifiedSignature, tps, cps, vps, bps, ret, capts, body) =>
-        Extern.Def(rewrite(id), qualifiedSignature, tps map rewrite, cps map rewrite, vps map rewrite, bps map rewrite, rewrite(ret), rewrite(capts), rewrite(body))
+      case Extern.Def(id, qualifiedSignature, tps, cps, vps, borrowed, bps, ret, capts, body) =>
+        Extern.Def(rewrite(id), qualifiedSignature, tps map rewrite, cps map rewrite, vps map rewrite, borrowed, bps map rewrite, rewrite(ret), rewrite(capts), rewrite(body))
     }
     def rewrite(d: Declaration): Declaration = d match {
       case Declaration.Data(id, tparams, constructors) =>
@@ -834,8 +835,8 @@ object Tree {
     }
 
     def rewrite(e: Extern): Extern = e match {
-      case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, bparams, ret, annotatedCapture, body) =>
-        Extern.Def(rewrite(id), qualifiedSignature, tparams.map(rewrite), cparams.map(rewrite), vparams.map(rewrite), bparams.map(rewrite),
+      case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, borrowed, bparams, ret, annotatedCapture, body) =>
+        Extern.Def(rewrite(id), qualifiedSignature, tparams.map(rewrite), cparams.map(rewrite), vparams.map(rewrite), borrowed, bparams.map(rewrite),
           rewrite(ret), rewrite(annotatedCapture), rewrite(body).run())
       case Extern.Include(featureFlag, contents) => e
       case Extern.Data(id, tparams, body) => Extern.Data(rewrite(id), tparams.map(rewrite), body)
@@ -990,8 +991,8 @@ object Tree {
     }
     def rewrite(e: Extern)(using Ctx): Extern = e match {
       case e @ (Extern.Data(_,_,_) | Extern.Include(_,_) | Extern.Interface(_,_,_)) => e
-      case Extern.Def(id, qualifiedSignature, tps, cps, vps, bps, ret, capts, body) =>
-        Extern.Def(rewrite(id), qualifiedSignature, tps map rewrite, cps map rewrite, vps map rewrite, bps map rewrite, rewrite(ret), rewrite(capts), rewrite(body))
+      case Extern.Def(id, qualifiedSignature, tps, cps, vps, borrowed, bps, ret, capts, body) =>
+        Extern.Def(rewrite(id), qualifiedSignature, tps map rewrite, cps map rewrite, vps map rewrite, borrowed, bps map rewrite, rewrite(ret), rewrite(capts), rewrite(body))
     }
     def rewrite(d: Declaration)(using Ctx): Declaration = d match {
       case Declaration.Data(id, tparams, constructors) =>
@@ -1493,7 +1494,7 @@ object freeVariables {
       val boundBlocks = definitions.collect {
         case Toplevel.Def(id, block) => BlockParam(id, block.tpe, block.capt)
       } ++ externs.collect {
-        case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, bparams, ret, capt, _) =>
+        case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, _, bparams, ret, capt, _) =>
           BlockParam(id, BlockType.Function(tparams, cparams, vparams.map(_.tpe), bparams.map(_.tpe), List(ret)), capt)
       }
 
@@ -1516,7 +1517,7 @@ object freeVariables {
       }
 
       externs.foreach {
-        case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, bparams, ret, annotatedCapture, body) =>
+        case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, _, bparams, ret, annotatedCapture, body) =>
           val splices = body match {
             case ExternBody.StringExternBody(featureFlag, contents) => contents.args
             case ExternBody.Unsupported(_) => Nil
