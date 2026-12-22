@@ -74,10 +74,14 @@ object Transformer {
           val bodyName = s"${functionName}_body"
           val bodyType = StructureType(List(IntegerType1(), result), packed = false)
           emit(VerbatimFunction(Ccc(), bodyType, bodyName, Parameter(stackType, "stack") :: transformedParameters, transform(body)))
-          // not inlined and without the target's attributes (see `show(definitions)` in PrettyPrinter)
+          // not inlined, so that it has a return address of its own to resume at, and without the target's
+          // attributes (see `show(definitions)` in PrettyPrinter)
           defineLabel(functionName, Parameters(transformedParameters, Nil), noinline = true, targetAttributes = false) {
+            // the stack resumes at the wrapper's return address, so that it returns to the wrapper's caller
+            val returnAddress = LocalReference(PointerType(), freshName("returnAddress"))
+            emit(Call(returnAddress.name, Ccc(), PointerType(), addressOfReturnAddress, Nil))
             val stack = LocalReference(stackType, freshName("stack"))
-            emit(Call(stack.name, Ccc(), stackType, handOverStack, Nil))
+            emit(Call(stack.name, Ccc(), stackType, handOverStack, List(returnAddress)))
             val result = LocalReference(bodyType, freshName("result"))
             emit(Call(result.name, Ccc(), bodyType, ConstantGlobal(bodyName), stack :: parameters.map(transform)))
             val now = LocalReference(IntegerType1(), freshName("now"))

@@ -1211,10 +1211,11 @@ define private %Stack @withEmptyStack() {
     ret %Stack %stack
 }
 
-; the current stack, its stack pointer saved in it, for an async extern to hand on
-define private %Stack @handOverStack() alwaysinline {
+; the current stack, for an async extern to hand on, with the stack pointer at which it resumes saved in it:
+; the address of the wrapper's return address, which the wrapper takes (`llvm.addressofreturnaddress`), so
+; that resuming returns to the wrapper's caller whatever frame the wrapper has
+define private %Stack @handOverStack(%StackPointer %stackPointer) alwaysinline {
     %stack = call %Stack @llvm.aarch64.effekt.get.stack()
-    %stackPointer = call %StackPointer @llvm.aarch64.effekt.get.sp()
     %saved = call %Stack @saveStackPointer(%Stack %stack, %StackPointer %stackPointer)
     ret %Stack %saved
 }
