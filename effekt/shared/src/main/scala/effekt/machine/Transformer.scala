@@ -68,6 +68,12 @@ object Transformer {
       }
       val transformedRet = transformExtern(ret)
       val isExternAsync = capture.contains(symbols.builtins.AsyncCapability.capture)
+      val borrowed = vparams.map {
+        case core.ValueParam(p: symbols.ValueParam, _) => p.isBorrowed
+        case _ => false
+      }
+      if isExternAsync && borrowed.contains(true) then
+        ErrorReporter.abort("Async foreign functions own their arguments; they cannot borrow them.")
       body match {
         // the generated C wrapper is a function that returns in C, but async externs receive the stack as an arg and return to the stack pointer in it
         case core.ExternBody.StringExternBody(ff, _) if isExternAsync && ff.matches("c") =>
@@ -95,7 +101,7 @@ object Transformer {
         case _ => ()
       }
       noteDefinition(name, transformedParams, Nil, isExternAsync)
-      Extern(transform(name), transformedParams, transformedRet, isExternAsync, transform(body))
+      Extern(transform(name), transformedParams, borrowed, transformedRet, isExternAsync, transform(body))
 
     case core.Extern.Include(ff, contents) =>
       Include(ff, contents)

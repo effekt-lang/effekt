@@ -1,0 +1,7 @@
+// an async extern's arguments outlive the call, so it cannot borrow them
+extern def nap(borrow s: String, millis: C::Int64) at async: C::Int64 = c "c_nap"
+
+def main() = {
+  nap("x", C::Int64(5))
+  ()
+}

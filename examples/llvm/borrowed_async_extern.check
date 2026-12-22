@@ -1,0 +1,1 @@
+[error] Async foreign functions own their arguments; they cannot borrow them. [machine]
