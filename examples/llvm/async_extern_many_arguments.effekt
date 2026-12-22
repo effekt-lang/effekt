@@ -1,0 +1,77 @@
+import io
+
+// An async extern with more arguments than fit in registers (26 words): it receives all of them, before and after
+// it hands the stack on.
+extern def digits(borrow s1: String, borrow s2: String, borrow s3: String, borrow s4: String, borrow s5: String, borrow s6: String, borrow s7: String, borrow s8: String, borrow s9: String, borrow s10: String, borrow s11: String, borrow s12: String, borrow s13: String) at async: Int =
+  llvm """
+    %r0 = add %Int 0, 0
+    %n1 = call %Int @c_bytearray_size(%Pos ${s1})
+    %m1 = mul %Int %r0, 10
+    %r1 = add %Int %m1, %n1
+    %n2 = call %Int @c_bytearray_size(%Pos ${s2})
+    %m2 = mul %Int %r1, 10
+    %r2 = add %Int %m2, %n2
+    %n3 = call %Int @c_bytearray_size(%Pos ${s3})
+    %m3 = mul %Int %r2, 10
+    %r3 = add %Int %m3, %n3
+    %n4 = call %Int @c_bytearray_size(%Pos ${s4})
+    %m4 = mul %Int %r3, 10
+    %r4 = add %Int %m4, %n4
+    %n5 = call %Int @c_bytearray_size(%Pos ${s5})
+    %m5 = mul %Int %r4, 10
+    %r5 = add %Int %m5, %n5
+    %n6 = call %Int @c_bytearray_size(%Pos ${s6})
+    %m6 = mul %Int %r5, 10
+    %r6 = add %Int %m6, %n6
+    %n7 = call %Int @c_bytearray_size(%Pos ${s7})
+    %m7 = mul %Int %r6, 10
+    %r7 = add %Int %m7, %n7
+    %n8 = call %Int @c_bytearray_size(%Pos ${s8})
+    %m8 = mul %Int %r7, 10
+    %r8 = add %Int %m8, %n8
+    %n9 = call %Int @c_bytearray_size(%Pos ${s9})
+    %m9 = mul %Int %r8, 10
+    %r9 = add %Int %m9, %n9
+    %n10 = call %Int @c_bytearray_size(%Pos ${s10})
+    %m10 = mul %Int %r9, 10
+    %r10 = add %Int %m10, %n10
+    %n11 = call %Int @c_bytearray_size(%Pos ${s11})
+    %m11 = mul %Int %r10, 10
+    %r11 = add %Int %m11, %n11
+    %n12 = call %Int @c_bytearray_size(%Pos ${s12})
+    %m12 = mul %Int %r11, 10
+    %r12 = add %Int %m12, %n12
+    %n13 = call %Int @c_bytearray_size(%Pos ${s13})
+    %m13 = mul %Int %r12, 10
+    %r13 = add %Int %m13, %n13
+    %result.0 = insertvalue { i1, %Int } { i1 1, %Int poison }, %Int %r13, 1
+    ret { i1, %Int } %result.0
+  """
+
+extern def yielding(borrow s1: String, borrow s2: String, borrow s3: String, borrow s4: String, borrow s5: String, borrow s6: String, borrow s7: String, borrow s8: String, borrow s9: String, borrow s10: String, borrow s11: String, borrow s12: String, borrow s13: String) at async: Unit =
+  llvm """
+    notail call void @c_yield(%Stack %stack)
+    ret { i1, %Pos } { i1 0, %Pos poison }
+  """
+
+def text(n: Int): String = if (n == 0) "" else "x" ++ text(n - 1)
+
+def main() = {
+  val s1 = text(1)
+  val s2 = text(2)
+  val s3 = text(3)
+  val s4 = text(4)
+  val s5 = text(5)
+  val s6 = text(6)
+  val s7 = text(7)
+  val s8 = text(8)
+  val s9 = text(9)
+  val s10 = text(0)
+  val s11 = text(1)
+  val s12 = text(2)
+  val s13 = text(3)
+  println(digits(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13))
+  yielding(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13)
+  println(digits(s13, s12, s11, s10, s9, s8, s7, s6, s5, s4, s3, s2, s1))
+  println(digits(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13))
+}

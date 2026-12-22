@@ -76,7 +76,7 @@ object Transformer {
           emit(VerbatimFunction(Ccc(), bodyType, bodyName, Parameter(stackType, "stack") :: transformedParameters, transform(body)))
           // not inlined, so that it has a return address of its own to resume at, and without the target's
           // attributes (see `show(definitions)` in PrettyPrinter)
-          defineLabel(functionName, Parameters(transformedParameters, Nil), noinline = true, targetAttributes = false) {
+          defineLabel(functionName, registerParameters(0, parameters), noinline = true, targetAttributes = false) {
             // the stack resumes at the wrapper's return address, so that it returns to the wrapper's caller
             val returnAddress = LocalReference(PointerType(), freshName("returnAddress"))
             emit(Call(returnAddress.name, Ccc(), PointerType(), addressOfReturnAddress, Nil))
@@ -449,9 +449,7 @@ object Transformer {
 
       case machine.ForeignJump(foreign, values) =>
         emit(Comment(s"foreignJump $foreign, ${values.length} values"))
-        val returned = LocalReference(returnedType, freshName("returned"))
-        emit(Call(returned.name, Effektcc(), returnedType, ConstantGlobal(foreign), values.map(transform), musttail = true))
-        Ret(returned)
+        tailCall(ConstantGlobal(foreign), registerArguments(0, values))
 
       case machine.ForeignCall(variable @ machine.Variable(resultName, resultType), foreign, values, rest) =>
         emit(Comment(s"foreignCall $resultName : $resultType, foreign $foreign, ${values.length} values"))
