@@ -1,0 +1,13 @@
+import array
+import ref
+
+// `Array[C::Float]` and `Ref[C::Float]` are specialized to `float`
+def main() = {
+  val floats = array(3, C::Float(1.5))
+  floats.set(1, C::Float(2.5))
+  println(C::toFloat(floats.get(0)))
+  println(C::toFloat(floats.get(1)))
+  val r = ref(C::Float(0.25))
+  r.set(C::Float(0.75))
+  println(C::toFloat(r.get))
+}

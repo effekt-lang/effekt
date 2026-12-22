@@ -1,0 +1,42 @@
+import array
+import ref
+
+// `null` is a valid `C::Obj`: `effekt_share` and `effekt_erase` skip it
+extern def nullObj() at {}: C::Obj = llvm "ret %CObject null"
+
+extern def isNull(o: C::Obj) at {}: Bool = llvm """
+  %null = icmp eq %CObject ${o}, null
+  %result = zext i1 %null to i64
+  %bool = insertvalue %Pos zeroinitializer, i64 %result, 0
+  ret %Pos %bool
+"""
+
+extern def newObj(n: Int) at global: C::Obj = llvm """
+  %obj = call %CObject @effekt_alloc(ptr @freeObject, i64 8)
+  store i64 ${n}, ptr %obj
+  ret %CObject %obj
+"""
+
+extern def read(o: C::Obj) at global: Int = llvm """
+  %n = load i64, ptr ${o}
+  call void @effekt_erase(%CObject ${o})
+  ret i64 %n
+"""
+
+// `Array[C::Obj]` and `Ref[C::Obj]` are specialized to `%CObject`, which is reference counted
+def main() = {
+  val objs = array(2, nullObj())
+  println(isNull(objs.get(1)))
+  val r = ref(nullObj())
+  println(isNull(r.get))
+
+  objs.set(0, newObj(1))
+  objs.set(1, newObj(2))
+  objs.set(1, newObj(3))
+  println(objs.get(0).read + objs.get(1).read)
+  println(objs.get(1).read)
+  r.set(newObj(4))
+  r.set(newObj(5))
+  println(r.get.read)
+  println(r.get.read)
+}

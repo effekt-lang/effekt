@@ -34,4 +34,4 @@ def fromChez[A](l: CSList[A]): List[A] =
 // Old From Chez
 // -------------
 extern def toArray[A](l: CSList[A]) at {}: Array[A] =
-  chez "(list->vector ${l})"
+  chez "(array-from-list ${A} ${l})"
