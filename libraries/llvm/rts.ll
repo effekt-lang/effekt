@@ -205,7 +205,9 @@ define void @erasePositive(%Pos %value) alwaysinline {
 
     free:
     %objectEraser = getelementptr %Header, ptr %object, i64 0, i32 1
-    %eraser = load %Eraser, ptr %objectEraser, !alias.scope !14, !noalias !24, !invariant.group !60
+    ; LLVM 21's GVN miscompiles this load with `!invariant.group !60` when its address is a constant,
+    ; such as the eraser of a string literal; see https://github.com/effekt-lang/effekt/pull/1657
+    %eraser = load %Eraser, ptr %objectEraser, !alias.scope !14, !noalias !24 ; , !invariant.group !60
     musttail call void %eraser(%Pos %value)
     ret void
 
