@@ -46,4 +46,7 @@ trait EffektConfig {
 
   /** The target attributes of generated LLVM functions: none, as no LLVM is built here. */
   def llvmTargetAttributes(): List[(String, String)] = Nil
+
+  /** The architecture that LLVM code is shown for. */
+  def llvmArchitecture(): generator.llvm.Architecture = generator.llvm.Architecture.AArch64
 }

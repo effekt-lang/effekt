@@ -325,18 +325,23 @@ object LLVMRunner extends Runner[String] {
   case class Target(triple: String) {
     val arch: String = triple.takeWhile(_ != '-')
     def isAArch64: Boolean = arch == "aarch64" || arch == "arm64"
+    def isX86_64: Boolean = arch == "x86_64" || arch == "amd64"
     def isDarwin: Boolean = triple.contains("-darwin") || triple.contains("-macos")
     def isWindows: Boolean = triple.contains("-windows") || triple.contains("-mingw")
-
+    def architecture: generator.llvm.Architecture =
+      if (isX86_64) generator.llvm.Architecture.X86_64 else generator.llvm.Architecture.AArch64
   }
 
   lazy val defaultTarget: Target = Target(clangCmd.flatMap { clang =>
     try Some(Processes.output(scala.sys.process.Process(Seq(clang, "-print-target-triple"))).trim) catch { case _: Exception => None }
   }.getOrElse(""))
 
-  def target(using C: Context): Target = C.config.clangTarget.toOption.map(Target(_)).getOrElse(defaultTarget)
+  def target(using C: Context): Target = target(C.config)
+
+  def target(config: EffektConfig): Target = config.clangTarget.toOption.map(Target(_)).getOrElse(defaultTarget)
 
   lazy val lldCmd = discoverExecutable(List("ld64.lld"), List("--version"))
+  lazy val elfLldCmd = discoverExecutable(List("ld.lld"), List("--version"))
 
   private val targetAttributesCache = scala.collection.concurrent.TrieMap.empty[(Option[String], Boolean), List[(String, String)]]
 
@@ -400,10 +405,12 @@ object LLVMRunner extends Runner[String] {
     }
     Seq("-mllvm", option) ++ linkerOpts
 
-  // x20 and x21 hold the stack and its stack pointer (see `effektcc` and its intrinsics)
+  // x20 and x21 hold the stack and its stack pointer (see `effektcc` and its intrinsics); on x86-64, r14 and r15 do
   def reserveCalleeSavedRegisters(using C: Context): Seq[String] =
-    if (!target.isAArch64) return Seq()
-    val option = "-reserve-regs-for-regalloc=X20,X21"
+    val option =
+      if (target.isAArch64) "-reserve-regs-for-regalloc=X20,X21"
+      else if (target.isX86_64) "-x86-reserve-effekt-stack"
+      else return Seq()
     if (!useLTO) {
       Seq("-mllvm", option)
     } else if (target.isDarwin) {
@@ -419,6 +426,13 @@ object LLVMRunner extends Runner[String] {
    * Therefore, we use LLD on MacOS.
    */
   def linkWithLLD(using C: Context): Seq[String] = {
+    // under LTO, the linker generates the code, so it has to be the one built with `effektcc`
+    if (target.isX86_64 && !target.isDarwin && useLTO) elfLldCmd match {
+      case Some(_) => return Seq("-fuse-ld=lld")
+      case None =>
+        C.warning("Cannot find LLD (ld.lld)! Linking with clang's default linker, which needs a plugin from the LLVM with `effektcc`.")
+        return Seq()
+    }
     if (!target.isDarwin) return Seq()
 
     lldCmd match {
@@ -470,6 +484,9 @@ object LLVMRunner extends Runner[String] {
       clangArgs ++= Seq("-fsanitize=address,undefined", "-fstack-protector-all")
     }
 
+    if (target.isX86_64 && (target.isWindows || target.isDarwin)) {
+      C.abort(s"The LLVM backend does not support ${target.triple}: on x86-64 it supports Linux only.")
+    }
     if (target.triple.isEmpty) C.warning("Cannot determine clang's target triple: using no target-specific options.")
     clangArgs ++= disableShrinkWrapping
     clangArgs ++= reserveCalleeSavedRegisters

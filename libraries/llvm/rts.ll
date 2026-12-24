@@ -82,12 +82,13 @@
 ;   - as part of an intrusive linked-list of stacks (meta stack)
 %StackValue = type { %ReferenceCount, %StackPointer, %Limit, %Prompt, %Stack }
 
-; What an Effekt function returns: up to twenty words of results, in registers (x0 first, see
-; RetCC_AArch64_Effekt in LLVM); the words a function does not return are poison. Guaranteed tail
+; What an Effekt function returns, %Return, is defined by the generator: as many words of results as the
+; architecture returns in registers (twenty on AArch64, x0 first, and twelve on x86-64, rax first, see
+; RetCC_AArch64_Effekt and RetCC_X86_64_Effekt in LLVM); the words a function does not return are poison. Guaranteed tail
 ; calls pass on what the callee returns, so a function only returns at the end of a chain of tail
 ; calls, to whoever called the first one natively. The current stack and its stack pointer are in
-; x20 and x21 (see the intrinsics below).
-%Return = type { i64, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr }
+; registers: x20 and x21 on AArch64, r14 and r15 on x86-64. The generator replaces `aarch64` in the
+; names of the intrinsics below by `x86` there.
 
 declare ptr @llvm.aarch64.effekt.get.stack()
 declare ptr @llvm.addressofreturnaddress.p0()
@@ -694,7 +695,7 @@ define private %Stack @freshStack(%Stack %rest) {
     %limit = call ptr @acquireStack(i64 %size)
     %stack = call %Stack @stackAt(ptr %limit, i64 %size)
     ; the bottom of the stack: the return address `effekt_stack_bottom`
-    %stackPointer = getelementptr i8, %Stack %stack, i64 -8
+    %stackPointer = call ptr @stackBottom(%Stack %stack)
     store ptr @effekt_stack_bottom, ptr %stackPointer, !alias.scope !12, !noalias !22
 
     %stack.0 = insertvalue %StackValue zeroinitializer, %StackPointer %stackPointer, 1
@@ -1165,24 +1166,6 @@ define private void @freeStack(%StackPointer %stackPointer) alwaysinline {
     ret void
 }
 
-; RTS initialization
-
-define private effektcc %Return @topLevel(%Pos %val)
-    prefix [2 x i64] [i64 sub (i64 ptrtoint (ptr @topLevelSharer to i64), i64 ptrtoint (ptr @topLevel to i64)),
-                      i64 sub (i64 ptrtoint (ptr @topLevelEraser to i64), i64 ptrtoint (ptr @topLevel to i64))] {
-    %stack = call %Stack @llvm.aarch64.effekt.get.stack()
-    call %Stack @finishStack(%Stack %stack)
-    ret %Return undef
-}
-
-define private void @topLevelSharer(%Environment %environment) {
-    unreachable ; should never be called
-}
-
-define private void @topLevelEraser(%Environment %environment) {
-    unreachable ; should never be called
-}
-
 ; Arguments beyond the registers: the caller stores them here right before the call, the callee
 ; loads them on entry (see `splitArguments` in the generator).
 @effekt_arguments = global [64 x i64] zeroinitializer
@@ -1191,12 +1174,9 @@ define private void @topLevelEraser(%Environment %environment) {
 ;
 ; C enters Effekt code only through the functions below. Each runs a stack: a fresh one, whose bottom
 ; return address `effekt_stack_exit` finishes it, or a suspended one, which an async extern was given.
-; It calls effekt_switch natively from the entry stack `@effekt_entry`, which holds the return
-; addresses into C. Effekt code leaves to the innermost of them through `effekt_exit`: when a fresh
-; stack is finished, or when an async extern has handed its stack on.
-
-@effekt_entry_memory = global [4096 x ptr] zeroinitializer
-@effekt_entry = global %StackValue { %ReferenceCount 0, %StackPointer getelementptr (i8, ptr @effekt_entry_memory, i64 32768), %Limit @effekt_entry_memory, %Prompt null, %Stack null }
+; How they switch to it depends on the architecture: `runTopLevel`, `resume_*`, `run` and `run_*` are in
+; rts-aarch64.ll and rts-x86_64.ll. Effekt code leaves to the innermost of them through `effekt_exit`: when
+; a fresh stack is finished, or when an async extern has handed its stack on.
 
 declare effektcc %Return @effekt_exit()
 @effekt_stack_exit = external global i8
@@ -1224,61 +1204,14 @@ define private %Stack @handOverStack(%StackPointer %stackPointer) alwaysinline {
     ret %Stack %saved
 }
 
-; makes the entry stack current, giving the current stack and stack pointer of the C code
-define private { ptr, ptr } @enterFromC() alwaysinline {
-    %savedStack = call ptr @llvm.aarch64.effekt.get.stack()
-    %savedStackPointer = call ptr @llvm.aarch64.effekt.get.sp()
-    %entryStackPointer_pointer = getelementptr %StackValue, ptr @effekt_entry, i64 0, i32 1
-    %entryStackPointer = load %StackPointer, ptr %entryStackPointer_pointer
-    call void @llvm.aarch64.effekt.set.stack(%Stack @effekt_entry)
-    call void @llvm.aarch64.effekt.set.sp(%StackPointer %entryStackPointer)
-    %saved.0 = insertvalue { ptr, ptr } undef, ptr %savedStack, 0
-    %saved = insertvalue { ptr, ptr } %saved.0, ptr %savedStackPointer, 1
-    ret { ptr, ptr } %saved
-}
-
-; after Effekt code has left: keeps the entry stack's pointer and restores the C code's
-define private void @leaveToC({ ptr, ptr } %saved) alwaysinline {
-    %entryStackPointer = call ptr @llvm.aarch64.effekt.get.sp()
-    %entryStackPointer_pointer = getelementptr %StackValue, ptr @effekt_entry, i64 0, i32 1
-    store %StackPointer %entryStackPointer, ptr %entryStackPointer_pointer
-    %savedStack = extractvalue { ptr, ptr } %saved, 0
-    %savedStackPointer = extractvalue { ptr, ptr } %saved, 1
-    call void @llvm.aarch64.effekt.set.stack(ptr %savedStack)
-    call void @llvm.aarch64.effekt.set.sp(ptr %savedStackPointer)
-    ret void
-}
-
-define ccc void @runTopLevel(ptr %entry) noinline {
-    %stack = call %Stack @withEmptyStack()
-    %saved = call { ptr, ptr } @enterFromC()
-    call effektcc %Return @effekt_switch(%Stack %stack, ptr @enteredTopLevel, ptr %entry)
-    call void @leaveToC({ ptr, ptr } %saved)
-    ret void
-}
-
 define private effektcc %Return @enteredTopLevel(%Stack %previous, ptr %self, ptr %entry) {
     %returned = musttail call effektcc %Return %entry()
     ret %Return %returned
 }
 
-define ccc void @resume_Int(%Stack %stack, %Int %argument) noinline {
-    %saved = call { ptr, ptr } @enterFromC()
-    call effektcc %Return @effekt_switch(%Stack %stack, ptr @enteredResume_Int, %Int %argument)
-    call void @leaveToC({ ptr, ptr } %saved)
-    ret void
-}
-
 define private effektcc %Return @enteredResume_Int(%Stack %previous, ptr %self, %Int %argument) {
     %returned = insertvalue %Return poison, %Int %argument, 0
     ret %Return %returned
-}
-
-define ccc void @resume_Pos(%Stack %stack, %Pos %argument) noinline {
-    %saved = call { ptr, ptr } @enterFromC()
-    call effektcc %Return @effekt_switch(%Stack %stack, ptr @enteredResume_Pos, %Pos %argument)
-    call void @leaveToC({ ptr, ptr } %saved)
-    ret void
 }
 
 define private effektcc %Return @enteredResume_Pos(%Stack %previous, ptr %self, %Pos %argument) {
@@ -1289,14 +1222,6 @@ define private effektcc %Return @enteredResume_Pos(%Stack %previous, ptr %self, 
     ret %Return %returned
 }
 
-define ccc void @run(%Neg %function) noinline {
-    %stack = call %Stack @withEmptyStack()
-    %saved = call { ptr, ptr } @enterFromC()
-    call effektcc %Return @effekt_switch(%Stack %stack, ptr @enteredRun, %Neg %function)
-    call void @leaveToC({ ptr, ptr } %saved)
-    ret void
-}
-
 define private effektcc %Return @enteredRun(%Stack %previous, ptr %self, %Neg %function) {
     %arrayPointer = extractvalue %Neg %function, 0
     %object = extractvalue %Neg %function, 1
@@ -1305,28 +1230,12 @@ define private effektcc %Return @enteredRun(%Stack %previous, ptr %self, %Neg %f
     ret %Return %returned
 }
 
-define ccc void @run_Int(%Neg %function, %Int %argument) noinline {
-    %stack = call %Stack @withEmptyStack()
-    %saved = call { ptr, ptr } @enterFromC()
-    call effektcc %Return @effekt_switch(%Stack %stack, ptr @enteredRun_Int, %Neg %function, %Int %argument)
-    call void @leaveToC({ ptr, ptr } %saved)
-    ret void
-}
-
 define private effektcc %Return @enteredRun_Int(%Stack %previous, ptr %self, %Neg %function, %Int %argument) {
     %arrayPointer = extractvalue %Neg %function, 0
     %object = extractvalue %Neg %function, 1
     %functionPointer = load ptr, ptr %arrayPointer, !alias.scope !15, !noalias !25
     %returned = musttail call effektcc %Return %functionPointer(%Object %object, %Int %argument)
     ret %Return %returned
-}
-
-define ccc void @run_Pos(%Neg %function, %Pos %argument) noinline {
-    %stack = call %Stack @withEmptyStack()
-    %saved = call { ptr, ptr } @enterFromC()
-    call effektcc %Return @effekt_switch(%Stack %stack, ptr @enteredRun_Pos, %Neg %function, %Pos %argument)
-    call void @leaveToC({ ptr, ptr } %saved)
-    ret void
 }
 
 define private effektcc %Return @enteredRun_Pos(%Stack %previous, ptr %self, %Neg %function, %Pos %argument) {

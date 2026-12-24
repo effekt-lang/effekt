@@ -1,5 +1,7 @@
-// The runtime's routines in assembly (AArch64), for Mach-O (macOS) and ELF. The protocols they take part in
-// (switching stacks, entering Effekt code from C) are described in rts.ll.
+// The runtime's routines in assembly, for AArch64 (Mach-O and ELF) and x86-64 (ELF). The protocols they take part
+// in (switching stacks, entering Effekt code from C) are described in rts.ll.
+
+#if defined(__aarch64__)
 
 #ifdef __APPLE__
 #define SYMBOL(name) _##name
@@ -105,3 +107,150 @@ SYMBOL(effekt_exit):
 .globl SYMBOL(effekt_stack_exit)
 SYMBOL(effekt_stack_exit):
   b SYMBOL(effekt_finish)
+
+#elif defined(__x86_64__)
+
+// The current stack is in r14, its stack pointer is r15; rsp stays on the C stack. effektcc passes arguments in
+// rbx, rbp, r12, r13, rdi, rsi, ... (see X86EffektFrames.cpp and CC_X86_64_Effekt in LLVM). At the entry of a
+// function, r15 points to its return address, right below an address divisible by 16.
+
+// Right before a return address: the offsets from it to the sharer and the eraser of the frame
+.macro FRAME sharer, eraser
+  .quad \sharer - 771f
+  .quad \eraser - 771f
+771:
+.endm
+
+.intel_syntax noprefix
+
+// Calls and returns are jumps. A function that calls has a slot for the return address at the low end of its
+// frame, so that they do not move r15.
+.macro CALL target, sharer, eraser
+  lea r11, [rip + 771f]
+  mov [r15], r11
+  jmp \target
+  FRAME \sharer, \eraser
+.endm
+.macro RETURN
+  mov r11, [r15]
+  jmp r11
+.endm
+
+.text
+
+// effekt_switch(stack, function, ...): see "Switching stacks" in rts.ll
+.globl effekt_switch
+.p2align 4
+effekt_switch:
+  mov [r14 + 8], r15
+  mov r11, r14
+  mov r14, rbx
+  mov r15, [rbx + 8]
+  mov rbx, r11
+  jmp rbp
+
+// abort: effekt_abort_switch(stack, mark, left, function, ...), see the one for AArch64 above
+.globl effekt_abort_switch
+.p2align 4
+effekt_abort_switch:
+  mov r14, rbx
+  mov r15, rbp
+  jmp r13
+
+// the return address at the bottom of a stack
+.globl effekt_stack_bottom
+.p2align 4
+  FRAME .Lframe_bottom, .Lframe_bottom
+effekt_stack_bottom:
+  ud2
+
+// the sharer and the eraser at the bottom of a stack, which return
+.Lframe_bottom:
+  ret
+
+// try: effekt_try(body, ...), see the one for AArch64 above. It calls the body, with a frame of 16 bytes: the
+// slot and the alignment (see ReturnAddresses in X86EffektFrames.cpp). The return address of this call is the mark.
+.globl effekt_try
+.p2align 4
+effekt_try:
+  sub r15, 16
+  CALL rbx, .Lframe_try_share, .Lframe_try_erase
+  add r15, 16
+  RETURN
+
+.Lframe_try_share:
+  mov rax, [rdi + 8]
+  add rdi, 16
+  add rax, [rax - 16]
+  jmp rax
+.Lframe_try_erase:
+  mov rax, [rdi + 8]
+  add rdi, 16
+  add rax, [rax - 8]
+  jmp rax
+
+.globl effekt_try_stop
+.p2align 4
+  FRAME .Lframe_try_share, .Lframe_bottom
+effekt_try_stop:
+  add r15, 16
+  RETURN
+
+// effekt_enter(stack, function, ...): C enters Effekt code, see rts-x86_64.ll. The C stack that C functions
+// called from Effekt code run on starts below what is saved here; the one before is saved too, for C code that
+// was itself called from Effekt code.
+.globl effekt_enter
+.p2align 4
+effekt_enter:
+  push rbx
+  push rbp
+  push r12
+  push r13
+  push r14
+  push r15
+  push qword ptr [rip + effekt_c_stack]
+  mov [rip + effekt_c_stack], rsp
+  mov r14, rdi
+  xor ebx, ebx
+  mov rbp, rsi
+  mov r12, rdx
+  mov r13, rcx
+  mov rdi, r8
+  mov rsi, r9
+  mov r15, [r14 + 8]
+  jmp rbp
+
+// effekt_exit: returns from the innermost effekt_enter
+.globl effekt_exit
+.p2align 4
+effekt_exit:
+  mov rsp, [rip + effekt_c_stack]
+  pop qword ptr [rip + effekt_c_stack]
+  pop r15
+  pop r14
+  pop r13
+  pop r12
+  pop rbp
+  pop rbx
+  ret
+
+// the return address at the bottom of a fresh stack entered from C; effekt_finish does not return
+.globl effekt_stack_exit
+.p2align 4
+  FRAME .Lframe_bottom, .Lframe_bottom
+effekt_stack_exit:
+  jmp effekt_finish
+
+// the stack pointer for C functions called from Effekt code, divisible by 16
+.bss
+.p2align 3
+.globl effekt_c_stack
+.hidden effekt_c_stack
+effekt_c_stack:
+  .quad 0
+
+.section .note.GNU-stack, "", @progbits
+
+#else
+#error "effektcc is implemented for AArch64 and x86-64"
+#endif

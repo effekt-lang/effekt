@@ -16,12 +16,14 @@ import effekt.machine.Variable
 
 object Transformer {
 
-  val llvmFeatureFlags: List[String] = List("llvm", "c")
+  val llvmFeatureFlags: List[String] = List("llvm", "c") ++ Architecture.values.map(_.featureFlag)
 
   def transform(program: machine.Program)(using C: Context): List[Definition] = program match {
     case machine.Program(declarations, definitions, entry) =>
 
-      given MC: ModuleContext = ModuleContext(debug = C.config.debug());
+      given MC: ModuleContext = ModuleContext(debug = C.config.debug(), C.config.llvmArchitecture());
+      // before the runtime, which uses it (see rts.ll)
+      emit(Verbatim(s"%Return = type { ${List.tabulate(returnedWordCount) { i => if (i % 2 == 0) "i64" else "ptr" }.mkString(", ")} }"))
       declarations.foreach(transform);
       definitions.foreach(transform);
 
@@ -114,7 +116,11 @@ object Transformer {
       case machine.ExternInterface(name, tps, machine.ExternBody.Unsupported(missing)) =>
         emit(Verbatim(s"; unsupported extern interface ${name}: ${missing.explanation(llvmFeatureFlags)}"))
       case machine.Include(ff, content) =>
-        emit(Verbatim("; declaration include" ++ content))
+        val isForOther = Architecture.values.exists { other => other != architecture && ff.matches(other.featureFlag) }
+        // the runtime uses the names of the intrinsics for AArch64
+        if (!isForOther) {
+          emit(Verbatim("; declaration include" ++ content.replace(Architecture.AArch64.intrinsics, architecture.intrinsics)))
+        }
     }
 
   // Who extends an integer narrower than a word depends on the target,
@@ -837,11 +843,11 @@ object Transformer {
   }
 
   // The results of a native call are returned in the words of `%Return`, pairs of an `i64` and a `ptr`
-  // (in registers, see RetCC_AArch64_Effekt in LLVM). Each value consists of parts that are an `i64` or a
+  // (in registers, see RetCC_AArch64_Effekt and RetCC_X86_64_Effekt in LLVM). Each value consists of parts that are an `i64` or a
   // `ptr`; when the words of one kind run out, a part takes one of the other kind and is converted.
 
-  /** The number of words in `%Return` (see rts.ll). */
-  val returnedWordCount = 20
+  /** The number of words in `%Return` (emitted before the runtime). */
+  def returnedWordCount(using ModuleContext): Int = architecture.returnedWords
 
   def parts(tpe: machine.Type): Option[List[Type]] = tpe match {
     case machine.Positive() => Some(List(IntegerType64(), PointerType()))
@@ -856,7 +862,7 @@ object Transformer {
   }
 
   /** The values returned in the words of `%Return`, in order while they fit, and the others. */
-  def splitReturned(values: machine.Environment): (machine.Environment, machine.Environment) = {
+  def splitReturned(values: machine.Environment)(using ModuleContext): (machine.Environment, machine.Environment) = {
     var words = 0
     values.partition { value =>
       val fits = words + parts(value.tpe).get.size <= returnedWordCount
@@ -865,14 +871,14 @@ object Transformer {
     }
   }
 
-  def returnedInRegisters(values: machine.Environment): Boolean =
+  def returnedInRegisters(values: machine.Environment)(using ModuleContext): Boolean =
     values.map { v => parts(v.tpe) }.foldLeft[Option[Int]](Some(0)) { (n, p) => for { n <- n; p <- p } yield n + p.size }.exists(_ <= returnedWordCount)
 
   /** The type of a word of `%Return`: `i64` at even indices, `ptr` at odd ones. */
   def wordType(slot: Int): Type = if (slot % 2 == 0) IntegerType64() else PointerType()
 
   /** Where each part goes: an index into `%Return`, the next free word of its kind, or else of the other kind. */
-  def slots(kinds: List[Type]): List[Int] = {
+  def slots(kinds: List[Type])(using ModuleContext): List[Int] = {
     var integers = (0 until returnedWordCount by 2).toList
     var pointers = (1 until returnedWordCount by 2).toList
     kinds.map { kind =>
@@ -1116,12 +1122,13 @@ object Transformer {
   }
 
   /**
-   * `effektcc` passes 22 integer words and 32 floating-point values in registers and nothing on the native
+   * `effektcc` passes integer words and floating-point values in registers (how many depends on the
+   * architecture, see [[Architecture]]) and nothing on the native
    * stack. Arguments are passed in registers, in order, while they fit after the `taken` integer registers
    * (the closure); the others are passed in `@effekt_arguments`, stored by the caller right before the call
    * and loaded by the callee on entry.
    */
-  def splitArguments(taken: Int, arguments: machine.Environment): (machine.Environment, machine.Environment) = {
+  def splitArguments(taken: Int, arguments: machine.Environment)(using ModuleContext): (machine.Environment, machine.Environment) = {
     def words(tpe: machine.Type): (Int, Int) = tpe match {
       case machine.Type.Double() | machine.Type.CTpe(machine.CType.Double | machine.CType.Float) => (0, 1)
       case _ => (parts(tpe).map(_.size).getOrElse(0), 0)
@@ -1130,7 +1137,7 @@ object Transformer {
     var floats = 0
     arguments.partition { argument =>
       val (i, f) = words(argument.tpe)
-      val fits = integers + i <= 22 && floats + f <= 32
+      val fits = integers + i <= architecture.integerArguments && floats + f <= architecture.floatArguments
       if (fits) { integers += i; floats += f }
       fits
     }
@@ -1156,7 +1163,7 @@ object Transformer {
     def ++:(parameters: List[Parameter]): Parameters = Parameters(parameters ++ inRegisters, beyond)
   }
 
-  def registerParameters(taken: Int, parameters: machine.Environment): Parameters = {
+  def registerParameters(taken: Int, parameters: machine.Environment)(using ModuleContext): Parameters = {
     val (inRegisters, beyond) = splitArguments(taken, parameters)
     Parameters(inRegisters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }, beyond)
   }
@@ -1270,12 +1277,14 @@ object Transformer {
   /**
    * Extra info in context
    */
-  class ModuleContext(val debug: Boolean) {
+  class ModuleContext(val debug: Boolean, val architecture: Architecture) {
     var counter = 0;
     var definitions: List[Definition] = List();
     val consumers = mutable.HashMap[(List[machine.Type], List[Boolean]), ConstantGlobal]();
     val erasers = mutable.HashMap[List[machine.Type], ConstantGlobal]();
   }
+
+  def architecture(using C: ModuleContext): Architecture = C.architecture
 
   def emit(definition: Definition)(using C: ModuleContext) =
     C.definitions = C.definitions :+ definition

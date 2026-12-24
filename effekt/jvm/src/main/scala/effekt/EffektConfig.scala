@@ -91,6 +91,9 @@ class EffektConfig(args: Seq[String]) extends REPLConfig(args.takeWhile(_ != "--
   /** The target attributes of generated LLVM functions: those that clang gives C functions (see [[LLVMRunner.targetAttributes]]). */
   def llvmTargetAttributes(): List[(String, String)] = LLVMRunner.targetAttributes(this)
 
+  /** The architecture that LLVM code is generated for. */
+  def llvmArchitecture(): generator.llvm.Architecture = LLVMRunner.target(this).architecture
+
 
   val native: ScallopOption[Boolean] = toggle(
     "native",
