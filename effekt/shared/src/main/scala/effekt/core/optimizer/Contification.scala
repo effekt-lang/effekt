@@ -143,7 +143,7 @@ def returnsTo(m: ModuleDecl): Map[Id, Set[Target]] = {
         query(init)
         query(body)(using Set(Target.Unknown))
       case Stmt.Region(block) => query(block.body)(using Set(Target.Unknown))
-      case Stmt.Reset(block) => query(block.body)(using Set(Target.Unknown))
+      case Stmt.Reset(block, _) => query(block.body)(using Set(Target.Unknown))
       case shift @ Stmt.Shift(prompt, BlockParam(r, BlockType.Resume(from, _), _), body) =>
         if StaticResumptions.Shift(shift, r, from).resumesOnly then targets(r) = tail
         query(body)(using Set(Target.Unknown))

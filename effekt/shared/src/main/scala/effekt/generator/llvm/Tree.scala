@@ -119,6 +119,8 @@ enum EraserKind {
   case ObjectEraser
   case StackEraser
   case StackFrameEraser
+  // the frame of an abortive reset: an abort to it stops erasing there
+  case AbortiveFrameEraser
 }
 export EraserKind.*
 

@@ -199,7 +199,7 @@ object Show extends Phase[CoreTransformed, CoreTransformed] {
         ctx.withBindings {
           Put(ref, annotatedCapt, value_, transform(body))
         }
-      case Reset(body) => Reset(transform(body))
+      case Reset(body, abortive) => Reset(transform(body), abortive)
       case Shift(prompt, k, body) => Shift(transform(prompt), k, transform(body))
       case Resume(k, body) => Resume(transform(k), transform(body))
       case Hole(tpe, span) => Hole(tpe, span)

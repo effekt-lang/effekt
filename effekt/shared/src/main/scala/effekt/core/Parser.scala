@@ -95,6 +95,7 @@ class EffektLexers extends Parsers {
   lazy val `resume` = keyword("resume")
   lazy val `Prompt` = keyword("Prompt")
   lazy val `reset` = keyword("reset")
+  lazy val `abortive` = keyword("abortive")
   lazy val `shift` = keyword("shift")
   lazy val `match` = keyword("match")
   lazy val `def` = keyword("def")
@@ -121,7 +122,7 @@ class EffektLexers extends Parsers {
     "effect", "interface", "try", "with", "case", "do", "if", "while",
     "match", "module", "import", "extern", "fun",
     "at", "box", "unbox", "return", "region", "new", "resource", "and", "is", "namespace",
-    "reset", "shift", "make"
+    "reset", "abortive", "shift", "make"
   )
 
   def keyword(kw: String): Parser[String] =
@@ -386,7 +387,7 @@ class CoreParsers(names: Names) extends EffektLexers {
   lazy val stmt: P[Stmt] =
     ( `{` ~/> stmts <~ `}`
     | `return` ~> manySep(expr, `,`) ^^ Stmt.Return.apply
-    | `reset` ~> blockLit ^^ Stmt.Reset.apply
+    | `reset` ~> (`abortive`.? ^^ { _.isDefined }) ~ blockLit ^^ { case abortive ~ body => Stmt.Reset(body, abortive) }
     | `shift` ~> maybeParens(blockVar) ~ (`{` ~> blockParam) ~ (`=>` ~/> stmts <~ `}`) ^^ {
         case p ~ k ~ body => Stmt.Shift(p, k, body)
       }

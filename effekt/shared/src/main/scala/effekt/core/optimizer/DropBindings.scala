@@ -78,7 +78,7 @@ object DropBindings extends Phase[CoreTransformed, CoreTransformed] {
     override def stmt(using lets: Set[Id]) = {
       case Stmt.Let(id, binding, body) => query(binding) ++ query(body)(using lets + id)
       // run in place
-      case Stmt.Reset(b) => query(b.body)
+      case Stmt.Reset(b, _) => query(b.body)
       case Stmt.Region(b) => query(b.body)
       case Stmt.App(b: BlockLit, targs, vargs, bargs) => query(b.body) ++ all(vargs, query) ++ all(bargs, query)
     }

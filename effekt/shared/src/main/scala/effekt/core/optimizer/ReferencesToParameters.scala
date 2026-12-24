@@ -68,7 +68,7 @@ object ReferencesToParameters extends Tree.Rewrite {
       case Stmt.Get(id, tpe, other, capt, rest) => escaping(rest)
       case Stmt.Put(other, capt, value, rest) => mentioned(value.free) || escaping(rest)
       case Stmt.Hole(_, _) => false
-      case Stmt.Reset(BlockLit(_, _, _, List(BlockParam(prompt, _, _)), body)) if uses.contains(prompt) => escaping(body)
+      case Stmt.Reset(BlockLit(_, _, _, List(BlockParam(prompt, _, _)), body), _) if uses.contains(prompt) => escaping(body)
       case Stmt.Shift(BlockVar(prompt, _, _), _, body) if uses.contains(prompt) => escaping(body)
       case Stmt.Resume(BlockVar(k, _, _), body) if uses.contains(k) => escaping(body)
       case shift @ Stmt.Shift(prompt, BlockParam(k, BlockType.Resume(result, _), _), _) if mentioned(shift.free) =>
@@ -121,7 +121,7 @@ object ReferencesToParameters extends Tree.Rewrite {
       def combine = _ ++ _
       override def stmt(using handler: Option[Id]) = {
         case Stmt.Def(id, lit: BlockLit, body) => Map(id -> Dependency(lit.free.freeIds, handler)) ++ query(lit) ++ query(body)
-        case Stmt.Reset(lit @ BlockLit(_, _, _, List(BlockParam(prompt, _, _)), body)) => Map(prompt -> Dependency(lit.free.freeIds, handler)) ++ query(body)
+        case Stmt.Reset(lit @ BlockLit(_, _, _, List(BlockParam(prompt, _, _)), body), _) => Map(prompt -> Dependency(lit.free.freeIds, handler)) ++ query(body)
         case Stmt.Shift(BlockVar(prompt, _, _), BlockParam(k, _, _), body) => Map(k -> Dependency(Set(prompt), handler)) ++ query(body)(using Some(k))
         case Stmt.Resume(_, body) => query(body)(using None)
       }
@@ -187,8 +187,8 @@ object ReferencesToParameters extends Tree.Rewrite {
         Stmt.Let(next, value, go(rest, ValueVar(next, stateType)))
       case Stmt.Put(other, capt, value, rest) => Stmt.Put(other, capt, value, go(rest, current))
       case Stmt.Hole(tpe, span) => Stmt.Hole(tpe :+ stateType, span)
-      case Stmt.Reset(BlockLit(tparams, cparams, vparams, List(BlockParam(prompt, BlockType.Prompt(answer), capt)), body)) if uses.contains(prompt) =>
-        Stmt.Reset(BlockLit(tparams, cparams, vparams, List(BlockParam(prompt, BlockType.Prompt(answer :+ stateType), capt)), go(body, current)))
+      case Stmt.Reset(BlockLit(tparams, cparams, vparams, List(BlockParam(prompt, BlockType.Prompt(answer), capt)), body), abortive) if uses.contains(prompt) =>
+        Stmt.Reset(BlockLit(tparams, cparams, vparams, List(BlockParam(prompt, BlockType.Prompt(answer :+ stateType), capt)), go(body, current)), abortive)
       case Stmt.Shift(BlockVar(prompt, BlockType.Prompt(answer), promptCapt), BlockParam(k, BlockType.Resume(result, _), capt), body) if uses.contains(prompt) =>
         Stmt.Shift(BlockVar(prompt, BlockType.Prompt(answer :+ stateType), promptCapt),
           BlockParam(k, BlockType.Resume(result :+ stateType, answer :+ stateType), capt), go(body, current))

@@ -68,7 +68,7 @@ class TypeInferenceTests extends CoreTests {
     val shift = Stmt.Shift(prompt, BlockParam(k, resumption, Set(k)),
       Stmt.Resume(Block.BlockVar(k, resumption, Set(k)), Stmt.Return(List(Literal(1, TInt)))))
     val body = Stmt.Val(List(x), shift, Stmt.Return(List(ValueVar(x, TInt), Literal(true, TBoolean))))
-    val reset = Stmt.Reset(Block.BlockLit(Nil, List(p), Nil, List(promptParam), body))
+    val reset = Stmt.Reset(Block.BlockLit(Nil, List(p), Nil, List(promptParam), body), false)
 
     assertEquals(shift.tpe, List(TInt))
     assertEquals(reset.tpe, answer)

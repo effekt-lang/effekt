@@ -274,8 +274,8 @@ class PrettyPrinter(printDetails: Boolean, printInternalIds: Boolean = true) ext
     case If(cond, thn, els) =>
       "if" <+> parens(toDoc(cond)) <+> block(toDocStmts(thn)) <+> "else" <+> block(toDocStmts(els))
 
-    case Reset(body) =>
-      "reset" <+> toDoc(body)
+    case Reset(body, abortive) =>
+      (if abortive then "reset abortive" else "reset") <+> toDoc(body)
 
     case Shift(prompt, k, body) =>
       "shift" <> parens(toDoc(prompt)) <+> braces { toDoc(k) <+> "=>" <+> nest(line <> toDocStmts(body)) <> line }

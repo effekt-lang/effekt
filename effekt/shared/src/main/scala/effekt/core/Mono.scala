@@ -679,7 +679,7 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
       case Var(_, init, _, body) => expression(init, env) ++ statement(body, env)
       case Get(_, annotatedType, _, _, body) => valueType(annotatedType, env)._2 ++ statement(body, env)
       case Put(_, _, value, body) => expression(value, env) ++ statement(body, env)
-      case Reset(body) => block(body, env)
+      case Reset(body, _) => block(body, env)
       case Shift(prompt, continuation, body) =>
         block(prompt, env) ++ blockType(continuation.tpe, env)._2 ++ statement(body, env)
       case Resume(continuation, body) => block(continuation, env) ++ statement(body, env)
@@ -1180,8 +1180,8 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
         Context.abort(pretty"Expected a function method type, but found '${other}'")
       case Resume(k, body) =>
         Resume(monomorphize(k), monomorphize(body))
-      case Reset(body) =>
-        Reset(monomorphize(body))
+      case Reset(body, abortive) =>
+        Reset(monomorphize(body), abortive)
       case Def(id, BlockLit(List(), cparams, vparams, bparams, bbody), body) =>
         Stmt.Def(id, BlockLit(List.empty, cparams, vparams map monomorphize, bparams map monomorphize, monomorphize(bbody)), monomorphize(body))
       case Def(id, BlockLit(tparams, cparams, vparams, bparams, bbody), body) =>

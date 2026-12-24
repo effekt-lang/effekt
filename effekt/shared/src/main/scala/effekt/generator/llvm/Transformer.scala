@@ -335,26 +335,30 @@ object Transformer {
         emit(callLabel(returnAddress, values.map(transform)))
         RetVoid()
 
-      case machine.Reset(prompt, frame, rest) =>
-        emit(Comment(s"Reset ${prompt.name}"))
+      case machine.Reset(prompt, frame, abortive, rest) =>
+        emit(Comment(s"Reset ${prompt.name}${if abortive then " (abortive)" else ""}"))
 
-        updateStack(reset, stackArguments)
-
-        emit(Call(prompt.name, Ccc(), promptType, currentPrompt, stackArguments))
+        if (abortive) {
+          // delimits at the current position of the current stack
+          emit(Call(prompt.name, Ccc(), promptType, mark, stackArguments))
+        } else {
+          updateStack(reset, stackArguments)
+          emit(Call(prompt.name, Ccc(), promptType, currentDelimiter, stackArguments))
+        }
 
         val frameEnvironment = freeVariables(frame).toList;
 
         val returnAddressName = freshName("returnAddress");
         val parameters = frame.parameters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
-        val sharer = getSharer(frameEnvironment, StackSharer)
-        val eraser = getEraser(frameEnvironment, StackEraser)
+        val sharer = getSharer(frameEnvironment, if (abortive) StackFrameSharer else StackSharer)
+        val eraser = getEraser(frameEnvironment, if (abortive) AbortiveFrameEraser else StackEraser)
         defineLabel(returnAddressName, parameters, Some(frameDescriptor(returnAddressName, sharer, eraser))) {
           emit(Comment(s"Reset / return address, ${frameEnvironment.length} free variables"))
           popEnvironmentFrom(frameEnvironment);
           // eraseValues(frameEnvironment, frameEnvironment) (unnecessary)
           eraseValues(frame.parameters, freeVariables(frame.body));
 
-          updateStack(underflowStack, stackArguments)
+          if (!abortive) updateStack(underflowStack, stackArguments)
 
           transform(frame.body);
         }
@@ -369,6 +373,14 @@ object Transformer {
         emit(Comment(s"Resume ${value.name}"))
         shareValues(List(value), freeVariables(rest));
         updateStack(resume, stackArguments :+ transform(value))
+        transform(rest)
+
+      // the continuation is not used: the prompt may be abortive, so the runtime aborts or shifts and erases
+      case machine.Shift(variable, prompt, rest) if !freeVariables(rest).contains(variable) =>
+        emit(Comment(s"Shift ${variable.name}, prompt=${prompt.name}, continuation unused"))
+        val stackAndPointer = LocalReference(stackAndPointerType, freshName("stackAndPointer"));
+        emit(Call(stackAndPointer.name, Ccc(), stackAndPointerType, shiftAndErase, stackArguments :+ transform(prompt)));
+        setStackFrom(stackAndPointer);
         transform(rest)
 
       case machine.Shift(variable, prompt, rest) =>
@@ -533,7 +545,7 @@ object Transformer {
   val stackType = NamedType("Stack");
   val stackAndPointerType = StructureType(List(stackType, stackPointerType), packed = false);
   val resumptionType = NamedType("Resumption");
-  val promptType = NamedType("Prompt");
+  val promptType = NamedType("Delimiter");
   val referenceType = NamedType("Reference");
 
   def transform(tpe: machine.CType): Type = tpe match {
@@ -571,7 +583,7 @@ object Transformer {
     tpe match {
       case machine.Positive() => 16
       case machine.Negative() => 16
-      case machine.Type.Prompt() => 8
+      case machine.Type.Prompt() => 16
       case machine.Type.Stack() => 8
       case machine.Type.Int() => 8
       case machine.Type.Byte() => 8 // rounded up to full word
@@ -748,9 +760,9 @@ object Transformer {
             RetVoid()
           };
           eraser
-        case StackEraser | StackFrameEraser =>
+        case StackEraser | StackFrameEraser | AbortiveFrameEraser =>
           val eraser = ConstantGlobal(freshName("eraser"));
-          defineFunction(eraser.name, List(Parameter(stackPointerType, "stackPointer"))) {
+          defineFunction(eraser.name, List(Parameter(stackPointerType, "stackPointer"), Parameter(stackPointerType, "limit"))) {
             emit(Comment(s"${kind} eraser, ${freshEnvironment.length} free variables"))
 
             val nextStackPointer = LocalReference(stackPointerType, freshName("stackPointer"));
@@ -758,8 +770,14 @@ object Transformer {
             loadEnvironmentAt(nextStackPointer, freshEnvironment, StackPointer);
 
             eraseValues(freshEnvironment, Set());
-            val next = if (kind == StackEraser) freeStack else eraseFrames // TODO: improve this (in RTS?)
-            emit(Call("_", Ccc(), VoidType(), next, List(nextStackPointer)));
+            // the frame at the bottom of a stack frees it, any other erases the frames below it;
+            // only the frame of an abortive reset checks whether an abort stops at it
+            val limit = LocalReference(stackPointerType, "limit")
+            kind match {
+              case StackEraser => emit(Call("_", Ccc(), VoidType(), freeStack, List(nextStackPointer)))
+              case AbortiveFrameEraser => emit(Call("_", Ccc(), VoidType(), eraseFramesToLimit, List(nextStackPointer, limit)))
+              case _ => emit(Call("_", Ccc(), VoidType(), eraseFrames, List(nextStackPointer, limit)))
+            }
             RetVoid()
           };
           eraser
@@ -948,6 +966,7 @@ object Transformer {
   val eraseNegative = ConstantGlobal("eraseNegative");
   val eraseResumption = ConstantGlobal("eraseResumption");
   val eraseFrames = ConstantGlobal("eraseFrames");
+  val eraseFramesToLimit = ConstantGlobal("eraseFramesToLimit");
 
   val freeStack = ConstantGlobal("freeStack")
   val free = ConstantGlobal("free")
@@ -962,7 +981,9 @@ object Transformer {
   val reset = ConstantGlobal("reset");
   val resume = ConstantGlobal("resume");
   val shift = ConstantGlobal("shift");
-  val currentPrompt = ConstantGlobal("currentPrompt");
+  val shiftAndErase = ConstantGlobal("shiftAndErase");
+  val currentDelimiter = ConstantGlobal("currentDelimiter");
+  val mark = ConstantGlobal("mark");
   val underflowStack = ConstantGlobal("underflowStack");
   val runTopLevel = ConstantGlobal("runTopLevel");
   val checkLimit = ConstantGlobal("checkLimit")

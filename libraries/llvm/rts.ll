@@ -74,6 +74,11 @@
 ; Lives in a stable address
 %PromptValue = type { %ReferenceCount, %Stack }
 
+; Delimits a computation: the prompt of a stack and an offset in it.
+; Offset 0 delimits at the bottom of the prompt's own stack (reset); any other offset marks a position
+; inside the stack (abortive reset), where an abort returns to.
+%Delimiter = type { %Prompt, i64 }
+
 ; This is used for two purposes:
 ;   - a refied first-class list of stacks (cyclic linked-list)
 ;   - as part of an intrusive linked-list of stacks (meta stack)
@@ -130,6 +135,23 @@ define private %Prompt @currentPrompt(%Stack %stack, %StackPointer %stackPointer
     %prompt_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 3
     %prompt = load %Prompt, ptr %prompt_pointer, !alias.scope !11, !noalias !21
     ret %Prompt %prompt
+}
+
+define private %Delimiter @currentDelimiter(%Stack %stack, %StackPointer %stackPointer) alwaysinline {
+    %prompt = call %Prompt @currentPrompt(%Stack %stack, %StackPointer %stackPointer)
+    %delimiter = insertvalue %Delimiter { %Prompt undef, i64 0 }, %Prompt %prompt, 0
+    ret %Delimiter %delimiter
+}
+
+; The current position of the current stack, never 0 since the stack starts after its header
+define private %Delimiter @mark(%Stack %stack, %StackPointer %stackPointer) alwaysinline {
+    %intStackPointer = ptrtoint %StackPointer %stackPointer to i64
+    %intBase = ptrtoint %Stack %stack to i64
+    %offset = sub i64 %intStackPointer, %intBase
+    %prompt = call %Prompt @currentPrompt(%Stack %stack, %StackPointer %stackPointer)
+    %delimiter.0 = insertvalue %Delimiter undef, %Prompt %prompt, 0
+    %delimiter = insertvalue %Delimiter %delimiter.0, i64 %offset, 1
+    ret %Delimiter %delimiter
 }
 
 define private noalias %Prompt @freshPrompt() {
@@ -689,7 +711,8 @@ define private {%Stack, %StackPointer} @resume(%Stack %stack, %StackPointer %sta
     ret {%Stack, %StackPointer} %stackAndPointer
 }
 
-define private {%Resumption, {%Stack, %StackPointer}} @shift(%Stack %stack, %StackPointer %stackPointer, %Prompt %prompt) {
+define private {%Resumption, {%Stack, %StackPointer}} @shift(%Stack %stack, %StackPointer %stackPointer, %Delimiter %delimiter) {
+    %prompt = extractvalue %Delimiter %delimiter, 0
     %saved = call %Stack @saveStackPointer(%Stack %stack, %StackPointer %stackPointer)
     %resumpion_pointer = getelementptr %PromptValue, %Prompt %prompt, i64 0, i32 1
     %resumption = load %Stack, ptr %resumpion_pointer, !alias.scope !13, !noalias !23
@@ -704,6 +727,62 @@ define private {%Resumption, {%Stack, %StackPointer}} @shift(%Stack %stack, %Sta
     %result.0 = insertvalue {%Resumption, {%Stack, %StackPointer}} undef, %Resumption %resumption, 0
     %result = insertvalue {%Resumption, {%Stack, %StackPointer}} %result.0, {%Stack, %StackPointer} %stackAndPointer, 1
     ret {%Resumption, {%Stack, %StackPointer}} %result
+}
+
+; A shift whose continuation is not used. At a stack's own prompt, it shifts and erases the continuation.
+; At a mark, it aborts: it erases the stacks above the marked stack and the frames above the mark.
+define private {%Stack, %StackPointer} @shiftAndErase(%Stack %stack, %StackPointer %stackPointer, %Delimiter %delimiter) {
+    %offset = extractvalue %Delimiter %delimiter, 1
+    %isStack = icmp eq i64 %offset, 0
+    br i1 %isStack, label %shift, label %abort
+
+shift:
+    %pair = call {%Resumption, {%Stack, %StackPointer}} @shift(%Stack %stack, %StackPointer %stackPointer, %Delimiter %delimiter)
+    %resumption = extractvalue {%Resumption, {%Stack, %StackPointer}} %pair, 0
+    call void @eraseResumption(%Resumption %resumption)
+    %stackAndPointer = extractvalue {%Resumption, {%Stack, %StackPointer}} %pair, 1
+    ret {%Stack, %StackPointer} %stackAndPointer
+
+abort:
+    %prompt = extractvalue %Delimiter %delimiter, 0
+    %marked = call %Stack @getStack(%Prompt %prompt)
+    %aborted = call {%Stack, %StackPointer} @abort(%Stack %stack, %StackPointer %stackPointer, %Stack %marked, i64 %offset)
+    ret {%Stack, %StackPointer} %aborted
+}
+
+define private {%Stack, %StackPointer} @abort(%Stack %stack, %StackPointer %stackPointer, %Stack %marked, i64 %offset) {
+entry:
+    %isMarked = icmp eq %Stack %stack, %marked
+    br i1 %isMarked, label %mark, label %drop
+
+drop:
+    %prompt_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 3
+    %rest_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 4
+    %prompt = load %Prompt, ptr %prompt_pointer, !alias.scope !11, !noalias !21
+    %rest = load %Stack, ptr %rest_pointer, !alias.scope !11, !noalias !21
+
+    %promptStack_pointer = getelementptr %PromptValue, %Prompt %prompt, i64 0, i32 1
+    %promptStack = load %Stack, ptr %promptStack_pointer, !alias.scope !13, !noalias !23
+    %isThisStack = icmp eq %Stack %promptStack, %stack
+    br i1 %isThisStack, label %clearPrompt, label %free
+
+clearPrompt:
+    store %Stack null, ptr %promptStack_pointer, !alias.scope !13, !noalias !23
+    br label %free
+
+free:
+    call void @eraseFrames(%StackPointer %stackPointer, %StackPointer null)
+    call void @erasePrompt(%Prompt %prompt)
+    %restStackPointer = call %StackPointer @restoreStackPointer(%Stack %rest)
+    %aborted = tail call {%Stack, %StackPointer} @abort(%Stack %rest, %StackPointer %restStackPointer, %Stack %marked, i64 %offset)
+    ret {%Stack, %StackPointer} %aborted
+
+mark:
+    %limit = getelementptr i8, %Stack %stack, i64 %offset
+    call void @eraseFrames(%StackPointer %stackPointer, %StackPointer %limit)
+    %stackAndPointer.0 = insertvalue {%Stack, %StackPointer} undef, %Stack %stack, 0
+    %stackAndPointer = insertvalue {%Stack, %StackPointer} %stackAndPointer.0, %StackPointer %limit, 1
+    ret {%Stack, %StackPointer} %stackAndPointer
 }
 
 define private void @erasePrompt(%Prompt %prompt) alwaysinline {
@@ -887,7 +966,7 @@ clearPrompt:
     br label %free
 
 free:
-    call void @eraseFrames(%StackPointer %stackPointer)
+    call void @eraseFrames(%StackPointer %stackPointer, %StackPointer null)
     call void @erasePrompt(%Prompt %prompt)
 
     %isNull = icmp eq %Stack %rest, null
@@ -918,10 +997,25 @@ define private void @shareFrames(%StackPointer %stackPointer) alwaysinline {
     ret void
 }
 
-define private void @eraseFrames(%StackPointer %stackPointer) alwaysinline {
+; Erases the frames below the stack pointer, down to the bottom of the stack, whose frame frees it, or to the
+; limit, at which the frame of an abortive reset stops (see eraseFramesToLimit). A whole stack is erased with
+; limit null.
+define private void @eraseFrames(%StackPointer %stackPointer, %StackPointer %limit) alwaysinline {
     %newStackPointer = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 -1
     %eraser = call %Eraser @frameDescriptorEntry(%StackPointer %newStackPointer, i64 -1)
-    tail call void %eraser(%StackPointer %newStackPointer)
+    tail call void %eraser(%StackPointer %newStackPointer, %StackPointer %limit)
+    ret void
+}
+
+define private void @eraseFramesToLimit(%StackPointer %stackPointer, %StackPointer %limit) alwaysinline {
+    %isLimit = icmp eq %StackPointer %stackPointer, %limit
+    br i1 %isLimit, label %done, label %erase
+
+erase:
+    tail call void @eraseFrames(%StackPointer %stackPointer, %StackPointer %limit)
+    ret void
+
+done:
     ret void
 }
 

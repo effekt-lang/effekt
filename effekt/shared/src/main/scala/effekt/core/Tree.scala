@@ -303,7 +303,8 @@ enum Stmt extends Tree {
 
   // binds a fresh prompt as [[id]] in [[body]] and delimits the scope of captured continuations
   //  Reset({ [cap]{p: Prompt[answer] at cap} => stmt: answer}): answer
-  case Reset(body: Block.BlockLit)
+  // An abortive reset promises that no shift to its prompt uses the continuation it binds.
+  case Reset(body: Block.BlockLit, abortive: Boolean)
 
   // captures the continuation up to the given prompt
   case Shift(prompt: BlockVar, k: BlockParam, body: Stmt)
@@ -531,8 +532,8 @@ object Tree {
         Stmt.Get(rewrite(id), rewrite(annotatedTpe), rewrite(ref), rewrite(annotatedCapt), rewrite(body))
       case Stmt.Put(ref, annotatedCapt, value, body) =>
         Stmt.Put(rewrite(ref), rewrite(annotatedCapt), rewrite(value), rewrite(body))
-      case Stmt.Reset(body) =>
-        Stmt.Reset(rewrite(body))
+      case Stmt.Reset(body, abortive) =>
+        Stmt.Reset(rewrite(body), abortive)
       case Stmt.Shift(prompt, k, body) =>
         Stmt.Shift(rewrite(prompt), rewrite(k), rewrite(body))
       case Stmt.Resume(k, body) =>
@@ -765,9 +766,9 @@ object Tree {
         body2  <- rewrite(body)
       } yield Stmt.Put(ref2, annotatedCapt, value2, body2)
 
-      case Stmt.Reset(body) => for {
+      case Stmt.Reset(body, abortive) => for {
         body2 <- rewrite(body)
-      } yield Stmt.Reset(body2)
+      } yield Stmt.Reset(body2, abortive)
 
       case Stmt.Shift(prompt, k, body) => for {
         prompt2 <- done(rewrite(prompt))
@@ -945,8 +946,8 @@ object Tree {
         Stmt.Get(rewrite(id), rewrite(annotatedTpe), rewrite(ref), rewrite(annotatedCapt), rewrite(body))
       case Stmt.Put(ref, annotatedCapt, value, body) =>
         Stmt.Put(rewrite(ref), rewrite(annotatedCapt), rewrite(value), rewrite(body))
-      case Stmt.Reset(body) =>
-        Stmt.Reset(rewrite(body))
+      case Stmt.Reset(body, abortive) =>
+        Stmt.Reset(rewrite(body), abortive)
       case Stmt.Shift(prompt, k, body) =>
         Stmt.Shift(rewrite(prompt), rewrite(k), rewrite(body))
       case Stmt.Resume(k, body) =>
@@ -1141,8 +1142,8 @@ object substitutions {
         Put(substituteAsVar(ref), substitute(capt), substitute(value), substitute(body))
 
       // We annotate the answer type here since it needs to be the union of body.tpe and all shifts
-      case Reset(body) =>
-        Reset(substitute(body))
+      case Reset(body, abortive) =>
+        Reset(substitute(body), abortive)
 
       case Shift(prompt, k, body) =>
         val after = substitute(body)(using subst `shadowBlocks` List(k.id))
@@ -1290,7 +1291,7 @@ object sizes {
     case Stmt.Var(ref, init, capture, body) => init.size + body.size + 1
     case Stmt.Get(id, annotatedTpe, ref, annotatedCapt, body) => body.size + 1
     case Stmt.Put(ref, annotatedCapt, value, body) => value.size + body.size + 1
-    case Stmt.Reset(body) => body.size + 1
+    case Stmt.Reset(body, _) => body.size + 1
     case Stmt.Shift(prompt, k, body) => body.size + 1
     case Stmt.Resume(k, body) => body.size + 1
     case Stmt.Hole(annotatedTpe, span) => 1
@@ -1430,7 +1431,7 @@ object freeVariables {
     case Stmt.Put(ref, annotatedCapt, value, body) =>
       Free.block(ref, Type.TState(value.tpe), annotatedCapt) ++ value.free ++ body.free
 
-    case Stmt.Reset(body) => body.free
+    case Stmt.Reset(body, _) => body.free
 
     case Stmt.Shift(prompt, k, body) =>
       body.free.withoutBlock(k.id, k.tpe, k.capt) ++

@@ -2072,7 +2072,7 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
       // A shift can return from the reset without following an ordinary
       // `return` in its body. Without an effect-sensitive control-flow proof,
       // the result of a reset is therefore an open boxed value.
-      case Stmt.Reset(body) =>
+      case Stmt.Reset(body, _) =>
         scope(body, env, boxedDestinations)
         boxedDestinations.flatten.foreach(destination =>
           boxFlows += BoxFlow(BoxSource.Open, destination))
