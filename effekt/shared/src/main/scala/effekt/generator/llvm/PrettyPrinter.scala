@@ -8,21 +8,44 @@ object PrettyPrinter {
 
   type LLVMString = String
 
-  def show(definitions: List[Definition])(using Context): LLVMString =
-    definitions.map(show).mkString("\n\n")
+  /**
+   * A module. The functions it defines have the target attributes of the configuration, in the
+   * attribute group `#0`, so that C functions compiled for the same target can be inlined into them.
+   *
+   * Async externs (verbatim `tailcc` functions) have none and are not inlined, so no C function is
+   * inlined into them, nor into a function that inlines them: they end in a call to C, and on AArch64,
+   * LLVM turns the calls of C code inlined there into tail calls, which `tailcc` functions must not
+   * make to C (see `notail` in their bodies, #1445).
+   */
+  def show(definitions: List[Definition])(using C: Context): LLVMString = {
+    val target = C.config.llvmTargetAttributes()
+    val group = if (target.isEmpty) Nil
+      else List(s"attributes #0 = { ${ target.map((k, v) => s"\"$k\"=\"$v\"").mkString(" ") } }")
+    (definitions.map(show) ++ group).mkString("\n\n")
+  }
+
+  /** The attributes of a verbatim function: an async extern (`tailcc`) is not inlined and has no target. */
+  def verbatimAttributes(callingConvention: CallingConvention)(using Context): LLVMString = callingConvention match {
+    case Tailcc() => attributes(callingConvention) + " noinline"
+    case Ccc() => definitionAttributes(callingConvention)
+  }
+
+  /** The attributes of a function that the module defines, after its parameters. */
+  def definitionAttributes(callingConvention: CallingConvention)(using C: Context): LLVMString =
+    attributes(callingConvention) + (if (C.config.llvmTargetAttributes().isEmpty) "" else " #0")
 
   def show(definition: Definition)(using C: Context): LLVMString = definition match {
     case Function(linkage, callingConvention, returnType, name, parameters, Nil, None) =>
       s"declare ${show(linkage)} ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})${attributes(callingConvention)}"
     case Function(linkage, callingConvention, returnType, name, parameters, basicBlocks, prefix) =>
       s"""
-define ${show(linkage)} ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})${attributes(callingConvention)}${prefix.map(p => s" prefix ${show(p)}").getOrElse("")} {
+define ${show(linkage)} ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})${definitionAttributes(callingConvention)}${prefix.map(p => s" prefix ${show(p)}").getOrElse("")} {
     ${indentedLines(basicBlocks.map(show).mkString)}
 }
 """
     case VerbatimFunction(callingConvention, returnType, name, parameters, body) =>
       s"""
-define ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})${attributes(callingConvention)} {
+define ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})${verbatimAttributes(callingConvention)} {
     $body
 }
 """

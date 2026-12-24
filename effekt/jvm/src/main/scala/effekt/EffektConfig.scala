@@ -88,6 +88,9 @@ class EffektConfig(args: Seq[String]) extends REPLConfig(args.takeWhile(_ != "--
     group = advanced
   )
 
+  /** The target attributes of generated LLVM functions: those that clang gives C functions (see [[LLVMRunner.targetAttributes]]). */
+  def llvmTargetAttributes(): List[(String, String)] = LLVMRunner.targetAttributes(this)
+
   val native: ScallopOption[Boolean] = toggle(
     "native",
     descrYes = "Optimize the executable for the native CPU. May break executable on other Devices. Only works for the LLVM backend",
