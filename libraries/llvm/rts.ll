@@ -160,10 +160,11 @@ define private noalias %Prompt @freshPrompt() {
 
 ; Garbage collection
 ;
-; Objects, stacks and prompts live in slots of 64 and 128 bytes and of 512 bytes times a power of four (2K, 8K, ...).
+; Objects, stacks and prompts live in slots of 48, 64 and 128 bytes and of 512 bytes times a power of four (2K, 8K, ...).
 ; Stacks and prompts take their slots from one arena, objects from another; main.c maps both (each with a guard page
 ; after it). An arena holds where its unused rest starts and a free list for each class of slot, where a slot's
-; class is log_2 of its size. A slot goes onto its free list when what it holds dies (an object's eraser erases its
+; class is log_2 of its size, but 3 for 48 bytes. Most objects, such as the cells of a list, fit into 48 bytes, and
+; closer together more of them fit into the cache. A slot goes onto its free list when what it holds dies (an object's eraser erases its
 ; fields first) or when an object's fields were moved out (a consumer of a unique object), and is taken from there
 ; before the arena's unused rest. Objects allocated from C (effekt_alloc) use malloc.
 
@@ -186,7 +187,10 @@ reuseFree:
 bump:
     %bump_pointer = getelementptr %Arena, ptr %arena, i64 0, i32 0
     %fresh = load ptr, ptr %bump_pointer
-    %size = shl i64 1, %class
+    ; the class is a constant or that of a stack, so this costs nothing for objects
+    %isSmall = icmp eq i64 %class, 3
+    %powerOfTwo = shl i64 1, %class
+    %size = select i1 %isSmall, i64 48, i64 %powerOfTwo
     %nextBump = getelementptr i8, ptr %fresh, i64 %size
     store ptr %nextBump, ptr %bump_pointer
     ret ptr %fresh

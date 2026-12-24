@@ -1248,12 +1248,13 @@ object Transformer {
   val releaseSlot = ConstantGlobal("releaseSlot")
 
   /**
-   * The class of the slot that an object with these fields lives in (log_2 of the slot's size, see acquireSlot in rts.ll):
-   * the smallest of 64, 128, 512, 2K, ... bytes that holds the 16-byte header and the fields.
+   * The class of the slot that an object with these fields lives in (see acquireSlotIn in rts.ll): the smallest
+   * of 48, 64, 128, 512, 2K, ... bytes that holds the 16-byte header and the fields. The class is log_2 of the
+   * slot's size, but 3 for 48 bytes.
    */
   def slotClass(environment: machine.Environment): Int = {
     val size = 16 + environmentSize(environment)
-    if (size <= 64) 6 else if (size <= 128) 7 else (64 - java.lang.Long.numberOfLeadingZeros(size - 1) | 1) max 9
+    if (size <= 48) 3 else if (size <= 64) 6 else if (size <= 128) 7 else (64 - java.lang.Long.numberOfLeadingZeros(size - 1) | 1) max 9
   }
 
   /** Gives back the slot of an object with these fields, whose fields were erased or moved out */
