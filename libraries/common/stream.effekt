@@ -478,7 +478,8 @@ def source[A, R] { stream: () => Unit / emit[A] } { driver: () => R / next[A] }:
       next = box { None() }
       None()
     } with emit[A] { (v) =>
-      next = box { resume(()) }
+      // `next` lets go of the continuation before resuming it, so that resuming does not copy it
+      next = box { next = box { None() }; resume(()) }
       Some(v)
     }
   }
