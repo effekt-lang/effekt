@@ -811,6 +811,11 @@ object Transformer {
       emit(Comment(s"${parameters.beyond.length} parameters beyond the registers"))
       loadEnvironmentAt(argumentsArea, parameters.beyond, Arguments)
     }
+    parameters.fromWords.foreach { case (machine.Variable(name, tpe), words) =>
+      val partial = LocalReference(transform(tpe), freshName("partial"))
+      emit(InsertValue(partial.name, ConstantPoison(transform(tpe)), words(0), 0))
+      emit(InsertValue(name, partial, words(1), 1))
+    }
 
     val terminator = prog;
 
@@ -1163,18 +1168,40 @@ object Transformer {
       emit(Comment(s"${beyond.length} arguments beyond the registers"))
       storeEnvironmentAt(argumentsArea, beyond, Arguments)
     }
-    inRegisters.map(transform)
+    inRegisters.flatMap { value => if (passesWords(value)) packValue(value) else List(transform(value)) }
   }
 
-  /** A label's parameters: those in registers, and those `defineLabel` loads from `@effekt_arguments`. */
-  case class Parameters(inRegisters: List[Parameter], beyond: machine.Environment) {
-    def +:(parameter: Parameter): Parameters = Parameters(parameter :: inRegisters, beyond)
-    def ++:(parameters: List[Parameter]): Parameters = Parameters(parameters ++ inRegisters, beyond)
+  /**
+   * A label's parameters: those in registers, those that `defineLabel` puts together from two of them, and those
+   * it loads from `@effekt_arguments`.
+   */
+  case class Parameters(inRegisters: List[Parameter], fromWords: List[(machine.Variable, List[Operand])], beyond: machine.Environment) {
+    def +:(parameter: Parameter): Parameters = copy(inRegisters = parameter :: inRegisters)
+    def ++:(parameters: List[Parameter]): Parameters = copy(inRegisters = parameters ++ inRegisters)
   }
+
+  /**
+   * Whether the two words of a value are arguments of their own, if LLVM passes all arguments: then it can also
+   * propagate and remove only one of them, such as the size of an array or a vtable. The registers are the same.
+   */
+  def passesWords(value: machine.Variable)(using ModuleContext): Boolean =
+    architecture.registerArguments.isEmpty && (value.tpe match {
+      case machine.Positive() | machine.Negative() => true
+      case _ => false
+    })
 
   def registerParameters(taken: Int, parameters: machine.Environment)(using ModuleContext): Parameters = {
     val (inRegisters, beyond) = splitArguments(taken, parameters)
-    Parameters(inRegisters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }, beyond)
+    val words = inRegisters.filter(passesWords).map { value =>
+      value -> parts(value.tpe).get.zipWithIndex.map { (tpe, i) => LocalReference(tpe, s"${value.name}_word${i}") }
+    }
+    val wordsOf = words.toMap
+    Parameters(inRegisters.flatMap {
+      case value @ machine.Variable(name, tpe) => wordsOf.get(value) match {
+        case Some(words) => words.map { case LocalReference(tpe, name) => Parameter(tpe, name) }
+        case None => List(Parameter(transform(tpe), name))
+      }
+    }, words, beyond)
   }
 
   def environmentType(environment: machine.Environment): Type =
