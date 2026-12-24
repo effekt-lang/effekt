@@ -1127,8 +1127,17 @@ object Transformer {
    * stack. Arguments are passed in registers, in order, while they fit after the `taken` integer registers
    * (the closure); the others are passed in `@effekt_arguments`, stored by the caller right before the call
    * and loaded by the callee on entry.
+   *
+   * For an architecture where LLVM does this itself, all are passed directly. This is better: LLVM then
+   * propagates constants into the callee, and removes arguments that it does not need.
    */
-  def splitArguments(taken: Int, arguments: machine.Environment)(using ModuleContext): (machine.Environment, machine.Environment) = {
+  def splitArguments(taken: Int, arguments: machine.Environment)(using ModuleContext): (machine.Environment, machine.Environment) =
+    architecture.registerArguments match {
+      case Some((integers, floats)) => splitArguments(taken, arguments, integers, floats)
+      case None => (arguments, Nil)
+    }
+
+  private def splitArguments(taken: Int, arguments: machine.Environment, maxIntegers: Int, maxFloats: Int): (machine.Environment, machine.Environment) = {
     def words(tpe: machine.Type): (Int, Int) = tpe match {
       case machine.Type.Double() | machine.Type.CTpe(machine.CType.Double | machine.CType.Float) => (0, 1)
       case _ => (parts(tpe).map(_.size).getOrElse(0), 0)
@@ -1137,7 +1146,7 @@ object Transformer {
     var floats = 0
     arguments.partition { argument =>
       val (i, f) = words(argument.tpe)
-      val fits = integers + i <= architecture.integerArguments && floats + f <= architecture.floatArguments
+      val fits = integers + i <= maxIntegers && floats + f <= maxFloats
       if (fits) { integers += i; floats += f }
       fits
     }

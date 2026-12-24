@@ -249,6 +249,14 @@ effekt_stack_exit:
 effekt_c_stack:
   .quad 0
 
+// the arguments of a call that do not fit in registers (written and read by code from LLVM, see
+// X86ISelLoweringCall.cpp)
+.p2align 6
+.globl effekt_more_arguments
+.hidden effekt_more_arguments
+effekt_more_arguments:
+  .zero 64 * 8
+
 .section .note.GNU-stack, "", @progbits
 
 #else
