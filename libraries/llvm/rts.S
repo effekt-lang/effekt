@@ -6,13 +6,9 @@
 #ifdef __APPLE__
 #define SYMBOL(name) _##name
 #define LOCAL(name) L##name
-#define PAGE(name) SYMBOL(name)@PAGE
-#define PAGEOFF(name) SYMBOL(name)@PAGEOFF
 #else
 #define SYMBOL(name) name
 #define LOCAL(name) .L##name
-#define PAGE(name) name
-#define PAGEOFF(name) :lo12:name
 #endif
 
 .text
@@ -89,16 +85,46 @@ SYMBOL(effekt_try_stop):
   ldr x16, [x21], #8
   br x16
 
-// effekt_exit: leaves to the innermost return address into C on the entry stack `effekt_entry` (see
-// "Entering Effekt code from C, and leaving it" in rts.ll)
+// effekt_enter(stack, function, ...): C enters Effekt code, see "Entering Effekt code from C, and leaving it" in
+// rts.ll. Effekt code leaves sp alone, so effekt_exit finds what is saved here at sp.
+.globl SYMBOL(effekt_enter)
+.p2align 2
+SYMBOL(effekt_enter):
+  stp x29, x30, [sp, #-160]!
+  stp x19, x20, [sp, #16]
+  stp x21, x22, [sp, #32]
+  stp x23, x24, [sp, #48]
+  stp x25, x26, [sp, #64]
+  stp x27, x28, [sp, #80]
+  stp d8, d9, [sp, #96]
+  stp d10, d11, [sp, #112]
+  stp d12, d13, [sp, #128]
+  stp d14, d15, [sp, #144]
+  mov x20, x0
+  ldr x21, [x0, #8]
+  mov x22, xzr
+  mov x23, x1
+  mov x24, x2
+  mov x25, x3
+  mov x26, x4
+  mov x27, x5
+  br x23
+
+// effekt_exit: returns from the innermost effekt_enter
 .globl SYMBOL(effekt_exit)
 .p2align 2
 SYMBOL(effekt_exit):
-  adrp x20, PAGE(effekt_entry)
-  add x20, x20, PAGEOFF(effekt_entry)
-  ldr x21, [x20, #8]
-  ldr x16, [x21], #8
-  br x16
+  ldp x19, x20, [sp, #16]
+  ldp x21, x22, [sp, #32]
+  ldp x23, x24, [sp, #48]
+  ldp x25, x26, [sp, #64]
+  ldp x27, x28, [sp, #80]
+  ldp d8, d9, [sp, #96]
+  ldp d10, d11, [sp, #112]
+  ldp d12, d13, [sp, #128]
+  ldp d14, d15, [sp, #144]
+  ldp x29, x30, [sp], #160
+  ret
 
 // the return address at the bottom of a fresh stack entered from C
 .p2align 2
@@ -196,7 +222,7 @@ effekt_try_stop:
   add r15, 16
   RETURN
 
-// effekt_enter(stack, function, ...): C enters Effekt code, see rts-x86_64.ll. The C stack that C functions
+// effekt_enter(stack, function, ...): C enters Effekt code, see the one for AArch64 above. The C stack that C functions
 // called from Effekt code run on starts below what is saved here; the one before is saved too, for C code that
 // was itself called from Effekt code.
 .globl effekt_enter

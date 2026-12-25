@@ -16,7 +16,7 @@ import effekt.machine.Variable
 
 object Transformer {
 
-  val llvmFeatureFlags: List[String] = List("llvm", "c") ++ Architecture.values.map(_.featureFlag)
+  val llvmFeatureFlags: List[String] = List("llvm", "c")
 
   def transform(program: machine.Program)(using C: Context): List[Definition] = program match {
     case machine.Program(declarations, definitions, entry) =>
@@ -116,8 +116,7 @@ object Transformer {
       case machine.ExternInterface(name, tps, machine.ExternBody.Unsupported(missing)) =>
         emit(Verbatim(s"; unsupported extern interface ${name}: ${missing.explanation(llvmFeatureFlags)}"))
       case machine.Include(ff, content) =>
-        val isForOther = Architecture.values.exists { other => other != architecture && ff.matches(other.featureFlag) }
-        if (!isForOther) emit(Verbatim("; declaration include" ++ content))
+        emit(Verbatim("; declaration include" ++ content))
     }
 
   // Who extends an integer narrower than a word depends on the target,

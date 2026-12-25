@@ -693,8 +693,10 @@ define private %Stack @freshStack(%Stack %rest) {
     %size = shl i64 1, 9 ; the smallest stack capacity: a 512-byte slot
     %limit = call ptr @acquireStack(i64 %size)
     %stack = call %Stack @stackAt(ptr %limit, i64 %size)
-    ; the bottom of the stack: the return address `effekt_stack_bottom`
-    %stackPointer = call ptr @stackBottom(%Stack %stack)
+    ; the bottom of the stack: the return address `effekt_stack_bottom`. An Effekt function is entered with its
+    ; return address right below an address divisible by 16, as x86-64 needs. A StackValue takes 40 bytes at the
+    ; end of a slot, which is aligned to 64 bytes, so there are 8 bytes between them.
+    %stackPointer = getelementptr i8, %Stack %stack, i64 -16
     store ptr @effekt_stack_bottom, ptr %stackPointer, !alias.scope !12, !noalias !22
 
     %stack.0 = insertvalue %StackValue zeroinitializer, %StackPointer %stackPointer, 1
@@ -1173,10 +1175,13 @@ define private void @freeStack(%StackPointer %stackPointer) alwaysinline {
 ;
 ; C enters Effekt code only through the functions below. Each runs a stack: a fresh one, whose bottom
 ; return address `effekt_stack_exit` finishes it, or a suspended one, which an async extern was given.
-; How they switch to it depends on the architecture: `runTopLevel`, `resume_*`, `run` and `run_*` are in
-; rts-aarch64.ll and rts-x86_64.ll. Effekt code leaves to the innermost of them through `effekt_exit`: when
-; a fresh stack is finished, or when an async extern has handed its stack on.
+; Effekt code uses the registers that C expects to be preserved, so C enters it through a routine in assembly
+; (see rts.S): effekt_enter(stack, function, ...) saves them on the C stack, makes `stack` the current stack and
+; goes on with function(null, function, ...), with up to four more words of arguments. It returns when Effekt
+; code leaves through `effekt_exit`: when a fresh stack is finished, or when an async extern has handed its
+; stack on.
 
+declare ccc void @effekt_enter()
 declare effektcc %Return @effekt_exit()
 @effekt_stack_exit = external global i8
 
@@ -1243,6 +1248,40 @@ define private effektcc %Return @enteredRun_Pos(%Stack %previous, ptr %self, %Ne
     %functionPointer = load ptr, ptr %arrayPointer, !alias.scope !15, !noalias !25
     %returned = musttail call effektcc %Return %functionPointer(%Object %object, %Pos %argument)
     ret %Return %returned
+}
+
+define ccc void @runTopLevel(ptr %entry) noinline {
+    %stack = call %Stack @withEmptyStack()
+    call void @effekt_enter(%Stack %stack, ptr @enteredTopLevel, ptr %entry)
+    ret void
+}
+
+define ccc void @resume_Int(%Stack %stack, %Int %argument) noinline {
+    call void @effekt_enter(%Stack %stack, ptr @enteredResume_Int, %Int %argument)
+    ret void
+}
+
+define ccc void @resume_Pos(%Stack %stack, %Pos %argument) noinline {
+    call void @effekt_enter(%Stack %stack, ptr @enteredResume_Pos, %Pos %argument)
+    ret void
+}
+
+define ccc void @run(%Neg %function) noinline {
+    %stack = call %Stack @withEmptyStack()
+    call void @effekt_enter(%Stack %stack, ptr @enteredRun, %Neg %function)
+    ret void
+}
+
+define ccc void @run_Int(%Neg %function, %Int %argument) noinline {
+    %stack = call %Stack @withEmptyStack()
+    call void @effekt_enter(%Stack %stack, ptr @enteredRun_Int, %Neg %function, %Int %argument)
+    ret void
+}
+
+define ccc void @run_Pos(%Neg %function, %Pos %argument) noinline {
+    %stack = call %Stack @withEmptyStack()
+    call void @effekt_enter(%Stack %stack, ptr @enteredRun_Pos, %Neg %function, %Pos %argument)
+    ret void
 }
 
 define ccc %Pos @coerceNegPos(%Neg %neg) {

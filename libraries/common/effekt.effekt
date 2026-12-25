@@ -32,9 +32,6 @@ namespace chez {
 
 namespace llvm {
   extern include llvm "../llvm/rts.ll"
-  // the generator takes the one for the architecture it generates code for
-  extern include llvmAArch64 "../llvm/rts-aarch64.ll"
-  extern include llvmX86 "../llvm/rts-x86_64.ll"
   extern include llvm "../llvm/forward-declare-c.ll"
 }
 
