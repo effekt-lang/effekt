@@ -87,14 +87,13 @@
 ; RetCC_AArch64_Effekt and RetCC_X86_64_Effekt in LLVM); the words a function does not return are poison. Guaranteed tail
 ; calls pass on what the callee returns, so a function only returns at the end of a chain of tail
 ; calls, to whoever called the first one natively. The current stack and its stack pointer are in
-; registers: x20 and x21 on AArch64, r14 and r15 on x86-64. The generator replaces `aarch64` in the
-; names of the intrinsics below by `x86` there.
+; registers: x20 and x21 on AArch64, r14 and r15 on x86-64.
 
-declare ptr @llvm.aarch64.effekt.get.stack()
+declare ptr @llvm.effekt.get.stack()
 declare ptr @llvm.addressofreturnaddress.p0()
-declare void @llvm.aarch64.effekt.set.stack(ptr)
-declare ptr @llvm.aarch64.effekt.get.sp()
-declare void @llvm.aarch64.effekt.set.sp(ptr)
+declare void @llvm.effekt.set.stack(ptr)
+declare ptr @llvm.effekt.get.sp()
+declare void @llvm.effekt.set.sp(ptr)
 
 ; Positive data types consist of a (type-local) tag and a heap object
 %Pos = type {i64, %Object}
@@ -463,7 +462,7 @@ define private ptr @getVarPointer(%Reference %reference) {
 
 ; A reference to the variable at the given address, as its distance below the stack's StackValue
 define private %Reference @newReference(%StackPointer %stackPointer) alwaysinline {
-    %stack = call %Stack @llvm.aarch64.effekt.get.stack()
+    %stack = call %Stack @llvm.effekt.get.stack()
     %intStack = ptrtoint %StackPointer %stackPointer to i64
     %intBase = ptrtoint %Stack %stack to i64
 
@@ -645,7 +644,7 @@ declare effektcc %Return @effekt_try()
 @effekt_try_stop = external global i8
 
 define private { %Stack, %Delimiter } @resetPrepare() alwaysinline {
-    %stack = call %Stack @llvm.aarch64.effekt.get.stack()
+    %stack = call %Stack @llvm.effekt.get.stack()
     %fresh = call %Stack @freshStack(%Stack %stack)
     %prompt_pointer = getelementptr %StackValue, %Stack %fresh, i64 0, i32 3
     %prompt = load %Prompt, ptr %prompt_pointer, !alias.scope !11, !noalias !21
@@ -656,7 +655,7 @@ define private { %Stack, %Delimiter } @resetPrepare() alwaysinline {
 }
 
 define private %Stack @stackRest() alwaysinline {
-    %stack = call %Stack @llvm.aarch64.effekt.get.stack()
+    %stack = call %Stack @llvm.effekt.get.stack()
     %rest_pointer = getelementptr %StackValue, %Stack %stack, i64 0, i32 4
     %rest = load %Stack, ptr %rest_pointer, !alias.scope !11, !noalias !21
     ret %Stack %rest
@@ -664,7 +663,7 @@ define private %Stack @stackRest() alwaysinline {
 
 define private { %Resumption, %Stack } @shiftPrepare(%Delimiter %delimiter) alwaysinline {
     %prompt = extractvalue %Delimiter %delimiter, 0
-    %stack = call %Stack @llvm.aarch64.effekt.get.stack()
+    %stack = call %Stack @llvm.effekt.get.stack()
     %resumption_pointer = getelementptr %PromptValue, %Prompt %prompt, i64 0, i32 1
     %resumption = load %Stack, ptr %resumption_pointer, !alias.scope !13, !noalias !23
     %next_pointer = getelementptr %StackValue, %Stack %resumption, i64 0, i32 4
@@ -676,7 +675,7 @@ define private { %Resumption, %Stack } @shiftPrepare(%Delimiter %delimiter) alwa
 }
 
 define private %Stack @resumePrepare(%Resumption %resumption) alwaysinline {
-    %stack = call %Stack @llvm.aarch64.effekt.get.stack()
+    %stack = call %Stack @llvm.effekt.get.stack()
     %uniqueResumption = call %Resumption @uniqueStack(%Resumption %resumption)
     %rest_pointer = getelementptr %StackValue, %Resumption %uniqueResumption, i64 0, i32 4
     %start = load %Stack, ptr %rest_pointer, !alias.scope !11, !noalias !21
@@ -1029,7 +1028,7 @@ define private void @eraseFramesFrom(%StackPointer %stackPointer) alwaysinline {
 
 ; The delimiter of an abortive reset whose body has its return address, `Leffekt_try_return`, at `returnAddress`
 define private %Delimiter @mark(ptr %returnAddress) alwaysinline {
-    %stack = call %Stack @llvm.aarch64.effekt.get.stack()
+    %stack = call %Stack @llvm.effekt.get.stack()
     %prompt = call %Prompt @currentPrompt(%Stack %stack, %StackPointer %returnAddress)
     %intStack = ptrtoint %Stack %stack to i64
     %intReturnAddress = ptrtoint ptr %returnAddress to i64
@@ -1050,7 +1049,7 @@ entry:
     %prompt = extractvalue %Delimiter %delimiter, 0
     %offset = extractvalue %Delimiter %delimiter, 1
     %target = call %Stack @getStack(%Prompt %prompt)
-    %current = call %Stack @llvm.aarch64.effekt.get.stack()
+    %current = call %Stack @llvm.effekt.get.stack()
     %isCurrent = icmp eq %Stack %current, %target
     br i1 %isCurrent, label %found, label %eraseCurrent
 
@@ -1182,7 +1181,7 @@ declare effektcc %Return @effekt_exit()
 @effekt_stack_exit = external global i8
 
 define effektcc %Return @effekt_finish() {
-    %stack = call %Stack @llvm.aarch64.effekt.get.stack()
+    %stack = call %Stack @llvm.effekt.get.stack()
     call %Stack @finishStack(%Stack %stack)
     %left = musttail call effektcc %Return @effekt_exit()
     ret %Return %left
@@ -1199,7 +1198,7 @@ define private %Stack @withEmptyStack() {
 ; the address of the wrapper's return address, which the wrapper takes (`llvm.addressofreturnaddress`), so
 ; that resuming returns to the wrapper's caller whatever frame the wrapper has
 define private %Stack @handOverStack(%StackPointer %stackPointer) alwaysinline {
-    %stack = call %Stack @llvm.aarch64.effekt.get.stack()
+    %stack = call %Stack @llvm.effekt.get.stack()
     %saved = call %Stack @saveStackPointer(%Stack %stack, %StackPointer %stackPointer)
     ret %Stack %saved
 }

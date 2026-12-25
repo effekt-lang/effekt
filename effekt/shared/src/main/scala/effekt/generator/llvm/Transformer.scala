@@ -117,10 +117,7 @@ object Transformer {
         emit(Verbatim(s"; unsupported extern interface ${name}: ${missing.explanation(llvmFeatureFlags)}"))
       case machine.Include(ff, content) =>
         val isForOther = Architecture.values.exists { other => other != architecture && ff.matches(other.featureFlag) }
-        // the runtime uses the names of the intrinsics for AArch64
-        if (!isForOther) {
-          emit(Verbatim("; declaration include" ++ content.replace(Architecture.AArch64.intrinsics, architecture.intrinsics)))
-        }
+        if (!isForOther) emit(Verbatim("; declaration include" ++ content))
     }
 
   // Who extends an integer narrower than a word depends on the target,

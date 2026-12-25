@@ -9,7 +9,7 @@ define private ptr @stackBottom(%Stack %stack) alwaysinline {
 define private effektcc %Return @topLevel(%Pos %val)
     prefix [2 x i64] [i64 sub (i64 ptrtoint (ptr @topLevelSharer to i64), i64 ptrtoint (ptr @topLevel to i64)),
                       i64 sub (i64 ptrtoint (ptr @topLevelEraser to i64), i64 ptrtoint (ptr @topLevel to i64))] {
-    %stack = call %Stack @llvm.aarch64.effekt.get.stack()
+    %stack = call %Stack @llvm.effekt.get.stack()
     call %Stack @finishStack(%Stack %stack)
     ret %Return undef
 }
@@ -34,12 +34,12 @@ define private void @topLevelEraser(%Environment %environment) {
 
 ; makes the entry stack current, giving the current stack and stack pointer of the C code
 define private { ptr, ptr } @enterFromC() alwaysinline {
-    %savedStack = call ptr @llvm.aarch64.effekt.get.stack()
-    %savedStackPointer = call ptr @llvm.aarch64.effekt.get.sp()
+    %savedStack = call ptr @llvm.effekt.get.stack()
+    %savedStackPointer = call ptr @llvm.effekt.get.sp()
     %entryStackPointer_pointer = getelementptr %StackValue, ptr @effekt_entry, i64 0, i32 1
     %entryStackPointer = load %StackPointer, ptr %entryStackPointer_pointer
-    call void @llvm.aarch64.effekt.set.stack(%Stack @effekt_entry)
-    call void @llvm.aarch64.effekt.set.sp(%StackPointer %entryStackPointer)
+    call void @llvm.effekt.set.stack(%Stack @effekt_entry)
+    call void @llvm.effekt.set.sp(%StackPointer %entryStackPointer)
     %saved.0 = insertvalue { ptr, ptr } undef, ptr %savedStack, 0
     %saved = insertvalue { ptr, ptr } %saved.0, ptr %savedStackPointer, 1
     ret { ptr, ptr } %saved
@@ -47,13 +47,13 @@ define private { ptr, ptr } @enterFromC() alwaysinline {
 
 ; after Effekt code has left: keeps the entry stack's pointer and restores the C code's
 define private void @leaveToC({ ptr, ptr } %saved) alwaysinline {
-    %entryStackPointer = call ptr @llvm.aarch64.effekt.get.sp()
+    %entryStackPointer = call ptr @llvm.effekt.get.sp()
     %entryStackPointer_pointer = getelementptr %StackValue, ptr @effekt_entry, i64 0, i32 1
     store %StackPointer %entryStackPointer, ptr %entryStackPointer_pointer
     %savedStack = extractvalue { ptr, ptr } %saved, 0
     %savedStackPointer = extractvalue { ptr, ptr } %saved, 1
-    call void @llvm.aarch64.effekt.set.stack(ptr %savedStack)
-    call void @llvm.aarch64.effekt.set.sp(ptr %savedStackPointer)
+    call void @llvm.effekt.set.stack(ptr %savedStack)
+    call void @llvm.effekt.set.sp(ptr %savedStackPointer)
     ret void
 }
 
