@@ -1167,8 +1167,9 @@ define private void @freeStack(%StackPointer %stackPointer) alwaysinline {
     ret void
 }
 
-; Arguments beyond the registers: the caller stores them here right before the call, the callee
-; loads them on entry (see `splitArguments` in the generator).
+; Results beyond the registers: the callee stores them here right before it returns, the caller loads them right
+; after the call (see `returnValues` in the generator). LLVM passes the arguments beyond the registers in
+; `effekt_more_arguments` (see rts.S).
 @effekt_arguments = global [64 x i64] zeroinitializer
 
 ; Entering Effekt code from C, and leaving it

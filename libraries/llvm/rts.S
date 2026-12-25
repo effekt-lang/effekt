@@ -1,8 +1,6 @@
 // The runtime's routines in assembly, for AArch64 (Mach-O and ELF) and x86-64 (ELF). The protocols they take part
 // in (switching stacks, entering Effekt code from C) are described in rts.ll.
 
-#if defined(__aarch64__)
-
 #ifdef __APPLE__
 #define SYMBOL(name) _##name
 #define LOCAL(name) L##name
@@ -10,6 +8,8 @@
 #define SYMBOL(name) name
 #define LOCAL(name) .L##name
 #endif
+
+#if defined(__aarch64__)
 
 .text
 
@@ -275,16 +275,24 @@ effekt_stack_exit:
 effekt_c_stack:
   .quad 0
 
-// the arguments of a call that do not fit in registers (written and read by code from LLVM, see
-// X86ISelLoweringCall.cpp)
-.p2align 6
-.globl effekt_more_arguments
-.hidden effekt_more_arguments
-effekt_more_arguments:
-  .zero 64 * 8
-
-.section .note.GNU-stack, "", @progbits
-
 #else
 #error "effektcc is implemented for AArch64 and x86-64"
+#endif
+
+// the arguments of a call that do not fit in registers (written and read by code from LLVM, see
+// getEffektMoreArgument in TargetLowering.cpp)
+#ifdef __APPLE__
+.zerofill __DATA, __bss, SYMBOL(effekt_more_arguments), 512, 6
+.private_extern SYMBOL(effekt_more_arguments)
+#else
+.bss
+.p2align 6
+.hidden SYMBOL(effekt_more_arguments)
+SYMBOL(effekt_more_arguments):
+  .zero 64 * 8
+#endif
+.globl SYMBOL(effekt_more_arguments)
+
+#ifndef __APPLE__
+.section .note.GNU-stack, "", %progbits
 #endif

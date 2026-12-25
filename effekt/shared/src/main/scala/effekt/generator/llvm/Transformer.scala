@@ -78,7 +78,7 @@ object Transformer {
           emit(VerbatimFunction(Ccc(), bodyType, bodyName, Parameter(stackType, "stack") :: transformedParameters, transform(body)))
           // not inlined, so that it has a return address of its own to resume at, and without the target's
           // attributes (see `show(definitions)` in PrettyPrinter)
-          defineLabel(functionName, registerParameters(0, parameters), noinline = true, targetAttributes = false) {
+          defineLabel(functionName, parametersOf(parameters), noinline = true, targetAttributes = false) {
             // the stack resumes at the wrapper's return address, so that it returns to the wrapper's caller
             val returnAddress = LocalReference(PointerType(), freshName("returnAddress"))
             emit(Call(returnAddress.name, Ccc(), PointerType(), addressOfReturnAddress, Nil))
@@ -143,7 +143,7 @@ object Transformer {
 
   def transform(definition: machine.Definition)(using ModuleContext): Unit = definition match {
    case machine.Definition(machine.Label(name, environment), body) =>
-        defineLabel(name, registerParameters(0, environment)) {
+        defineLabel(name, parametersOf(environment)) {
           emit(Comment(s"definition $name, environment length ${environment.length}"))
           transform(body)
         }
@@ -154,7 +154,7 @@ object Transformer {
 
      case machine.Jump(label, arguments) =>
         emit(Comment(s"jump ${label.name}"))
-        tailCall(transform(label), registerArguments(0, arguments))
+        tailCall(transform(label), argumentsOf(arguments))
 
       case machine.Construct(variable, tag, values, rest) =>
         emit(Comment(s"construct ${variable.name}, tag ${tag}, ${values.length} values"))
@@ -242,7 +242,7 @@ object Transformer {
 
         val clauseNames = clauses.map { clause =>
           val clauseName = freshName(variable.name + "_clause");
-          defineLabel(clauseName, Parameter(objectType, "closure") +: registerParameters(1, clause.parameters)) {
+          defineLabel(clauseName, Parameter(objectType, "closure") +: parametersOf(clause.parameters)) {
             emit(Comment(s"new ${clauseName}, ${clause.parameters.length} parameters"))
             consumeObject(LocalReference(objectType, "closure"), closureEnvironment, freeVariables(clause));
             transform(clause.body);
@@ -263,7 +263,7 @@ object Transformer {
       case machine.Invoke(value, tag, values) =>
         emit(Comment(s"invoke ${value.name}, tag ${tag}, ${values.length} values"))
         val (function, closure) = method(value, tag)
-        tailCall(function, closure :: registerArguments(1, values))
+        tailCall(function, closure :: argumentsOf(values))
 
       case machine.Var(ref @ machine.Variable(name, machine.Type.Reference(tpe)), init, returnTypes, rest) =>
         emit(Comment(s"var $name"))
@@ -343,7 +343,7 @@ object Transformer {
         val frameEnvironment = freeVariables(frame).toList
         val environment = (freeVariables(rest) - prompt).toList
         val bodyName = freshName("abortiveBody")
-        defineLabel(bodyName, unused(1) ++: registerParameters(1, environment)) {
+        defineLabel(bodyName, unused(1) ++: parametersOf(environment)) {
           emit(Comment(s"reset abortive ${prompt.name} / body"))
           val returnAddress = LocalReference(PointerType(), freshName("returnAddress"))
           emit(Call(returnAddress.name, Ccc(), PointerType(), addressOfReturnAddress, Nil))
@@ -351,7 +351,7 @@ object Transformer {
           transform(rest)
         }
         val descriptor = frameDescriptor(frameEnvironment, Nil)
-        val returned = call(effektTry, ConstantGlobal(bodyName) :: registerArguments(1, environment), descriptor)
+        val returned = call(effektTry, ConstantGlobal(bodyName) :: argumentsOf(environment), descriptor)
         unpackReturned(frame.parameters, returned)
         transform(frame.body)
 
@@ -363,7 +363,7 @@ object Transformer {
         // the return clause, on the stack below, which frees the stack of the reset
         val clauseName = freshName("resetClause")
         val previous = freshName("previous")
-        defineLabel(clauseName, (Parameter(stackType, previous) :: unused(1)) ++: registerParameters(2, frame.parameters ++ frameEnvironment)) {
+        defineLabel(clauseName, (Parameter(stackType, previous) :: unused(1)) ++: parametersOf(frame.parameters ++ frameEnvironment)) {
           emit(Comment(s"reset ${prompt.name} / return clause"))
           emit(Call(freshName("rest"), Ccc(), stackType, finishStack, List(LocalReference(stackType, previous))))
           transform(frame.body)
@@ -371,13 +371,13 @@ object Transformer {
 
         // the bottom frame of the stack of the reset: runs `rest`, then switches to the stack below
         val bottomName = freshName("resetBottom")
-        defineLabel(bottomName, unused(2) ++: (Parameter(promptType, prompt.name) +: registerParameters(4, passed))) {
+        defineLabel(bottomName, unused(2) ++: (Parameter(promptType, prompt.name) +: parametersOf(passed))) {
           emit(Comment(s"reset ${prompt.name} / bottom frame"))
           val returned = callNatively(rest, frameEnvironment, Nil)
           unpackReturned(frame.parameters, returned)
           val below = LocalReference(stackType, freshName("below"))
           emit(Call(below.name, Ccc(), stackType, stackRest, Nil))
-          tailCall(effektSwitch, below :: ConstantGlobal(clauseName) :: registerArguments(2, frame.parameters ++ frameEnvironment))
+          tailCall(effektSwitch, below :: ConstantGlobal(clauseName) :: argumentsOf(frame.parameters ++ frameEnvironment))
         }
 
         val prepared = LocalReference(StructureType(List(stackType, promptType), packed = false), freshName("reset"))
@@ -386,18 +386,18 @@ object Transformer {
         emit(ExtractValue(fresh.name, prepared, 0))
         val freshPrompt = LocalReference(promptType, freshName("prompt"))
         emit(ExtractValue(freshPrompt.name, prepared, 1))
-        tailCall(effektSwitch, fresh :: ConstantGlobal(bottomName) :: freshPrompt :: registerArguments(4, passed))
+        tailCall(effektSwitch, fresh :: ConstantGlobal(bottomName) :: freshPrompt :: argumentsOf(passed))
 
       case machine.Resume(value, rest) =>
         emit(Comment(s"resume ${value.name}"))
         val environment = freeVariables(rest).toList
         val bodyName = freshName("resumed")
-        defineLabel(bodyName, unused(2) ++: registerParameters(2, environment)) {
+        defineLabel(bodyName, unused(2) ++: parametersOf(environment)) {
           transform(rest)
         }
         val start = LocalReference(stackType, freshName("start"))
         emit(Call(start.name, Ccc(), stackType, resumePrepare, List(transform(value))))
-        tailCall(effektSwitch, start :: ConstantGlobal(bodyName) :: registerArguments(2, environment))
+        tailCall(effektSwitch, start :: ConstantGlobal(bodyName) :: argumentsOf(environment))
 
       // A shift that erases its continuation right away aborts if the delimiter is one of an abortive reset
       case machine.Shift(variable, prompt, erased @ machine.Erase(value, rest)) if value == variable && !freeVariables(rest).contains(variable) =>
@@ -451,7 +451,7 @@ object Transformer {
 
       case machine.ForeignJump(foreign, values) =>
         emit(Comment(s"foreignJump $foreign, ${values.length} values"))
-        tailCall(ConstantGlobal(foreign), registerArguments(0, values))
+        tailCall(ConstantGlobal(foreign), argumentsOf(values))
 
       case machine.ForeignCall(variable @ machine.Variable(resultName, resultType), foreign, values, rest) =>
         emit(Comment(s"foreignCall $resultName : $resultType, foreign $foreign, ${values.length} values"))
@@ -528,7 +528,7 @@ object Transformer {
     emit(Comment(s"shift ${variable.name}, prompt ${prompt.name}"))
     val environment = (freeVariables(rest) - variable).toList
         val bodyName = freshName("shifted")
-        defineLabel(bodyName, unused(2) ++: (Parameter(resumptionType, variable.name) +: registerParameters(3, environment))) {
+        defineLabel(bodyName, unused(2) ++: (Parameter(resumptionType, variable.name) +: parametersOf(environment))) {
           transform(rest)
         }
         val prepared = LocalReference(StructureType(List(resumptionType, stackType), packed = false), freshName("shift"))
@@ -537,7 +537,7 @@ object Transformer {
         emit(ExtractValue(resumption.name, prepared, 0))
         val next = LocalReference(stackType, freshName("next"))
         emit(ExtractValue(next.name, prepared, 1))
-        tailCall(effektSwitch, next :: ConstantGlobal(bodyName) :: resumption :: registerArguments(3, environment))
+        tailCall(effektSwitch, next :: ConstantGlobal(bodyName) :: resumption :: argumentsOf(environment))
   }
 
   /**
@@ -553,13 +553,13 @@ object Transformer {
 
     val bodyName = freshName("aborted")
     val left = freshName("left")
-    defineLabel(bodyName, (unused(2) ++ List(Parameter(stackType, left)) ++ unused(1)) ++: registerParameters(4, environment)) {
+    defineLabel(bodyName, (unused(2) ++ List(Parameter(stackType, left)) ++ unused(1)) ++: parametersOf(environment)) {
       emit(Call("_", Ccc(), VoidType(), freeLeft, List(LocalReference(stackType, left))))
       transform(rest)
     }
 
     val abortName = freshName("abort")
-    defineLabel(abortName, registerParameters(0, passed), noinline = true) {
+    defineLabel(abortName, parametersOf(passed), noinline = true) {
       val returnAddress = LocalReference(PointerType(), freshName("returnAddress"))
       emit(Call(returnAddress.name, Ccc(), PointerType(), addressOfReturnAddress, Nil))
       val abortedType = StructureType(List(stackType, PointerType(), stackType), packed = false)
@@ -571,9 +571,9 @@ object Transformer {
       emit(ExtractValue(markPointer.name, aborted, 1))
       val leftStack = LocalReference(stackType, freshName("left"))
       emit(ExtractValue(leftStack.name, aborted, 2))
-      tailCall(effektAbortSwitch, target :: markPointer :: leftStack :: ConstantGlobal(bodyName) :: registerArguments(4, environment))
+      tailCall(effektAbortSwitch, target :: markPointer :: leftStack :: ConstantGlobal(bodyName) :: argumentsOf(environment))
     }
-    tailCall(ConstantGlobal(abortName), registerArguments(0, passed))
+    tailCall(ConstantGlobal(abortName), argumentsOf(passed))
   }
 
   def notYet(what: String): Nothing =
@@ -587,18 +587,18 @@ object Transformer {
     val descriptor = frameDescriptor(frame, slots)
     rest match {
       case machine.Jump(label, arguments) =>
-        call(transform(label), registerArguments(0, arguments), descriptor)
+        call(transform(label), argumentsOf(arguments), descriptor)
       case machine.Invoke(value, tag, values) =>
         val (function, closure) = method(value, tag)
-        call(function, closure :: registerArguments(1, values), descriptor)
+        call(function, closure :: argumentsOf(values), descriptor)
       case _ =>
         val environment = freeVariables(rest).toList
         val name = freshName("body")
-        defineLabel(name, registerParameters(0, environment)) {
+        defineLabel(name, parametersOf(environment)) {
           emit(Comment(s"body of a call, ${environment.length} free variables"))
           transform(rest)
         }
-        call(ConstantGlobal(name), registerArguments(0, environment), descriptor)
+        call(ConstantGlobal(name), argumentsOf(environment), descriptor)
     }
   }
 
@@ -803,10 +803,6 @@ object Transformer {
   def defineLabel(name: String, parameters: Parameters, noinline: Boolean = false, targetAttributes: Boolean = true)(prog: (FunctionContext, BlockContext) ?=> Terminator): ModuleContext ?=> Unit = {
     implicit val FC = FunctionContext();
     implicit val BC = BlockContext();
-    if (parameters.beyond.nonEmpty) {
-      emit(Comment(s"${parameters.beyond.length} parameters beyond the registers"))
-      loadEnvironmentAt(argumentsArea, parameters.beyond, Arguments)
-    }
     parameters.fromWords.foreach { case (machine.Variable(name, tpe), words) =>
       val partial = LocalReference(transform(tpe), freshName("partial"))
       emit(InsertValue(partial.name, ConstantPoison(transform(tpe)), words(0), 0))
@@ -819,7 +815,7 @@ object Transformer {
     val instructions = BC.instructions; BC.instructions = null;
 
     val entryBlock = BasicBlock("entry", FC.allocas ++ instructions, terminator);
-    val function = Function(Private(), Effektcc(), returnedType, name, parameters.inRegisters, entryBlock :: basicBlocks, noinline, targetAttributes);
+    val function = Function(Private(), Effektcc(), returnedType, name, parameters.parameters, entryBlock :: basicBlocks, noinline, targetAttributes);
 
     emit(function)
   }
@@ -1122,82 +1118,39 @@ object Transformer {
     }
   }
 
-  /**
-   * `effektcc` passes integer words and floating-point values in registers (how many depends on the
-   * architecture, see [[Architecture]]) and nothing on the native
-   * stack. Arguments are passed in registers, in order, while they fit after the `taken` integer registers
-   * (the closure); the others are passed in `@effekt_arguments`, stored by the caller right before the call
-   * and loaded by the callee on entry.
-   *
-   * For an architecture where LLVM does this itself, all are passed directly. This is better: LLVM then
-   * propagates constants into the callee, and removes arguments that it does not need.
-   */
-  def splitArguments(taken: Int, arguments: machine.Environment)(using ModuleContext): (machine.Environment, machine.Environment) =
-    architecture.registerArguments match {
-      case Some((integers, floats)) => splitArguments(taken, arguments, integers, floats)
-      case None => (arguments, Nil)
-    }
-
-  private def splitArguments(taken: Int, arguments: machine.Environment, maxIntegers: Int, maxFloats: Int): (machine.Environment, machine.Environment) = {
-    def words(tpe: machine.Type): (Int, Int) = tpe match {
-      case machine.Type.Double() | machine.Type.CTpe(machine.CType.Double | machine.CType.Float) => (0, 1)
-      case _ => (parts(tpe).map(_.size).getOrElse(0), 0)
-    }
-    var integers = taken
-    var floats = 0
-    arguments.partition { argument =>
-      val (i, f) = words(argument.tpe)
-      val fits = integers + i <= maxIntegers && floats + f <= maxFloats
-      if (fits) { integers += i; floats += f }
-      fits
-    }
-  }
-
   val argumentsArea = ConstantGlobal("effekt_arguments")
   val argumentsAreaSize = 64 * 8
 
-  /** The arguments in registers; stores the others in `@effekt_arguments`. */
-  def registerArguments(taken: Int, arguments: machine.Environment)(using ModuleContext, FunctionContext, BlockContext): List[Operand] = {
-    val (inRegisters, beyond) = splitArguments(taken, arguments)
-    if (environmentSize(beyond) > argumentsAreaSize) notYet(s"arguments beyond the registers taking more than $argumentsAreaSize bytes")
-    if (beyond.nonEmpty) {
-      emit(Comment(s"${beyond.length} arguments beyond the registers"))
-      storeEnvironmentAt(argumentsArea, beyond, Arguments)
-    }
-    inRegisters.flatMap { value => if (passesWords(value)) packValue(value) else List(transform(value)) }
+  // `effektcc` passes the first arguments in registers, how many depends on the architecture, and LLVM puts the
+  // others in a global (see `effekt_more_arguments` in rts.S). All are ordinary arguments here, so that LLVM
+  // propagates constants into the callee, and removes arguments that it does not need. This is also why the two
+  // words of a value are arguments of their own, such as the size of an array or a vtable.
+
+  def passesWords(value: machine.Variable): Boolean = value.tpe match {
+    case machine.Positive() | machine.Negative() => true
+    case _ => false
   }
 
-  /**
-   * A label's parameters: those in registers, those that `defineLabel` puts together from two of them, and those
-   * it loads from `@effekt_arguments`.
-   */
-  case class Parameters(inRegisters: List[Parameter], fromWords: List[(machine.Variable, List[Operand])], beyond: machine.Environment) {
-    def +:(parameter: Parameter): Parameters = copy(inRegisters = parameter :: inRegisters)
-    def ++:(parameters: List[Parameter]): Parameters = copy(inRegisters = parameters ++ inRegisters)
+  def argumentsOf(values: machine.Environment)(using ModuleContext, FunctionContext, BlockContext): List[Operand] =
+    values.flatMap { value => if (passesWords(value)) packValue(value) else List(transform(value)) }
+
+  /** A label's parameters, and the values that `defineLabel` puts together from two of them. */
+  case class Parameters(parameters: List[Parameter], fromWords: List[(machine.Variable, List[Operand])]) {
+    def +:(parameter: Parameter): Parameters = copy(parameters = parameter :: parameters)
+    def ++:(others: List[Parameter]): Parameters = copy(parameters = others ++ parameters)
   }
 
-  /**
-   * Whether the two words of a value are arguments of their own, if LLVM passes all arguments: then it can also
-   * propagate and remove only one of them, such as the size of an array or a vtable. The registers are the same.
-   */
-  def passesWords(value: machine.Variable)(using ModuleContext): Boolean =
-    architecture.registerArguments.isEmpty && (value.tpe match {
-      case machine.Positive() | machine.Negative() => true
-      case _ => false
-    })
-
-  def registerParameters(taken: Int, parameters: machine.Environment)(using ModuleContext): Parameters = {
-    val (inRegisters, beyond) = splitArguments(taken, parameters)
-    val words = inRegisters.filter(passesWords).map { value =>
+  def parametersOf(values: machine.Environment)(using ModuleContext): Parameters = {
+    val words = values.filter(passesWords).map { value =>
       value -> parts(value.tpe).get.zipWithIndex.map { (tpe, i) => LocalReference(tpe, s"${value.name}_word${i}") }
     }
     val wordsOf = words.toMap
-    Parameters(inRegisters.flatMap {
+    Parameters(values.flatMap {
       case value @ machine.Variable(name, tpe) => wordsOf.get(value) match {
         case Some(words) => words.map { case LocalReference(tpe, name) => Parameter(tpe, name) }
         case None => List(Parameter(transform(tpe), name))
       }
-    }, words, beyond)
+    }, words)
   }
 
   def environmentType(environment: machine.Environment): Type =
