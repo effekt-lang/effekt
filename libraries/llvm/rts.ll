@@ -36,7 +36,8 @@
 ;   | ReturnAddress  -------------+--------> | code ...                |
 ;   +-----------------------------+          +-------------------------+
 ;
-; A call pushes the return address and jumps; a return pops it and jumps to it. The sharer and
+; A call stores the return address in a slot that the caller's frame has at its low end and jumps; a
+; return jumps to it. Neither moves the stack pointer. The sharer and
 ; eraser of a return point share or erase the objects its frame holds (from the "deopt" bundle of
 ; the call); LLVM emits them and stores their offsets right before the return point.
 

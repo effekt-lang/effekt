@@ -46,9 +46,10 @@ SYMBOL(effekt_stack_bottom):
 // try: effekt_try(body, ...) pushes the return address `effekt_try_return`, the frame of an abortive
 // reset, and goes on with body(body, ...). The body returns through it, and so does an abort, which sets
 // the stack pointer to it after erasing the frames above it (see `abort`): it returns to after the call of
-// effekt_try. Its frame is empty. An abort replaces its return address by `effekt_try_stop`, which returns
-// the same way and whose eraser returns, so the erasing stops there. The caller's limit check leaves room
-// for its return address (see AArch64EffektFrames.cpp).
+// effekt_try. Its frame is empty: it only drops the slot of its own return address, where a return leaves
+// the stack pointer. An abort replaces its return address by `effekt_try_stop`, which returns the same way
+// and whose eraser returns, so the erasing stops there. The caller's limit check leaves room for its return
+// address (see AArch64EffektFrames.cpp).
 .globl SYMBOL(effekt_try)
 .p2align 2
 SYMBOL(effekt_try):
@@ -60,7 +61,7 @@ SYMBOL(effekt_try):
   .quad SYMBOL(effekt_frame_try_share) - LOCAL(effekt_try_return)
   .quad SYMBOL(effekt_frame_try_erase) - LOCAL(effekt_try_return)
 LOCAL(effekt_try_return):
-  ldr x16, [x21], #8
+  ldr x16, [x21, #8]!
   br x16
 
 .p2align 2
@@ -82,7 +83,7 @@ SYMBOL(effekt_frame_try_erase):
   .quad SYMBOL(effekt_frame_bottom) - SYMBOL(effekt_try_stop)
 .globl SYMBOL(effekt_try_stop)
 SYMBOL(effekt_try_stop):
-  ldr x16, [x21], #8
+  ldr x16, [x21, #8]!
   br x16
 
 // effekt_enter(stack, function, ...): C enters Effekt code, see "Entering Effekt code from C, and leaving it" in
