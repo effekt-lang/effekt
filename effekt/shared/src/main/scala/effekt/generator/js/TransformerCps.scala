@@ -237,6 +237,13 @@ object TransformerCps extends Transformer {
 
   def toJS(s: cps.Stmt)(using D: TransformerContext): Binding[List[js.Stmt]] = s match {
 
+    case stmt if freeInBoxes(stmt).exists(isParameter) =>
+      Binding { k =>
+        val stmts = mutable.ListBuffer.empty[js.Stmt]
+        val substStmt = substitutions.substitute(stmt)(using backupParameters(freeInBoxes(stmt), stmts))
+        stmts.toList ++ toJS(substStmt).run(k)
+      }
+
     case cps.Stmt.LetDef(id, block, body) =>
       Binding { k =>
         val stmts = mutable.ListBuffer.empty[js.Stmt]
@@ -510,9 +517,9 @@ object TransformerCps extends Transformer {
 
   /**
    * Parameters of enclosing functions (including their continuation) are reassigned when
-   * preparing calls to a tail-recursive function. Local definitions and continuations that
-   * capture them must see the values at definition time: we back them up as const bindings
-   * and return the substitution that uses the backups instead.
+   * preparing calls to a tail-recursive function. Local definitions, continuations, and boxed
+   * blocks that capture them must see the values at definition time: we back them up as const
+   * bindings and return the substitution that uses the backups instead.
    */
   def backupParameters(free: Set[Id], stmts: mutable.ListBuffer[js.Stmt])(using D: TransformerContext): Substitution = {
     def backup(param: Id): Id = {
@@ -529,6 +536,36 @@ object TransformerCps extends Transformer {
       blocks = (free intersect blocks).map { p => p -> Block.BlockVar(backup(p)) }.toMap,
       conts = (free intersect conts).map { k => k -> Cont.ContVar(backup(k)) }.toMap,
       metaconts = Map.empty)
+  }
+
+  private def isParameter(id: Id)(using D: TransformerContext): Boolean = D.scope.exists {
+    case (_, Block.BlockLit(vparams, bparams, _, _, _)) => vparams.contains(id) || bparams.contains(id)
+    case _ => false
+  }
+
+  /**
+   * The variables that boxed blocks in the expressions of [[stmt]] capture, if execution continues
+   * after [[stmt]] in the same JavaScript function.
+   */
+  private def freeInBoxes(stmt: Stmt)(using D: TransformerContext): Set[Id] = {
+    def freeIn(e: Expr): Set[Id] = e match {
+      case Expr.Box(Block.Unbox(e))    => freeIn(e)
+      case Expr.Box(Block.BlockVar(_)) => Set.empty
+      case Expr.Box(block)             => free(block)
+      case Expr.Make(_, _, vargs)      => vargs.flatMap(freeIn).toSet
+      case Expr.PureApp(_, vargs)      => vargs.flatMap(freeIn).toSet
+      case Expr.ValueVar(_) | Expr.Literal(_, _) => Set.empty
+    }
+    stmt match {
+      case Stmt.LetExpr(_, binding, _)         => freeIn(binding)
+      case Stmt.ImpureApp(_, _, vargs, _, _)   => vargs.flatMap(freeIn).toSet
+      case Stmt.Match(scrutinee, _, _)         => freeIn(scrutinee)
+      case Stmt.Alloc(_, init, _, _)           => freeIn(init)
+      case Stmt.Var(_, init, _, _)             => freeIn(init)
+      case Stmt.Put(_, value, _)               => freeIn(value)
+      case Stmt.Jump(k, vargs, _) if D.directStyle.exists(_.k == k) => vargs.flatMap(freeIn).toSet
+      case _ => Set.empty
+    }
   }
 
   def toJS(d: cps.Def)(using D: TransformerContext): js.Stmt = d match {
