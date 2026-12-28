@@ -1,0 +1,65 @@
+import dictionary
+import stream
+import bytearray
+
+def printEntries(trie: Dictionary[Int]): Unit = {
+  for { trie.eachTagged } { case Tagged(key, value) =>
+    print(key.toString)
+    print("=")
+    print(value.show)
+    print(" ")
+  }
+  println("")
+}
+
+def main() = {
+  val trie = dictionary::empty()
+
+  trie.insert("a", 1)
+  trie.insert("ab", 2)
+  trie.insert("ac", 3)
+  trie.delete("missing")
+  trie.delete("abc")
+  trie.delete("")
+  trie.printEntries()
+  trie.delete("ab")
+  trie.printEntries()
+  trie.delete("a")
+  println(trie.lookup("a"))
+  trie.printEntries()
+  trie.delete("ac")
+  trie.printEntries()
+
+  trie.insert("", 0)
+  repeat(5) { i => trie.insert("s" ++ i.show, i) }
+  trie.printEntries()
+  trie.delete("s2")
+  trie.printEntries()
+  trie.delete("s0")
+  trie.delete("s4")
+  trie.delete("s1")
+  trie.printEntries()
+  trie.delete("s3")
+  trie.printEntries()
+  trie.delete("")
+  trie.printEntries()
+
+  repeat(8) { i => trie.insert("d" ++ i.show, i) }
+  trie.insert("d", 100)
+  trie.delete("d3")
+  trie.delete("d3")
+  trie.insert("d9", 9)
+  trie.printEntries()
+  repeat(10) { i => trie.delete("d" ++ i.show) }
+  trie.printEntries()
+  println(trie.lookup("d"))
+  trie.delete("d")
+  trie.printEntries()
+
+  repeat(8) { i => trie.insert("e" ++ i.show, i) }
+  repeat(8) { i => trie.delete("e" ++ i.show) }
+  trie.printEntries()
+  println(trie.lookup("e0"))
+  trie.insert("e0", 7)
+  trie.printEntries()
+}

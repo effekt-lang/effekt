@@ -19,6 +19,11 @@ import stream
 /// `Leaf`, `Node1` ... `Node4` and `Node256` carry a value at this
 /// position; `Branch1` ... `Branch4` and `Branch256` do not.
 ///
+/// Invariant: every `Trie` other than `Empty` holds at least one value.
+/// `Empty` only occurs as the root of an empty dictionary and in the cells of
+/// a dense node, and a dense node always has at least one cell that is not
+/// `Empty`.
+///
 /// No `Trie` value is ever shared between two live positions: insertion
 /// mutates through `Ref`s and array cells, so aliasing a subtree would be
 /// unsound.
@@ -219,6 +224,110 @@ def lookup[A](dictionary: Dictionary[A], key: ByteArray): Option[A] = {
   go(dictionary.get, 0)
 }
 
+/// Delete the value stored under a String key. Does nothing if the key is absent.
+def delete[A](dictionary: Dictionary[A], key: String): Unit =
+  delete(dictionary, key.unsafeFromString)
+
+/// Delete the value stored under a ByteArray key. Does nothing if the key is absent.
+def delete[A](dictionary: Dictionary[A], key: ByteArray): Unit = {
+  def vacant(children: Array[Trie[A]], index: Int): Bool =
+    if (index < 256) {
+      children.get(index) match {
+        case Empty() => vacant(children, index + 1)
+        case _ => false
+      }
+    } else true
+
+  def emptied(child: Ref[Trie[A]], remaining: Trie[A]): Bool = {
+    child.set(remaining)
+    remaining match {
+      case Empty() => true
+      case _ => false
+    }
+  }
+
+  def go(trie: Trie[A], index: Int): Trie[A] =
+    if (index < key.size) {
+      val byte = key.get(index)
+      trie match {
+        case Empty() => trie
+        case Leaf(_) => trie
+
+        case Branch1(byte1, child1) =>
+          if (byte == byte1) { if (emptied(child1, go(child1.get, index + 1))) Empty() else trie }
+          else trie
+        case Node1(value, byte1, child1) =>
+          if (byte == byte1) { if (emptied(child1, go(child1.get, index + 1))) Leaf(value) else trie }
+          else trie
+
+        case Branch2(byte1, child1, byte2, child2) =>
+          if (byte == byte1) { if (emptied(child1, go(child1.get, index + 1))) Branch1(byte2, child2) else trie }
+          else if (byte == byte2) { if (emptied(child2, go(child2.get, index + 1))) Branch1(byte1, child1) else trie }
+          else trie
+        case Node2(value, byte1, child1, byte2, child2) =>
+          if (byte == byte1) { if (emptied(child1, go(child1.get, index + 1))) Node1(value, byte2, child2) else trie }
+          else if (byte == byte2) { if (emptied(child2, go(child2.get, index + 1))) Node1(value, byte1, child1) else trie }
+          else trie
+
+        case Branch3(byte1, child1, byte2, child2, byte3, child3) =>
+          if (byte == byte1) { if (emptied(child1, go(child1.get, index + 1))) Branch2(byte2, child2, byte3, child3) else trie }
+          else if (byte == byte2) { if (emptied(child2, go(child2.get, index + 1))) Branch2(byte1, child1, byte3, child3) else trie }
+          else if (byte == byte3) { if (emptied(child3, go(child3.get, index + 1))) Branch2(byte1, child1, byte2, child2) else trie }
+          else trie
+        case Node3(value, byte1, child1, byte2, child2, byte3, child3) =>
+          if (byte == byte1) { if (emptied(child1, go(child1.get, index + 1))) Node2(value, byte2, child2, byte3, child3) else trie }
+          else if (byte == byte2) { if (emptied(child2, go(child2.get, index + 1))) Node2(value, byte1, child1, byte3, child3) else trie }
+          else if (byte == byte3) { if (emptied(child3, go(child3.get, index + 1))) Node2(value, byte1, child1, byte2, child2) else trie }
+          else trie
+
+        case Branch4(byte1, child1, byte2, child2, byte3, child3, byte4, child4) =>
+          if (byte == byte1) { if (emptied(child1, go(child1.get, index + 1))) Branch3(byte2, child2, byte3, child3, byte4, child4) else trie }
+          else if (byte == byte2) { if (emptied(child2, go(child2.get, index + 1))) Branch3(byte1, child1, byte3, child3, byte4, child4) else trie }
+          else if (byte == byte3) { if (emptied(child3, go(child3.get, index + 1))) Branch3(byte1, child1, byte2, child2, byte4, child4) else trie }
+          else if (byte == byte4) { if (emptied(child4, go(child4.get, index + 1))) Branch3(byte1, child1, byte2, child2, byte3, child3) else trie }
+          else trie
+        case Node4(value, byte1, child1, byte2, child2, byte3, child3, byte4, child4) =>
+          if (byte == byte1) { if (emptied(child1, go(child1.get, index + 1))) Node3(value, byte2, child2, byte3, child3, byte4, child4) else trie }
+          else if (byte == byte2) { if (emptied(child2, go(child2.get, index + 1))) Node3(value, byte1, child1, byte3, child3, byte4, child4) else trie }
+          else if (byte == byte3) { if (emptied(child3, go(child3.get, index + 1))) Node3(value, byte1, child1, byte2, child2, byte4, child4) else trie }
+          else if (byte == byte4) { if (emptied(child4, go(child4.get, index + 1))) Node3(value, byte1, child1, byte2, child2, byte3, child3) else trie }
+          else trie
+
+        case Branch256(children) =>
+          children.get(byte.toInt) match {
+            case Empty() => trie
+            case child => go(child, index + 1) match {
+              case Empty() =>
+                children.set(byte.toInt, Empty())
+                if (vacant(children, 0)) Empty() else trie
+              case remaining => children.set(byte.toInt, remaining); trie
+            }
+          }
+        case Node256(value, children) =>
+          children.get(byte.toInt) match {
+            case Empty() => trie
+            case child => go(child, index + 1) match {
+              case Empty() =>
+                children.set(byte.toInt, Empty())
+                if (vacant(children, 0)) Leaf(value) else trie
+              case remaining => children.set(byte.toInt, remaining); trie
+            }
+          }
+      }
+    } else {
+      trie match {
+        case Leaf(_) => Empty()
+        case Node1(_, byte1, child1) => Branch1(byte1, child1)
+        case Node2(_, byte1, child1, byte2, child2) => Branch2(byte1, child1, byte2, child2)
+        case Node3(_, byte1, child1, byte2, child2, byte3, child3) => Branch3(byte1, child1, byte2, child2, byte3, child3)
+        case Node4(_, byte1, child1, byte2, child2, byte3, child3, byte4, child4) => Branch4(byte1, child1, byte2, child2, byte3, child3, byte4, child4)
+        case Node256(_, children) => Branch256(children)
+        case _ => trie
+      }
+    }
+  dictionary.set(go(dictionary.get, 0))
+}
+
 /// Collect key-value pairs from a stream of Tagged elements into a fresh Dictionary.
 def collect[A] { stream: () => Unit / emit[Tagged[A]] }: Dictionary[A] = {
   val dictionary = empty()
@@ -251,10 +360,10 @@ def each[A](dictionary: Dictionary[A]): Unit / emit[A] = {
       case Node4(value, _, child1, _, child2, _, child3, _, child4) =>
         do emit(value); go(child1.get); go(child2.get); go(child3.get); go(child4.get)
       case Branch256(children) =>
-        each(0, 256) { i => go(children.get(i)) }
+        repeat(256) { i => go(children.get(i)) }
       case Node256(value, children) =>
         do emit(value)
-        each(0, 256) { i => go(children.get(i)) }
+        repeat(256) { i => go(children.get(i)) }
     }
   go(dictionary.get)
 }
@@ -314,10 +423,10 @@ def eachTagged[A](dictionary: Dictionary[A]): Unit / emit[Tagged[A]] = {
         push(depth, byte3); go(child3.get, depth + 1)
         push(depth, byte4); go(child4.get, depth + 1)
       case Branch256(children) =>
-        each(0, 256) { i => push(depth, i.toByte); go(children.get(i), depth + 1) }
+        repeat(256) { i => push(depth, i.toByte); go(children.get(i), depth + 1) }
       case Node256(value, children) =>
         emitAt(depth, value)
-        each(0, 256) { i => push(depth, i.toByte); go(children.get(i), depth + 1) }
+        repeat(256) { i => push(depth, i.toByte); go(children.get(i), depth + 1) }
     }
   go(dictionary.get, 0)
 }
