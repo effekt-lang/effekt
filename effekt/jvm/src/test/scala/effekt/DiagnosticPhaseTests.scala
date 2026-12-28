@@ -1,6 +1,7 @@
 package effekt
 
-import effekt.util.messages.Diagnostic
+import effekt.util.PlainMessaging
+import effekt.util.messages.{Diagnostic, Severity}
 
 import java.io.File
 import sbt.io.*
@@ -44,6 +45,30 @@ class DiagnosticPhaseTests extends munit.FunSuite {
 
   test("a type mismatch is reported by the typer") {
     assertEquals(reported(diagnostics("def main(): Unit = { val x: Int = true; () }")), Set(at("main.effekt", "typer")))
+  }
+
+  test("recursive type inferred from a boxed resumption") {
+    val ds = diagnostics(
+      """interface TypeTricks { def finish(): Unit }
+        |record TypeWrapper[T]()
+        |
+        |def typeOf[T](t: T): TypeWrapper[T] = TypeWrapper()
+        |
+        |def helloWorld() = try {
+        |  TypeWrapper()
+        |} with TypeTricks {
+        |  def finish() = {
+        |    typeOf(box resume)
+        |  }
+        |}
+        |
+        |def main() = ()
+        |""".stripMargin)
+
+    assert(ds.exists { d =>
+      d.phase.contains("typer") && d.severity == Severity.Error &&
+        PlainMessaging().formatContent(d) == "Cannot infer a recursive type"
+    })
   }
 
   test("a missing extern body is reported by code generation") {

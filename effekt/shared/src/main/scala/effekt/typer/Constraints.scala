@@ -63,6 +63,24 @@ class TypeConstraints private (
 ) {
   def typeOf(n: Node): Option[ValueType] = types.get(n)
 
+  /** Whether [[tpe]] refers to [[n]] through aliases or existing type constraints */
+  def occursIn(n: Node, tpe: ValueType): Boolean =
+    var seen = Set.empty[Node]
+
+    def occurs(tpe: ValueType): Boolean = unknowns(tpe).exists {
+      case x: UnificationVar => classes.get(x).exists { node =>
+        if (node == n) true
+        else if (seen(node)) false
+        else {
+          seen += node
+          typeOf(node).exists(occurs)
+        }
+      }
+      case _ => false
+    }
+
+    occurs(tpe)
+
   /** The class of [[x]], which is new if [[x]] is not a member of one, yet */
   def getNode(x: UnificationVar): (Node, TypeConstraints) = classes.get(x) match {
     case Some(n) => (n, this)
@@ -237,8 +255,12 @@ class Constraints(
    */
   def learn(x: UnificationVar, y: ValueType)(merge: (ValueType, ValueType) => Unit): Unit = {
 
+    def checkOccurs(x: Node, tpe: ValueType): Unit =
+      if (typeConstraints.occursIn(x, tpe)) C.abort("Cannot infer a recursive type")
+
     def learnType(x: Node, tpe: ValueType): Unit = {
       // tpe should not be a reference to a unification variable
+      checkOccurs(x, tpe)
       typeOf(x) foreach { otherTpe => merge(tpe, otherTpe) }
       typeConstraints = typeConstraints.learn(x, tpe)
       updateSubstitution()
@@ -249,7 +271,10 @@ class Constraints(
       if (x == y) return ()
 
       (typeOf(x), typeOf(y)) match {
-        case (Some(typeOfX), Some(typeOfY)) => merge(typeOfX, typeOfY)
+        case (Some(typeOfX), Some(typeOfY)) =>
+          checkOccurs(x, typeOfY)
+          checkOccurs(y, typeOfX)
+          merge(typeOfX, typeOfY)
         case (Some(typeOfX), None) => learnType(y, typeOfX)
         case (None, Some(typeOfY)) => learnType(x, typeOfY)
         case (None, None) => ()
