@@ -1,5 +1,6 @@
 package effekt
 
+import effekt.util.PlainMessaging
 import effekt.util.messages.Diagnostic
 
 import java.io.File
@@ -11,10 +12,13 @@ class DiagnosticPhaseTests extends munit.FunSuite {
 
   val dir: File = new File(".") / "out" / "tests" / "diagnostic_phases"
 
-  def diagnostics(main: String, others: (String, String)*): List[Diagnostic] = {
+  def diagnostics(main: String, others: (String, String)*): List[Diagnostic] =
+    diagnosticsFor("main", main, others*)
+
+  def diagnosticsFor(name: String, main: String, others: (String, String)*): List[Diagnostic] = {
     IO.createDirectory(dir)
     others.foreach { case (name, content) => IO.write(dir / s"$name.effekt", content) }
-    val file = dir / "main.effekt"
+    val file = dir / s"$name.effekt"
     IO.write(file, main)
     val compiler = new effekt.Driver {}
     val configs = compiler.createConfig(Seq(
@@ -40,6 +44,13 @@ class DiagnosticPhaseTests extends munit.FunSuite {
 
   test("an unknown name is reported by the namer") {
     assertEquals(reported(diagnostics("def main() = unknownName")), Set(at("main.effekt", "namer")))
+  }
+
+  test("a prelude name clash is reported by the namer") {
+    val ds = diagnosticsFor("stream", """def main() = println("hello")""")
+    assertEquals(reported(ds), Set(at("stream.effekt", "namer")))
+    assertEquals(ds.map(PlainMessaging().formatContent),
+      List("Module name `stream` clashes with a prelude module. Rename this module."))
   }
 
   test("a type mismatch is reported by the typer") {
