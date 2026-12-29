@@ -102,12 +102,39 @@ class RenamerTests extends CoreTests {
       """module main
         |
         |def foo = { () =>
-        |  var x @ global = (foo:(Int)=>Int@{})(4) ;
+        |  var x @ state = (foo:(Int)=>Int@{})(4) ;
         |  return x:Int
         |}
         |""".stripMargin
     assertRenamingPreservesAlpha(code)
     assertRenamingMakesDefsUnique(code)
+  }
+
+  test("var binds its capture"){
+    val input = parse(
+      """module main
+        |
+        |def foo = { () =>
+        |  var x @ state = 4 ;
+        |  get y: Int = !x @ state ;
+        |  return y:Int
+        |}
+        |""".stripMargin)
+
+    def captures(m: ModuleDecl): List[Id] = {
+      val found = mutable.ListBuffer.empty[Id]
+      Tree.visit(m) {
+        case Var(_, _, capture, body) =>
+          found += capture
+          Tree.visit(body) { case Get(_, _, _, annotated, _) => found ++= annotated }
+      }
+      found.toList
+    }
+
+    val List(before, _) = captures(input): @unchecked
+    val List(binding, use) = captures(new Renamer()(input)): @unchecked
+    assertNotEquals(binding, before)
+    assertEquals(use, binding)
   }
 
   test("function (value) parameters"){
