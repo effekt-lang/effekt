@@ -82,6 +82,25 @@ class TypeInferenceTests extends CoreTests {
     }
   }
 
+  test("a shift captures what its prompt captures") {
+    val p = Id("p")
+    val pc = Id("pc")
+    val k = Id("k")
+    val kc = Id("kc")
+    val prompt: Block.BlockVar = Block.BlockVar(p, BlockType.Prompt(List(TInt)), Set(pc))
+    val resumption = BlockType.Resume(List(TInt), List(TInt))
+
+    // reset { {p @ pc: Prompt[Int]} => shift(p @ {pc}) { {k @ kc} => resume(k @ {kc}) { return 1 } } }
+    val shift = Stmt.Shift(prompt, BlockParam(k, resumption, Set(kc)),
+      Stmt.Resume(Block.BlockVar(k, resumption, Set(kc)), Stmt.Return(List(Literal(1, TInt)))))
+    val reset = Stmt.Reset(Block.BlockLit(Nil, List(pc), Nil, List(BlockParam(p, prompt.annotatedTpe, Set(pc))), shift))
+
+    assertEquals(shift.capt, Set(pc))
+    assertEquals(typecheck(shift).capt, Set(pc))
+    assertEquals(reset.capt, Set.empty)
+    assertEquals(typecheck(reset).capt, Set.empty)
+  }
+
   test("type equality") {
     assertEquals(Type.equals(TInt, TInt), true)
     assertEquals(Type.equals(TInt, TBoolean), false)
