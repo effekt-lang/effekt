@@ -247,6 +247,10 @@ object TransformerCps extends Transformer {
         stmts.toList
       }
 
+    // boxes do not exist at runtime
+    case cps.Stmt.LetExpr(id, Expr.Box(block: (cps.BlockLit | cps.New)), body) =>
+      toJS(cps.Stmt.LetDef(id, block, body))
+
     case cps.Stmt.If(cond, thn, els) =>
       pure(js.If(toJS(cond), toJS(thn).block, toJS(els).block) :: Nil)
 
