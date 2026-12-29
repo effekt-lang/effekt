@@ -482,7 +482,9 @@ object TransformerCps extends Transformer {
   //   function RETURN_n(x0, ..., xn, ks) {
   //     let rest = ks.rest
   //     while (rest.stack === RETURN_n) rest = rest.rest
-  //     return rest.stack(x0, ..., xn, rest)
+  //     const k = rest.stack
+  //     rest.stack = null // like SHIFT, so that `rest` does not keep the continuation alive
+  //     return k(x0, ..., xn, rest)
   //   }
   def returns(using C: TransformerContext): List[js.Stmt] =
     C.resets.toList.sorted.map { arity =>
@@ -492,7 +494,9 @@ object TransformerCps extends Transformer {
         s"""function ${name}(${(values :+ "ks").mkString(", ")}) {
            |  let rest = ks.rest
            |  while (rest.stack === ${name}) rest = rest.rest
-           |  return rest.stack(${(values :+ "rest").mkString(", ")})
+           |  const k = rest.stack
+           |  rest.stack = null
+           |  return k(${(values :+ "rest").mkString(", ")})
            |}""".stripMargin)
     }
 
