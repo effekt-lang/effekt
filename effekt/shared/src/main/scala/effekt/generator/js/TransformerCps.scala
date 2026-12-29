@@ -78,7 +78,7 @@ object TransformerCps extends Transformer {
         val name      = JSName(jsModuleName(module.path))
         val jsExterns = module.externs.filterNot(canInline).map(toJS)
         val jsDecls   = module.declarations.flatMap(toJS)
-        val stmts     = module.definitions.map(toJS)
+        val stmts     = module.definitions.flatMap(toJS)
 
         js.Module(name, Nil, exports, jsDecls ++ jsExterns ++ returns ++ stmts)
     }
@@ -94,18 +94,18 @@ object TransformerCps extends Transformer {
           None,
           D, collection.mutable.Set.empty, C)
 
-    val stmts = input.definitions.map(toJS)
+    val stmts = input.definitions.flatMap(toJS)
     returns ++ stmts
 
 
-  def toJS(d: cps.ToplevelDefinition)(using ctx: TransformerContext): js.Stmt = d match {
+  def toJS(d: cps.ToplevelDefinition)(using ctx: TransformerContext): List[js.Stmt] = d match {
     case cps.ToplevelDefinition.Def(id, block) =>
       given TransformerContext = ctx.copy(scope = List(id -> block))
-      js.Const(nameDef(id), requiringThunk { toJS(id, block) })
+      requiringThunk { toJS(id, block) }.run { b => js.Const(nameDef(id), b) :: Nil }
     case cps.ToplevelDefinition.Val(id, ks, k, binding) =>
-      js.Const(nameDef(id), Call(RUN_TOPLEVEL, js.Lambda(List(nameDef(ks), nameDef(k)), toJS(binding).stmts)))
+      js.Const(nameDef(id), Call(RUN_TOPLEVEL, js.Lambda(List(nameDef(ks), nameDef(k)), toJS(binding).stmts))) :: Nil
     case cps.ToplevelDefinition.Let(id, binding) =>
-      js.Const(nameDef(id), toJS(binding))
+      toJS(binding).run { e => js.Const(nameDef(id), e) :: Nil }
   }
 
   def toJSParam(id: Id): JSName = nameDef(id)
@@ -117,7 +117,7 @@ object TransformerCps extends Transformer {
           val ks = freshName("ks_")
           val k = freshName("k_")
           js.Function(nameDef(id), (vps ++ bps).map(toJSParam) ++ List(ks, k),
-            List(js.Return(js.Call(toJS(contents), List(js.Variable(ks), js.Variable(k))))))
+            toJS(contents).run { e => js.Return(js.Call(e, List(js.Variable(ks), js.Variable(k)))) :: Nil })
         case ExternBody.Unsupported(missing) =>
           missing.report(C.errors.compiler.supportedFeatureFlags)
           js.Function(nameDef(id), (vps ++ bps) map toJSParam, List(js.Return($effekt.call("unreachable"))))
@@ -127,7 +127,7 @@ object TransformerCps extends Transformer {
     case cps.Extern.Def(id, vps, bps, false, body) =>
       body match {
         case ExternBody.StringExternBody(_, contents) =>
-          js.Function(nameDef(id), (vps ++ bps) map toJSParam, List(js.Return(toJS(contents))))
+          js.Function(nameDef(id), (vps ++ bps) map toJSParam, toJS(contents).run { e => js.Return(e) :: Nil })
         case ExternBody.Unsupported(missing) =>
           missing.report(C.errors.compiler.supportedFeatureFlags)
           js.Function(nameDef(id), (vps ++ bps) map toJSParam, List(js.Return($effekt.call("unreachable"))))
@@ -157,8 +157,8 @@ object TransformerCps extends Transformer {
       js.RawStmt(contents)
   }
 
-  def toJS(t: Template[Expr])(using TransformerContext): js.Expr =
-    js.RawExpr(t.strings, t.args.map(toJS))
+  def toJS(t: Template[Expr])(using TransformerContext): Binding[js.Expr] =
+    traverse(t.args)(toJS).map { args => js.RawExpr(t.strings, args) }
 
   def toJS(d: core.Declaration): List[js.Stmt] = d match {
     case core.Data(did, tparams, ctors) =>
@@ -173,8 +173,8 @@ object TransformerCps extends Transformer {
       Nil
   }
 
-  def toJS(id: Id, b: cps.Block)(using TransformerContext): js.Expr = b match {
-    case cps.Block.BlockLit(vparams, bparams, ks, k, body) => maybeToLoop(id, vparams, bparams, ks, k, body)
+  def toJS(id: Id, b: cps.Block)(using TransformerContext): Binding[js.Expr] = b match {
+    case cps.Block.BlockLit(vparams, bparams, ks, k, body) => pure(maybeToLoop(id, vparams, bparams, ks, k, body))
     case other => toJS(other)
   }
 
@@ -191,19 +191,22 @@ object TransformerCps extends Transformer {
       js.Lambda(vparams.map(nameDef) ++ bparams.map(nameDef) ++ List(nameDef(ks), nameDef(k)),
         translatedBody)
 
-  def toJS(b: cps.Block)(using TransformerContext): js.Expr = b match {
-    case cps.BlockVar(v)  => nameRef(v)
+  def toJS(b: cps.Block)(using TransformerContext): Binding[js.Expr] = b match {
+    case cps.BlockVar(v)  => pure(nameRef(v))
     case cps.Unbox(e)     => toJS(e)
-    case cps.New(handler) => toJS(handler)
+    case cps.New(handler) => pure(toJS(handler))
 
     case cps.BlockLit(vps, bps, ks, k, body) =>
-      js.Lambda(vps.map(nameDef) ++ bps.map(nameDef) ++ List(nameDef(ks), nameDef(k)), toJS(body).stmts)
+      pure(js.Lambda(vps.map(nameDef) ++ bps.map(nameDef) ++ List(nameDef(ks), nameDef(k)), toJS(body).stmts))
   }
 
-  def argumentToJS(b: cps.Block)(using TransformerContext): js.Expr = b match {
+  def argumentToJS(b: cps.Block)(using TransformerContext): Binding[js.Expr] = b match {
     case cps.BlockLit(vps, bps, ks, k, body) => toJS(b)(using nonrecursive(ks))
     case other => toJS(b)
   }
+
+  def argumentsToJS(vargs: List[cps.Expr], bargs: List[cps.Block])(using TransformerContext): Binding[List[js.Expr]] =
+    for { vs <- traverse(vargs)(toJS); bs <- traverse(bargs)(argumentToJS) } yield vs ++ bs
 
   def toJS(handler: cps.Implementation)(using TransformerContext): js.Expr = handler match {
     case cps.Implementation(interface, operations) =>
@@ -223,43 +226,42 @@ object TransformerCps extends Transformer {
     case Cont.Abort => js.Undefined
   }
 
-  def toJS(e: cps.Expr)(using D: TransformerContext): js.Expr = e match {
-    case Expr.ValueVar(id)           => nameRef(id)
-    case Expr.Literal((), core.Type.TUnit)            => $effekt.field("unit")
-    case Expr.Literal(s: String, core.Type.TString)     => JsString(escape(s))
-    case Expr.Literal(b: Byte, core.Type.TByte)       => js.RawExpr(UByte.unsafeFromByte(b).toHexString)
-    case literal: Expr.Literal       => js.RawExpr(literal.value.toString) // TODO This should match on the type...
+  def toJS(e: cps.Expr)(using D: TransformerContext): Binding[js.Expr] = e match {
+    case Expr.ValueVar(id)           => pure(nameRef(id))
+    case Expr.Literal((), core.Type.TUnit)            => pure($effekt.field("unit"))
+    case Expr.Literal(s: String, core.Type.TString)     => pure(JsString(escape(s)))
+    case Expr.Literal(b: Byte, core.Type.TByte)       => pure(js.RawExpr(UByte.unsafeFromByte(b).toHexString))
+    case literal: Expr.Literal       => pure(js.RawExpr(literal.value.toString)) // TODO This should match on the type...
     case Expr.PureApp(id, vargs)     => inlineExtern(id, vargs)
-    case Expr.Make(data, tag, Nil) => js.Variable(instanceName(tag))
-    case Expr.Make(data, tag, vargs) => js.New(nameRef(tag), vargs map toJS)
+    case Expr.Make(data, tag, Nil) => pure(js.Variable(instanceName(tag)))
+    case Expr.Make(data, tag, vargs) => traverse(vargs)(toJS).map { args => js.New(nameRef(tag), args) }
+    case Expr.Box(b: (cps.BlockLit | cps.New)) =>
+      Binding { k =>
+        val stmts = mutable.ListBuffer.empty[js.Stmt]
+        val substBlock = substitutions.substitute(b)(using backupParameters(Variables.free(b), stmts))
+        stmts.toList ++ argumentToJS(substBlock).run(k)
+      }
     case Expr.Box(b)                 => argumentToJS(b)
   }
 
   def toJS(s: cps.Stmt)(using D: TransformerContext): Binding[List[js.Stmt]] = s match {
-
-    case stmt if freeInBoxes(stmt).exists(isParameter) =>
-      Binding { k =>
-        val stmts = mutable.ListBuffer.empty[js.Stmt]
-        val substStmt = substitutions.substitute(stmt)(using backupParameters(freeInBoxes(stmt), stmts))
-        stmts.toList ++ toJS(substStmt).run(k)
-      }
 
     case cps.Stmt.LetDef(id, block, body) =>
       Binding { k =>
         val stmts = mutable.ListBuffer.empty[js.Stmt]
         val substBlock = substitutions.substitute(block)(using backupParameters(Variables.free(block), stmts))
         val ctx = D.copy(scope = (id -> substBlock) :: D.scope)
-        stmts.append(js.Const(nameDef(id), requiringThunk { toJS(id, substBlock)(using ctx) }))
-        stmts.appendAll(toJS(body).run(k))
-        stmts.toList
+        stmts.toList ++ requiringThunk { toJS(id, substBlock)(using ctx) }.run { b =>
+          js.Const(nameDef(id), b) :: toJS(body).run(k)
+        }
       }
 
     case cps.Stmt.If(cond, thn, els) =>
-      pure(js.If(toJS(cond), toJS(thn).block, toJS(els).block) :: Nil)
+      toJS(cond).map { c => js.If(c, toJS(thn).block, toJS(els).block) :: Nil }
 
     case cps.Stmt.LetExpr(id, binding, body) =>
       Binding { k =>
-        js.Const(nameDef(id), toJS(binding)) :: toJS(body).run(k)
+        toJS(binding).run { e => js.Const(nameDef(id), e) :: toJS(body).run(k) }
       }
 
     // [[ let k(x, ks) = ...; if (...) jump k(42, ks2) else jump k(10, ks3) ]] =
@@ -281,27 +283,26 @@ object TransformerCps extends Transformer {
 
     case cps.Stmt.ImpureApp(id, callee, vargs, Nil, body) =>
       Binding { k =>
-        js.Const(nameDef(id), inlineExtern(callee, vargs)) :: toJS(body).run(k)
+        inlineExtern(callee, vargs).run { e => js.Const(nameDef(id), e) :: toJS(body).run(k) }
       }
 
     case cps.Stmt.ImpureApp(id, callee, vargs, bargs, body) =>
       Binding { k =>
-        js.Const(nameDef(id), js.Call(nameRef(callee), vargs.map(toJS) ++ bargs.map(argumentToJS))) :: toJS(body).run(k)
+        argumentsToJS(vargs, bargs).run { args => js.Const(nameDef(id), js.Call(nameRef(callee), args)) :: toJS(body).run(k) }
       }
 
     case cps.Stmt.Match(sc, Nil, None) =>
       pure(js.Return($effekt.call("unreachable")) :: Nil)
 
     case cps.Stmt.Match(sc, List((tag, clause)), None) =>
-      val scrutinee = toJS(sc)
-      val (_, stmts) = toJS(scrutinee, tag, clause)
-      stmts
+      toJS(sc).flatMap { scrutinee =>
+        val (_, stmts) = toJS(scrutinee, tag, clause)
+        stmts
+      }
 
     // (function () { switch (sc.tag) {  case 0: return f17.apply(null, sc.data) }
     case cps.Stmt.Match(sc, clauses, default) =>
-      val scrutinee = toJS(sc)
-
-      pure(js.Switch(js.Member(scrutinee, `tag`),
+      toJS(sc).map { scrutinee => js.Switch(js.Member(scrutinee, `tag`),
         clauses.map { case (tag, clause) =>
           val (e, binding) = toJS(scrutinee, tag, clause);
 
@@ -312,17 +313,16 @@ object TransformerCps extends Transformer {
             case other => (e, stmts :+ js.Break())
           }
         },
-        default.map { s => toJS(s).stmts }) :: Nil)
+        default.map { s => toJS(s).stmts }) :: Nil }
 
     case cps.Stmt.Jump(k, vargs, ks) if D.directStyle.exists(c => c.k == k) => D.directStyle match {
       case Some(ContinuationInfo(k2, params2, ks2)) =>
-        pure((params2 zip vargs).map { case (p, a) => js.Assign(nameRef(p), toJS(a)) })
+        traverse(vargs)(toJS).map { args => (params2 zip args).map { case (p, a) => js.Assign(nameRef(p), a) } }
       case None => sys error "Should not happen"
     }
 
     case cps.Stmt.Jump(k, vargs, ks) =>
-      pure(js.Return(maybeThunking(js.Call(nameRef(k),
-        vargs.map(toJS) ++  List(toJS(ks)))))  :: Nil)
+      traverse(vargs)(toJS).map { args => js.Return(maybeThunking(js.Call(nameRef(k), args ++ List(toJS(ks))))) :: Nil }
 
 
     case cps.Stmt.App(Recursive(id, label, vparams, bparams, ks1, k1, used), vargs, bargs, MetaCont(ks), k) =>
@@ -396,10 +396,10 @@ object TransformerCps extends Transformer {
 
         // Assign the substituted arguments
         (vparams zip vargs).foreach { (param, arg) =>
-          stmts.append(js.Assign(nameRef(param), toJS(substitutions.substitute(arg)(using subst))))
+          stmts.appendAll(toJS(substitutions.substitute(arg)(using subst)).run { e => js.Assign(nameRef(param), e) :: Nil })
         }
         (bparams zip bargs).foreach { (param, arg) =>
-          stmts.append(js.Assign(nameRef(param), argumentToJS(substitutions.substitute(arg)(using subst))))
+          stmts.appendAll(argumentToJS(substitutions.substitute(arg)(using subst)).run { b => js.Assign(nameRef(param), b) :: Nil })
         }
 
         // Restore metacont if needed
@@ -411,16 +411,16 @@ object TransformerCps extends Transformer {
       }
 
     case cps.Stmt.App(callee @ cps.BlockVar(f), vargs, bargs, ks, k) if tailCallToEnclosing(f, k) =>
-      pure(js.Return(maybeThunking(js.Call(toJS(callee), vargs.map(toJS) ++ bargs.map(argumentToJS) ++ List(toJS(ks),
-        requiringThunk { toJS(k) })))) :: Nil)
+      for { f <- toJS(callee); args <- argumentsToJS(vargs, bargs) } yield
+        js.Return(maybeThunking(js.Call(f, args ++ List(toJS(ks), requiringThunk { toJS(k) })))) :: Nil
 
     case cps.Stmt.App(callee, vargs, bargs, ks, k) =>
-      pure(js.Return(js.Call(toJS(callee), vargs.map(toJS) ++ bargs.map(argumentToJS) ++ List(toJS(ks),
-        requiringThunk { toJS(k) }))) :: Nil)
+      for { f <- toJS(callee); args <- argumentsToJS(vargs, bargs) } yield
+        js.Return(js.Call(f, args ++ List(toJS(ks), requiringThunk { toJS(k) }))) :: Nil
 
     case cps.Stmt.Invoke(callee, method, vargs, bargs, ks, k) =>
-      val args = vargs.map(toJS) ++ bargs.map(argumentToJS) ++ List(toJS(ks), toJS(k))
-      pure(js.Return(MethodCall(toJS(callee), memberNameRef(method), args*)) :: Nil)
+      for { f <- toJS(callee); args <- argumentsToJS(vargs, bargs) } yield
+        js.Return(MethodCall(f, memberNameRef(method), (args ++ List(toJS(ks), toJS(k)))*)) :: Nil
 
     // const r = REGION(ks); body
     case cps.Stmt.Region(id, ks, body) =>
@@ -432,15 +432,19 @@ object TransformerCps extends Transformer {
     // const x = r.fresh(init); body
     case cps.Stmt.Alloc(id, init, region, body) =>
       Binding { k =>
-        js.Const(nameDef(id), js.MethodCall(nameRef(region), JSName("fresh"), toJS(init))) ::
-          toJS(body).run(k)
+        toJS(init).run { e =>
+          js.Const(nameDef(id), js.MethodCall(nameRef(region), JSName("fresh"), e)) ::
+            toJS(body).run(k)
+        }
       }
 
     // const x = VAR(1, ks); body
     case cps.Stmt.Var(id, init, ks, body) =>
       Binding { k =>
-        js.Const(nameDef(id), js.Call(VAR, List(toJS(init), toJS(ks)))) ::
-          toJS(body).run(k)
+        toJS(init).run { e =>
+          js.Const(nameDef(id), js.Call(VAR, List(e, toJS(ks)))) ::
+            toJS(body).run(k)
+        }
       }
 
     // DEALLOC(ref); body
@@ -456,18 +460,26 @@ object TransformerCps extends Transformer {
 
     // ref.set(value); body
     case cps.Stmt.Put(ref, value, body) => Binding { k =>
-      js.ExprStmt(js.MethodCall(nameRef(ref), JSName("set"), toJS(value))) ::
-        toJS(body).run(k)
+      toJS(value).run { e =>
+        js.ExprStmt(js.MethodCall(nameRef(ref), JSName("set"), e)) ::
+          toJS(body).run(k)
+      }
     }
 
     case cps.Stmt.Reset(prog, arity, ks, k) =>
-      pure(js.Return(Call(RESET, requiringThunk { toJS(prog)(using nonrecursive(prog)) }, returnFrom(arity), toJS(ks), toJS(k))) :: Nil)
+      requiringThunk { toJS(prog)(using nonrecursive(prog)) }.map { b =>
+        js.Return(Call(RESET, b, returnFrom(arity), toJS(ks), toJS(k))) :: Nil
+      }
 
     case cps.Stmt.Shift(prompt, body, ks, k) =>
-      pure(js.Return(Call(SHIFT, nameRef(prompt), requiringThunk { toJS(body)(using nonrecursive(body)) }, toJS(ks), toJS(k))) :: Nil)
+      requiringThunk { toJS(body)(using nonrecursive(body)) }.map { b =>
+        js.Return(Call(SHIFT, nameRef(prompt), b, toJS(ks), toJS(k))) :: Nil
+      }
 
     case cps.Stmt.Resume(r, b, ks2, k2) =>
-      pure(js.Return(js.Call(RESUME, nameRef(r), toJS(b)(using nonrecursive(b)), toJS(ks2), requiringThunk { toJS(k2) })) :: Nil)
+      toJS(b)(using nonrecursive(b)).map { b =>
+        js.Return(js.Call(RESUME, nameRef(r), b, toJS(ks2), requiringThunk { toJS(k2) })) :: Nil
+      }
 
     case cps.Stmt.Hole(span) =>
       pure(js.Return($effekt.call("hole", JsString(span.range.from.format))) :: Nil)
@@ -538,47 +550,11 @@ object TransformerCps extends Transformer {
       metaconts = Map.empty)
   }
 
-  private def isParameter(id: Id)(using D: TransformerContext): Boolean = D.scope.exists {
-    case (_, Block.BlockLit(vparams, bparams, _, _, _)) => vparams.contains(id) || bparams.contains(id)
-    case _ => false
-  }
-
-  /**
-   * The variables that boxed blocks in the expressions of [[stmt]] capture, if execution continues
-   * after [[stmt]] in the same JavaScript function.
-   */
-  private def freeInBoxes(stmt: Stmt)(using D: TransformerContext): Set[Id] = {
-    def freeIn(e: Expr): Set[Id] = e match {
-      case Expr.Box(Block.Unbox(e))    => freeIn(e)
-      case Expr.Box(Block.BlockVar(_)) => Set.empty
-      case Expr.Box(block)             => free(block)
-      case Expr.Make(_, _, vargs)      => vargs.flatMap(freeIn).toSet
-      case Expr.PureApp(_, vargs)      => vargs.flatMap(freeIn).toSet
-      case Expr.ValueVar(_) | Expr.Literal(_, _) => Set.empty
-    }
-    stmt match {
-      case Stmt.LetExpr(_, binding, _)         => freeIn(binding)
-      case Stmt.ImpureApp(_, _, vargs, _, _)   => vargs.flatMap(freeIn).toSet
-      case Stmt.Match(scrutinee, _, _)         => freeIn(scrutinee)
-      case Stmt.Alloc(_, init, _, _)           => freeIn(init)
-      case Stmt.Var(_, init, _, _)             => freeIn(init)
-      case Stmt.Put(_, value, _)               => freeIn(value)
-      case Stmt.Jump(k, vargs, _) if D.directStyle.exists(_.k == k) => vargs.flatMap(freeIn).toSet
-      case _ => Set.empty
-    }
-  }
-
-  def toJS(d: cps.Def)(using D: TransformerContext): js.Stmt = d match {
-    case cps.Def(id, block) =>
-      given TransformerContext = D.copy(scope = (id -> block) :: D.scope)
-      js.Const(nameDef(id), requiringThunk { toJS(id, block) })
-  }
-
 
   // Inlining Externs
   // ----------------
 
-  private def inlineExtern(id: Id, args: List[cps.Expr])(using T: TransformerContext): js.Expr =
+  private def inlineExtern(id: Id, args: List[cps.Expr])(using T: TransformerContext): Binding[js.Expr] =
     T.externs.get(id) match {
       case Some(cps.Extern.Def(id, params, Nil, async,
         ExternBody.StringExternBody(featureFlag, Template(strings, templateArgs)))) if !async =>
@@ -590,12 +566,10 @@ object TransformerCps extends Transformer {
           )
 
           // Apply substitution to template arguments
-          val substitutedArgs = templateArgs.map { arg =>
-            toJS(substitutions.substitute(arg)(using subst))
+          traverse(templateArgs) { arg => toJS(substitutions.substitute(arg)(using subst)) }.map { substitutedArgs =>
+            js.RawExpr(strings, substitutedArgs)
           }
-
-          js.RawExpr(strings, substitutedArgs)
-      case _ => js.Call(nameRef(id), args.map(toJS))
+      case _ => traverse(args)(toJS).map { args => js.Call(nameRef(id), args) }
     }
 
   private def canInline(extern: cps.Extern): Boolean = extern match {
