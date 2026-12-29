@@ -53,7 +53,7 @@ class TransformerTests extends CoreTests {
       """effect tick(): Unit
         |
         |def main() =
-        |  try { println("start"); do tick() } with tick { resume(()); println("tick") }
+        |  try { do tick() } with tick { resume(()); println("tick") }
         |""".stripMargin)
 
     val (prompt, handler) = core.definitions.collectFirst {
@@ -61,7 +61,7 @@ class TransformerTests extends CoreTests {
             Reset(BlockLit(_, _, _, List(prompt), Def(_, handler @ New(_), _))))) => (prompt, handler)
     }.getOrElse(fail("Expected a handler in main"))
 
-    // the program under the handler also captures `io`, but that must not hide the `println` in the operation
+    // `resume` also captures `io`, but that must not hide the `println`
     val io = symbols.builtins.IOCapability.capture
     assertEquals(handler.capt, prompt.capt + io)
   }

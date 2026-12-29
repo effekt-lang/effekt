@@ -558,9 +558,9 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
 
                 // (1) bind the continuation (k)itself
 
-                // In the source language, the capture of resume is transparent. Here, the continuation has a capture of its
-                // own, since `shift` removes it from the captures of its body.
-                val resumeCapture: core.Captures = Set(Id("kCapt"))
+                // THIS IS NOT CORRECT: in the source language the capture of resume is transparent
+                // This suggests we need to change the representation of Shift and its typing...
+                val resumeCapture = transform(Context.captureOf(resumeSymbol))
                 val resumeId = Id("k")
                 val resumeTpe = core.BlockType.Resume(List(resultTpe), List(answerTpe))
                 val resumeParam = core.BlockParam(resumeId, resumeTpe, resumeCapture)
@@ -603,7 +603,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
                 val bvars = bparams.map { b => core.BlockVar(b.id, b.tpe, b.capt) }
 
                 // (1) bind the continuation (k) itself
-                val resumeCapture: core.Captures = Set(Id("kCapt"))
+                val resumeCapture = transform(Context.captureOf(resumeSymbol))
                 val resumeId = Id("k")
                 val resumeTpe = core.BlockType.Resume(List(resultTpe), List(answerTpe))
                 val resumeParam: core.BlockParam = core.BlockParam(resumeId, resumeTpe, resumeCapture)
