@@ -1,0 +1,33 @@
+// `leave` never returns. Before it aborts, it resumes a saved continuation that contains the handler of `leave`,
+// so that handler must not be on the stack.
+import ref
+
+interface P {
+  def save(): Int
+  def leave(): Nothing
+}
+interface Exit { def exit(n: Int): Nothing }
+
+def id(n: Int): Int = if (n > 0) { id(n - 1) } else { n }
+
+def main() = {
+  val r = try {
+    val saved = ref(None[(Int) => Int at {exit, io, global}]())
+    val stop: Ref[() => Nothing at {exit, io, global}] = ref(box { exit.exit(1) })
+    stop.set(box {
+      saved.get match {
+        case None() => exit.exit(2)
+        case Some(f) => { val n = f(5); exit.exit(n) }
+      }
+    })
+    val h = stop.get
+    val program: Ref[() => Int / P at {}] = ref(box { 0 })
+    program.set(box { val n = do save(); if (n == 0) { do leave() } else { n + 100 } })
+    val prog = program.get
+    try { prog() } with P {
+      def save() = { saved.set(Some(box { (n: Int) => resume(n) })); resume(0) }
+      def leave() = h()
+    }
+  } with exit: Exit { def exit(n) = n }
+  println(r)
+}

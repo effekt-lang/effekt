@@ -49,7 +49,7 @@ object Optimizer extends Phase[CoreTransformed, CoreTransformed] {
       val live = Deadcode.remove(mainSymbol, normalized)
       val parameterized = ReferencesToParameters.transform(live)
       val contified = contification(parameterized)
-      val tailRemoved = StaticResumptions(contified)
+      val tailRemoved = cleanup(ControlNormalizer.transform(contified))
       tailRemoved
     }
 
@@ -58,7 +58,7 @@ object Optimizer extends Phase[CoreTransformed, CoreTransformed] {
     tree = Context.timed("normalize-2", source.name) { normalize(tree) }
     tree = Context.timed("normalize-3", source.name) { normalize(tree) }
 
-    // `StaticResumptions` runs after `Deadcode` and frees stuff, so let's run `Deadcode` one more time
+    // `ControlNormalizer` runs after `Deadcode` and frees stuff, so let's run `Deadcode` one more time
     tree = Context.timed("deadcode-elimination-final", source.name) {
       Deadcode.remove(mainSymbol, tree)
     }

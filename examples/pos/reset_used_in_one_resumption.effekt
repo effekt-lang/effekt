@@ -1,0 +1,31 @@
+// Only the first resumption creates a function that closes over the inner handler, but both resumptions call it.
+import ref
+
+interface Store { def store(): Unit }
+interface Fork { def fork(): Int / Store }
+interface Abort { def abort(n: Int): Nothing }
+
+def main() = {
+  val r = try {
+    try {
+      val cell = ref(None[() => Int at {abort}]())
+      val n = try { do fork() } with Store {
+        def store() = {
+          cell.set(Some(box { if (true) { abort.abort(7) } else { 0 } }))
+          resume(())
+        }
+      }
+      cell.get match {
+        case None() => n
+        case Some(f) => f()
+      }
+    } with abort: Abort { def abort(m) = m + 100 }
+  } with Fork {
+    def fork() = {
+      val a = resume { do store(); 1 }
+      val b = resume { 2 }
+      a + b
+    }
+  }
+  println(r)
+}

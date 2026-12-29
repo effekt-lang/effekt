@@ -1,0 +1,26 @@
+// Like `reset_in_resumed_continuation`, but the optimizer cannot see that `h` resumes twice.
+import ref
+
+interface Fork { def fork(): Int }
+interface Abort { def abort(n: Int): Int }
+
+def id(n: Int): Int = if (n > 0) { id(n - 1) } else { n }
+
+def main() = {
+  val functions: Ref[(Int) => Int / Fork at {}] = ref(box { (n: Int) => do fork() })
+  if (id(3) == 1) { functions.set(box { (n: Int) => do fork() + n }) }
+  val h = functions.get
+  val r = try {
+    try {
+      val cell = ref(None[() => Int at {abort}]())
+      val n = h(0)
+      cell.get match {
+        case None() =>
+          cell.set(Some(box { abort.abort(7) }))
+          n
+        case Some(f) => f()
+      }
+    } with abort: Abort { def abort(m) = if (id(m) == 1) { resume(3) } else { m + 100 } }
+  } with Fork { def fork() = resume(1) + resume(2) }
+  println(r)
+}
