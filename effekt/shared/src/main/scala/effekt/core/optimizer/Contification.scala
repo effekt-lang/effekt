@@ -67,7 +67,7 @@ def identify(m: ModuleDecl): ModuleDecl = {
         Stmt.Match(rewrite(scrutinee), result(k),
           clauses.map { case (id, block) => (id, block.copy(body = identified(block.body, k))) },
           default.map(identified(_, k)))
-      case Stmt.Alloc(id, init, region, rest) => Stmt.Alloc(id, rewrite(init), region, identified(rest, k))
+      case Stmt.Alloc(id, init, region, capt, rest) => Stmt.Alloc(id, rewrite(init), region, capt, identified(rest, k))
       case Stmt.Get(id, tpe, ref, capt, rest) => Stmt.Get(id, tpe, ref, capt, identified(rest, k))
       case Stmt.Put(ref, capt, value, rest) => Stmt.Put(ref, capt, rewrite(value), identified(rest, k))
       case Stmt.Hole(tpe, span) => Stmt.Hole(result(k), span)
@@ -243,7 +243,7 @@ def contify(m: ModuleDecl, analysis: Map[Id, Set[Target]]): ModuleDecl = {
         Stmt.Match(scrutinee, result(k),
           clauses.map { case (id, block) => (id, block.copy(body = go(block.body, k))) },
           default.map(go(_, k)))
-      case Stmt.Alloc(id, init, region, rest) => Stmt.Alloc(id, init, region, go(rest, k))
+      case Stmt.Alloc(id, init, region, capt, rest) => Stmt.Alloc(id, init, region, capt, go(rest, k))
       case Stmt.Get(id, tpe, ref, capt, rest) => Stmt.Get(id, tpe, ref, capt, go(rest, k))
       case Stmt.Put(ref, capt, value, rest) => Stmt.Put(ref, capt, value, go(rest, k))
       case Stmt.Hole(tpe, span) => Stmt.Hole(result(k), span)

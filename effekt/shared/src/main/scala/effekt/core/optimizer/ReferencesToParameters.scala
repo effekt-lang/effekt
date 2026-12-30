@@ -64,7 +64,7 @@ object ReferencesToParameters extends Tree.Rewrite {
       case Stmt.Match(scrutinee, tpe, clauses, default) =>
         mentioned(scrutinee.free) || clauses.exists { case (_, lit) => escaping(lit.body) } || default.exists(escaping)
       case Stmt.Var(other, init, capture, rest) => mentioned(init.free) || escaping(rest)
-      case Stmt.Alloc(id, init, region, rest) => mentioned(init.free) || escaping(rest)
+      case Stmt.Alloc(id, init, region, capt, rest) => mentioned(init.free) || escaping(rest)
       case Stmt.Get(id, tpe, other, capt, rest) => escaping(rest)
       case Stmt.Put(other, capt, value, rest) => mentioned(value.free) || escaping(rest)
       case Stmt.Hole(_, _) => false
@@ -179,7 +179,7 @@ object ReferencesToParameters extends Tree.Rewrite {
           clauses.map { case (id, lit) => (id, lit.copy(body = go(lit.body, current))) },
           default.map(go(_, current)))
       case Stmt.Var(other, init, capture, rest) => Stmt.Var(other, init, capture, go(rest, current))
-      case Stmt.Alloc(id, init, region, rest) => Stmt.Alloc(id, init, region, go(rest, current))
+      case Stmt.Alloc(id, init, region, capt, rest) => Stmt.Alloc(id, init, region, capt, go(rest, current))
       case Stmt.Get(id, tpe, other, capt, rest) if other == ref => Stmt.Let(id, current, go(rest, current))
       case Stmt.Get(id, tpe, other, capt, rest) => Stmt.Get(id, tpe, other, capt, go(rest, current))
       case Stmt.Put(other, capt, value, rest) if other == ref =>

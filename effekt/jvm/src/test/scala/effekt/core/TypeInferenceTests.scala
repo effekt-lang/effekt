@@ -131,6 +131,20 @@ class TypeInferenceTests extends CoreTests {
     assertEquals(typecheck(reset).capt, below + g)
   }
 
+  test("captures of region allocations") {
+    val rc = Id("rc")
+    // var x in r @ rc = 42; get y = !x @ rc; return y
+    val alloc = Stmt.Alloc(x, Expr.Literal(42, TInt), r, Set(rc),
+      Stmt.Get(y, TInt, x, Set(rc),
+        Stmt.Return(List(Expr.ValueVar(y, TInt)))))
+    val region = Stmt.Region(Block.BlockLit(Nil, List(rc), Nil, List(BlockParam(r, TRegion, Set(rc))), alloc))
+
+    assertEquals(alloc.capt, Set(rc))
+    assertEquals(typecheck(alloc).capt, Set(rc))
+    assertEquals(region.capt, Set.empty)
+    assertEquals(typecheck(region).capt, Set.empty)
+  }
+
   test("type equality") {
     assertEquals(Type.equals(TInt, TInt), true)
     assertEquals(Type.equals(TInt, TBoolean), false)
@@ -253,7 +267,7 @@ class TypeInferenceTests extends CoreTests {
   }
 
   val ex6 = Stmt.Region(Block.BlockLit(Nil, r :: Nil, Nil, BlockParam(r, TRegion, Set(r)) :: Nil,
-    Stmt.Alloc(x, Expr.Literal(42, TInt), r,
+    Stmt.Alloc(x, Expr.Literal(42, TInt), r, Set(r),
       Stmt.Get(y, TInt, x, Set(r),
         Stmt.Return(List(Expr.ValueVar(y, TInt)))))))
 

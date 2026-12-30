@@ -110,4 +110,41 @@ class TransformerTests extends CoreTests {
     assertEquals(functions("{ val again = box resume; again { {f} => f() } }"), 1)
     assertEquals(functions("{ def again = resume; again { {f} => f() } }"), 1)
   }
+
+  test("boxes have the capture of their type") {
+    val core = compile(
+      """def main() = {
+        |  val f: () => Unit at {io} = if (true) box { () } else box { println("message") }
+        |  f()
+        |}
+        |""".stripMargin)
+
+    val io: Id = symbols.builtins.IOCapability.capture
+
+    object boxes extends Tree.Query[Unit, List[Captures]] {
+      def empty = Nil
+      def combine = _ ++ _
+      override def pure(using Unit) = { case Expr.Box(_, capt) => List(capt) }
+    }
+    assertEquals(boxes.query(core)(using ()), List(Set(io), Set(io)))
+  }
+
+  test("allocations capture their region") {
+    val core = compile(
+      """def counter() = region r {
+        |  var x in r = 1
+        |  x = x + 1
+        |  x
+        |}
+        |""".stripMargin)
+
+    core.definitions match {
+      case List(Toplevel.Def(_, counter @ BlockLit(_, _, _, _, Region(BlockLit(_, _, _, List(r),
+        Let(_, _, Alloc(_, _, region, capt, _))))))) =>
+        assertEquals(region, r.id)
+        assertEquals(capt, r.capt)
+        assertEquals(counter.capt, Set.empty)
+      case other => fail(s"Expected a region, but got ${other}")
+    }
+  }
 }

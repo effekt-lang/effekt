@@ -437,7 +437,7 @@ object Transformer {
           }
         }
 
-      case core.Alloc(ref, init, region, body) =>
+      case core.Alloc(ref, init, region, capt, body) =>
         val temporary = Variable(freshName("temporaryStack"), Type.Stack())
 
         // TODO ref should be BlockParam

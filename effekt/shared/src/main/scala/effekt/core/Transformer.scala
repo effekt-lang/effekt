@@ -184,7 +184,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
 
       case v @ source.RegDef(id, _, reg, binding, doc, span) =>
         val sym = v.symbol
-        Context.emit(Binding.Alloc(sym, Context.bind(transform(binding)), sym.region))
+        Context.emit(Binding.Alloc(sym, Context.bind(transform(binding)), sym.region, transform(Context.captureOf(sym))))
         transform(rest)
 
       case v @ source.VarDef(id, _, binding, doc, span) =>
@@ -495,8 +495,12 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
     case source.Literal(value, tpe, _) =>
       Literal(value, transform(tpe))
 
-    case source.Box(capt, block, _) =>
-      transformBox(block)
+    case source.Box(_, block, _) =>
+      // the capture in the type of the box can be larger than the one of the block
+      Context.inferredTypeOf(tree) match {
+        case symbols.BoxedType(_, capt) => Box(transformAsBlock(block), transform(capt))
+        case tpe => Context.panic(pp"Expected a boxed type, but got: ${tpe}")
+      }
 
     case source.New(impl, _) =>
       transformBox(tree)

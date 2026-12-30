@@ -437,10 +437,10 @@ object Type {
       // TODO we should check that cparams do not occur in result!
       Typing(result, bodyCapt, bodyCs)
 
-    case Stmt.Alloc(id, init, region, body) =>
+    case Stmt.Alloc(id, init, region, annotatedCapt, body) =>
       val Typing(initTpe, initCapt, initCs) = init.typing
       val Typing(bodyTpe, bodyCapt, bodyCs) = body.typing
-      Typing(bodyTpe, bodyCapt ++ Set(region), initCs ++ bodyCs)
+      Typing(bodyTpe, bodyCapt ++ annotatedCapt, initCs ++ bodyCs)
 
     case Stmt.Var(ref, init, capture, body) =>
       val Typing(initTpe, initCapt, initCs) = init.typing
@@ -556,7 +556,7 @@ object Type {
     case Stmt.If(cond, thn, els) => thn.tpe
     case Stmt.Match(scrutinee, annotatedTpe, clauses, default) => annotatedTpe
     case Stmt.Region(body) => body.returnType
-    case Stmt.Alloc(id, init, region, body) => body.tpe
+    case Stmt.Alloc(id, init, region, annotatedCapt, body) => body.tpe
     case Stmt.Var(ref, init, capture, body) => body.tpe
     case Stmt.Get(id, annotatedTpe, ref, annotatedCapt, body) => body.tpe
     case Stmt.Put(ref, annotatedCapt, value, body) => body.tpe
@@ -621,8 +621,8 @@ object Type {
       allCapt(clauses, { case (id, cl) => cl.capt }) ++
       allCapt(default, _.capt)
     case Stmt.Region(body) => body.capt
-    case Stmt.Alloc(id, init, region, body) =>
-      body.capt ++ Set(region)
+    case Stmt.Alloc(id, init, region, annotatedCapt, body) =>
+      body.capt ++ annotatedCapt
     case Stmt.Var(ref, init, capture, body) =>
       body.capt -- Set(capture)
     case Stmt.Get(id, annotatedTpe, ref, annotatedCapt, body) =>

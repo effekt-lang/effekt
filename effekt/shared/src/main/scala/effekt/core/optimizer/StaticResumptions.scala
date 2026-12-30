@@ -138,7 +138,7 @@ object StaticResumptions {
       case Stmt.ImpureApp(id, callee, targs, vargs, bargs, rest) =>
         vargs.forall { arg => clean(arg.free) } && bargs.forall { arg => clean(arg.free) } && here(rest)
       case Stmt.Val(ids, binding, rest) => clean(binding.free) && here(rest)
-      case Stmt.Alloc(id, init, region, rest) => clean(init.free) && here(rest)
+      case Stmt.Alloc(id, init, region, capt, rest) => clean(init.free) && here(rest)
       case Stmt.Get(id, tpe, ref, capt, rest) => here(rest)
       case Stmt.Put(ref, capt, value, rest) => clean(value.free) && here(rest)
       case Stmt.If(cond, thn, els) => clean(cond.free) && here(thn) && here(els)
@@ -320,8 +320,8 @@ object StaticResumptions {
       Some(TailPositions(f => Stmt.ImpureApp(id, callee, targs, vargs, bargs, f(body)), arguments))
     case Stmt.Def(id, block, body) =>
       Some(TailPositions(f => Stmt.Def(id, block, f(body)), block.free))
-    case Stmt.Alloc(id, init, region, body) =>
-      Some(TailPositions(f => Stmt.Alloc(id, init, region, f(body)), init.free))
+    case Stmt.Alloc(id, init, region, capt, body) =>
+      Some(TailPositions(f => Stmt.Alloc(id, init, region, capt, f(body)), init.free))
     case Stmt.Get(id, tpe, ref, capt, body) =>
       Some(TailPositions(f => Stmt.Get(id, tpe, ref, capt, f(body)), Free.empty))
     case Stmt.Put(ref, capt, value, body) =>

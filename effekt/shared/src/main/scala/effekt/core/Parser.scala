@@ -436,7 +436,9 @@ class CoreParsers(names: Names) extends EffektLexers {
       | `val` ~> manySep(id <~ maybeTypeAnnotation, `,`) ~ (`=` ~> stmt) ~ (`;` ~> stmts) ^^ {
       case ids ~ binding ~ body => Val(ids, binding, body)
     }
-      | `var` ~> id ~ (`in` ~> id) ~ (`=` ~> expr) ~ (`;` ~> stmts) ^^ { case id ~ region ~ init ~ body => Alloc(id, init, region, body) }
+      | `var` ~> id ~ (`in` ~> id) ~ (`@` ~> id) ~ (`=` ~> expr) ~ (`;` ~> stmts) ^^ {
+      case id ~ region ~ cap ~ init ~ body => Alloc(id, init, region, Set(cap), body)
+    }
       | `var` ~> id ~ (`@` ~> id) ~ (`=` ~> expr) ~ (`;` ~> stmts) ^^ { case id ~ cap ~ init ~ body => Var(id, init, cap, body) }
       | stmt
       )

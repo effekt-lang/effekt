@@ -152,7 +152,7 @@ class Reachable(
       tpe.foreach(process)
       clauses.foreach { case (id, clause) => process(clause) }
       default.foreach(process)
-    case Stmt.Alloc(id, init, region, body) =>
+    case Stmt.Alloc(id, init, region, capt, body) =>
       process(init)
       process(region)
       process(body)

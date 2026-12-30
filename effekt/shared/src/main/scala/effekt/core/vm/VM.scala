@@ -352,7 +352,7 @@ class Interpreter(instrumentation: Instrumentation, runtime: Runtime) {
         // TODO make the type of Region more precise...
         case Stmt.Region(_) => ???
 
-        case Stmt.Alloc(id, init, region, body) =>
+        case Stmt.Alloc(id, init, region, _, body) =>
           val value = eval(init, env)
 
           val address = freshAddress()

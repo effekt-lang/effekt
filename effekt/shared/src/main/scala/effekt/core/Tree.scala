@@ -288,7 +288,8 @@ enum Stmt extends Tree {
 
   // (Type-monomorphic?) Regions
   case Region(body: BlockLit)
-  case Alloc(id: Id, init: Expr, region: Id, body: Stmt)
+  // e.g. var x in r @ c = e; body
+  case Alloc(id: Id, init: Expr, region: Id, annotatedCapt: Captures, body: Stmt)
 
   // creates a fresh state handler to model local (backtrackable) state.
   // [[capture]] is a binding occurrence.
@@ -361,7 +362,7 @@ private[core] enum Binding {
   case Let(id: Id, binding: Expr)
   case ImpureApp(id: Id, callee: Block.BlockVar, targs: List[ValueType], vargs: List[Expr], bargs: List[Block])
   case Def(id: Id, binding: Block)
-  case Alloc(id: Id, init: Expr, region: Id)
+  case Alloc(id: Id, init: Expr, region: Id, annotatedCapt: Captures)
   case Var(ref: Id, init: Expr, capture: Id)
   case Get(id: Id, annotatedTpe: ValueType, ref: Id, annotatedCapt: Captures)
   case Put(ref: Id, annotatedCapt: Captures, value: Expr)
@@ -371,7 +372,7 @@ private[core] enum Binding {
     case Binding.Let(id, binding) => Stmt.Let(id, binding, rest)
     case Binding.ImpureApp(id, callee, targs, vargs, bargs) => Stmt.ImpureApp(id, callee, targs, vargs, bargs, rest)
     case Binding.Def(id, binding) => Stmt.Def(id, binding, rest)
-    case Binding.Alloc(id, init, region) => Stmt.Alloc(id, init, region, rest)
+    case Binding.Alloc(id, init, region, annotatedCapt) => Stmt.Alloc(id, init, region, annotatedCapt, rest)
     case Binding.Var(ref, init, capture) => Stmt.Var(ref, init, capture, rest)
     case Binding.Get(id, annotatedTpe, ref, annotatedCapt) => Stmt.Get(id, annotatedTpe, ref, annotatedCapt, rest)
     case Binding.Put(ref, annotatedCapt, value) => Stmt.Put(ref, annotatedCapt, value, rest)
@@ -389,7 +390,7 @@ private[core] object Binding {
     case Binding.Let(name, binding) => ??? //Toplevel.Val(name, tpe, Stmt.Return(binding))
     case Binding.ImpureApp(name, callee, targs, vargs, bargs) => ??? //Toplevel.Val(name, tpe, ???)
     case Binding.Def(name, binding) => Toplevel.Def(name, binding)
-    case Binding.Alloc(name, init, region) => ???
+    case Binding.Alloc(name, init, region, capt) => ???
     case Binding.Var(ref, init, capture) => ???
     case Binding.Get(id, annotatedTpe, ref, annotatedCapt) => ???
     case Binding.Put(ref, annotatedCapt, value) => ???
@@ -523,8 +524,8 @@ object Tree {
         Stmt.Match(rewrite(scrutinee), annotatedTpe map rewrite, clauses map rewrite, default map rewrite)
       case Stmt.Region(body) =>
         Stmt.Region(rewrite(body))
-      case Stmt.Alloc(id, init, region, body) =>
-        Stmt.Alloc(rewrite(id), rewrite(init), rewrite(region), rewrite(body))
+      case Stmt.Alloc(id, init, region, annotatedCapt, body) =>
+        Stmt.Alloc(rewrite(id), rewrite(init), rewrite(region), rewrite(annotatedCapt), rewrite(body))
       case Stmt.Var(ref, init, capture, body) =>
         Stmt.Var(rewrite(ref), rewrite(init), rewrite(capture), rewrite(body))
       case Stmt.Get(id, annotatedTpe, ref, annotatedCapt, body) =>
@@ -739,12 +740,13 @@ object Tree {
         body2 <- rewrite(body)
       } yield Stmt.Region(body2)
 
-      case Stmt.Alloc(id, init, region, body) => for {
+      case Stmt.Alloc(id, init, region, annotatedCapt, body) => for {
         id2     <- done(rewrite(id))
         init2   <- rewrite(init)
         region2 <- done(rewrite(region))
+        capt2   <- done(rewrite(annotatedCapt))
         body2   <- rewrite(body)
-      } yield Stmt.Alloc(id2, init2, region2, body2)
+      } yield Stmt.Alloc(id2, init2, region2, capt2, body2)
 
       case Stmt.Var(ref, init, capture, body) => for {
         ref2     <- done(rewrite(ref))
@@ -939,8 +941,8 @@ object Tree {
         Stmt.Match(rewrite(scrutinee), annotatedTpe map rewrite, clauses map rewrite, default map rewrite)
       case Stmt.Region(body) =>
         Stmt.Region(rewrite(body))
-      case Stmt.Alloc(id, init, region, body) =>
-        Stmt.Alloc(rewrite(id), rewrite(init), rewrite(region), rewrite(body))
+      case Stmt.Alloc(id, init, region, annotatedCapt, body) =>
+        Stmt.Alloc(rewrite(id), rewrite(init), rewrite(region), rewrite(annotatedCapt), rewrite(body))
       case Stmt.Var(ref, init, capture, body) =>
         Stmt.Var(rewrite(ref), rewrite(init), rewrite(capture), rewrite(body))
       case Stmt.Get(id, annotatedTpe, ref, annotatedCapt, body) =>
@@ -1130,8 +1132,8 @@ object substitutions {
           case (id, b) => (id, substitute(b))
         }, default.map(substitute))
 
-      case Alloc(id, init, region, body) =>
-        Alloc(id, substitute(init), substituteAsVar(region),
+      case Alloc(id, init, region, annotatedCapt, body) =>
+        Alloc(id, substitute(init), substituteAsVar(region), substitute(annotatedCapt),
           substitute(body)(using subst `shadowBlocks` List(id)))
 
       case Var(ref, init, capture, body) =>
@@ -1257,8 +1259,8 @@ object substitutions {
       case Binding.Def(id, binding) =>
         Binding.Def(id, substitute(binding)(using subst `shadowBlocks` List(id)))
 
-      case Binding.Alloc(id, init, region) =>
-        Binding.Alloc(id, substitute(init), substituteAsVar(region))
+      case Binding.Alloc(id, init, region, annotatedCapt) =>
+        Binding.Alloc(id, substitute(init), substituteAsVar(region), substitute(annotatedCapt))
 
       case Binding.Var(ref, init, capture) =>
         Binding.Var(ref, substitute(init), capture)
@@ -1289,7 +1291,7 @@ object sizes {
     case Stmt.If(cond, thn, els) => cond.size + thn.size + els.size + 1
     case Stmt.Match(scrutinee, annotatedTpe, clauses, default) => scrutinee.size + all(clauses, { case (tag, cl) => cl.size }) + all(default, _.size) + 1
     case Stmt.Region(body) => body.size + 1
-    case Stmt.Alloc(id, init, region, body) => init.size + body.size + 1
+    case Stmt.Alloc(id, init, region, annotatedCapt, body) => init.size + body.size + 1
     case Stmt.Var(ref, init, capture, body) => init.size + body.size + 1
     case Stmt.Get(id, annotatedTpe, ref, annotatedCapt, body) => body.size + 1
     case Stmt.Put(ref, annotatedCapt, value, body) => value.size + body.size + 1
@@ -1418,10 +1420,10 @@ object freeVariables {
 
     case Stmt.Region(body) => body.free
 
-    case Stmt.Alloc(id, init, region, body) =>
+    case Stmt.Alloc(id, init, region, annotatedCapt, body) =>
       init.free ++
-        Free.block(region, Type.TRegion, Set(region)) ++
-        body.free.withoutBlock(id, Type.TState(init.tpe), Set(region))
+        Free.block(region, Type.TRegion, annotatedCapt) ++
+        body.free.withoutBlock(id, Type.TState(init.tpe), annotatedCapt)
 
     case Stmt.Var(ref, init, capture, body) =>
       init.free ++ body.free.withoutBlock(ref, Type.TState(init.tpe), Set(capture))
@@ -1557,7 +1559,7 @@ object checkNames extends Tree.Query[checkNames.Scope, Unit] {
       query(body)(using scope.value(id, Type.bindingType(s)))
     case Stmt.Val(ids, binding, body) =>
       query(binding); query(body)(using scope.params(ids.zip(binding.tpe).map(ValueParam.apply), Nil))
-    case Stmt.Alloc(id, init, region, body) =>
+    case Stmt.Alloc(id, init, region, annotatedCapt, body) =>
       query(init); used(region, Type.TRegion); query(body)(using scope.block(id, Type.TState(init.tpe)))
     case Stmt.Var(ref, init, _, body) =>
       query(init); query(body)(using scope.block(ref, Type.TState(init.tpe)))

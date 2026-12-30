@@ -107,10 +107,11 @@ class TestRenamer(names: Names = Names(Map.empty), prefix: String = "$", preserv
       val resolvedBinding = rewrite(binding)
       withBindings(ids) { core.Val(ids map rewrite, resolvedBinding, rewrite(body)) }
 
-    case core.Alloc(id, init, reg, body) =>
+    case core.Alloc(id, init, reg, capt, body) =>
       val resolvedInit = rewrite(init)
       val resolvedReg = rewrite(reg)
-      withBinding(id) { core.Alloc(rewrite(id), resolvedInit, resolvedReg, rewrite(body)) }
+      val resolvedCapt = rewrite(capt)
+      withBinding(id) { core.Alloc(rewrite(id), resolvedInit, resolvedReg, resolvedCapt, rewrite(body)) }
 
     case core.Var(ref, init, capt, body) =>
       val resolvedInit = rewrite(init)

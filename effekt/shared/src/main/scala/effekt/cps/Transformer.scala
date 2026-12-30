@@ -158,7 +158,7 @@ object Transformer {
 
     case core.Stmt.Region(_) => sys error "Shouldn't happen"
 
-    case core.Stmt.Alloc(id, init, region, body) =>
+    case core.Stmt.Alloc(id, init, region, capt, body) =>
       cps.Alloc(id, transform(init), region, transform(body, ks, k))
 
     case core.Stmt.Var(id, init, capture, body) =>

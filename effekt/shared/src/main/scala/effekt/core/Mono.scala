@@ -678,7 +678,7 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
           clauses.flatMap(clause(_, outerArity, env)) ++
           default.toList.flatMap(statement(_, env))
       case Region(body) => block(body, env)
-      case Alloc(_, init, _, body) => expression(init, env) ++ statement(body, env)
+      case Alloc(_, init, _, _, body) => expression(init, env) ++ statement(body, env)
       case Var(_, init, _, body) => expression(init, env) ++ statement(body, env)
       case Get(_, annotatedType, _, _, body) => valueType(annotatedType, env)._2 ++ statement(body, env)
       case Put(_, _, value, body) => expression(value, env) ++ statement(body, env)
@@ -1270,8 +1270,8 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
         Get(id, monomorphize(annotatedTpe), ref, annotatedCapt, monomorphize(body))
       case Put(ref, annotatedCapt, value, body) =>
         Put(ref, annotatedCapt, monomorphize(value), monomorphize(body))
-      case Alloc(id, init, region, body) =>
-        Alloc(id, monomorphize(init), region, monomorphize(body))
+      case Alloc(id, init, region, annotatedCapt, body) =>
+        Alloc(id, monomorphize(init), region, annotatedCapt, monomorphize(body))
       case Region(body) =>
         Region(monomorphize(body))
       case Hole(tpe, span) =>

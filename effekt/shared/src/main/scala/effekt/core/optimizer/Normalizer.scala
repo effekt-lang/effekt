@@ -451,8 +451,8 @@ object Normalizer { normal =>
           Stmt.Val(ids2, binding2, normalizeVal(ids, body2, body))
 
         // [[ val x = { var y in r = e; stmt2 }; stmt1 ]] = var y in r = e; [[ val x = stmt2; stmt1 ]]
-        case Stmt.Alloc(id2, init2, region2, body2) =>
-          Stmt.Alloc(id2, init2, region2, normalizeVal(ids, body2, body))
+        case Stmt.Alloc(id2, init2, region2, capt2, body2) =>
+          Stmt.Alloc(id2, init2, region2, capt2, normalizeVal(ids, body2, body))
 
         // [[ val x = { let x = !ref; stmt2 }; stmt1 ]] = let x = !ref; [[ val x = stmt2; stmt1 ]]
         case Stmt.Get(id2, tpe2, ref2, capt2, body2) =>
@@ -483,7 +483,7 @@ object Normalizer { normal =>
     case Stmt.Reset(body) => Stmt.Reset(normalize(body)(using C.enterPrompt(body.bparams.head.id)))
     case Stmt.Shift(prompt, k, body) => Shift(prompt, k, normalize(body))
     case Stmt.Return(exprs) => Return(exprs.map(normalize))
-    case Stmt.Alloc(id, init, region, body) => Alloc(id, normalize(init), region, normalize(body))
+    case Stmt.Alloc(id, init, region, capt, body) => Alloc(id, normalize(init), region, capt, normalize(body))
     case Stmt.Resume(k, body) => Resume(k, normalize(body))
     case Stmt.Region(body) => Region(normalize(body))
     case Stmt.Var(ref, init, capture, body) => Stmt.Var(ref, normalize(init), capture, normalize(body))

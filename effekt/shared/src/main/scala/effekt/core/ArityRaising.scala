@@ -381,9 +381,9 @@ object ArityRaising extends Phase[CoreTransformed, CoreTransformed] {
 
       case Stmt.Region(b) => Stmt.Region(blockLit(b))
 
-      case Stmt.Alloc(id, init, region, body) => expr(init).run { es =>
+      case Stmt.Alloc(id, init, region, capt, body) => expr(init).run { es =>
         val refs = references(id, es.size)
-        refs.zip(es).foldRight(stmt(body)(using env.bindRef(id, refs))) { case ((r, e), rest) => Stmt.Alloc(r, e, region, rest) }
+        refs.zip(es).foldRight(stmt(body)(using env.bindRef(id, refs))) { case ((r, e), rest) => Stmt.Alloc(r, e, region, capt, rest) }
       }
 
       // all components share the capture of the original variable

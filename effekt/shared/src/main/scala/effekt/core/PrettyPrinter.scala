@@ -283,9 +283,12 @@ class PrettyPrinter(printDetails: Boolean, printInternalIds: Boolean = true) ext
     case Resume(k, body) =>
       "resume" <> parens(toDoc(k)) <+> block(toDocStmts(body))
 
-    case Alloc(id, init, region, body) =>
-      "var" <+> toDoc(id) <+> "in" <+> toDoc(region) <+> "=" <+> toDoc(init) <> ";" <> line <>
-        toDocStmts(body)
+    case Alloc(id, init, region, capt, body) =>
+      if printDetails then
+        "var" <+> toDoc(id) <+> "in" <+> toDoc(region) <+> "@" <+> toDocSingleCapture(capt) <+> "=" <+> toDoc(init) <> ";" <> line <>
+          toDocStmts(body)
+      else
+        "var" <+> toDoc(id) <+> "in" <+> toDoc(region) <+> "=" <+> toDoc(init) <> ";" <> line <> toDocStmts(body)
 
     case Var(ref, init, cap, body) =>
       if printDetails then
