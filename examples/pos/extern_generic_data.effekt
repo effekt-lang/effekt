@@ -13,6 +13,7 @@ extern def samePoly[A](entry: Entry[A, List[A]], other: Option[Int]) at io: Entr
   js "${entry}"
   chez "${entry}"
   llvm """
+    call void @erasePositive(%Pos ${other})
     ret %Pos ${entry}
   """
 
