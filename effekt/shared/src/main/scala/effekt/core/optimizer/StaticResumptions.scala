@@ -19,7 +19,29 @@ import scala.util.boundary.break
  */
 object StaticResumptions {
 
-  def apply(m: ModuleDecl): ModuleDecl = reduce(blocked(m)).rewrite(m)
+  def apply(m: ModuleDecl): ModuleDecl = {
+    val reduction = reduce(blocked(m))
+    val reduced = reduction.rewrite(m)
+    if reduction.prompts.isEmpty then reduced else widen(reduction.prompts).rewrite(reduced)(using Map.empty)
+  }
+
+  /**
+   * The body of a shift runs on the stack below the prompt, which provides `C`. Once the shift is removed, everything
+   * that shifted to the prompt captures `C` itself:
+   *
+   *   {p} ~> {p} ∪ C   for every p: Prompt[τ @ C] in [[prompts]]
+   */
+  private class widen(prompts: Set[Id]) extends Tree.RewriteWithContext[Map[Id, Captures]] {
+    override def rewrite(stmt: Stmt)(using below: Map[Id, Captures]): Stmt = stmt match {
+      case Stmt.Reset(BlockLit(tparams, List(p), vparams, List(BlockParam(prompt, BlockType.Prompt(answer, capt), self)), body)) if prompts.contains(prompt) =>
+        val outer = rewrite(capt)
+        Stmt.Reset(BlockLit(tparams, List(p), vparams, List(BlockParam(prompt, BlockType.Prompt(answer map rewrite, outer), self)),
+          rewrite(body)(using below + (p -> outer))))
+      case other => super.rewrite(other)
+    }
+    override def rewrite(capt: Captures)(using below: Map[Id, Captures]): Captures =
+      capt ++ capt.flatMap { id => below.getOrElse(id, Set.empty) }
+  }
 
   /**
    * The rules below run the body of a shift where the shift stood, so its prompt stays installed.
@@ -90,17 +112,23 @@ object StaticResumptions {
   }
 
   class reduce(blocked: Set[Id]) extends Tree.Rewrite {
+
+    /** the prompts that we removed shifts to */
+    var prompts: Set[Id] = Set.empty
+
+    private def removed(prompt: Id, stmt: Stmt): Stmt = { prompts += prompt; stmt }
+
     override def rewrite(stmt: Stmt): Stmt = stmt match {
       // 0) a shift whose context is unknown (inside a call or a closure), inner shifts first:
       //    [[ shift(p) { {k} => B[resume(k){s}] } ]] ~> B[s]   if every exit resumes
       case Shift(shift) if !blocked.contains(shift.stmt.prompt.id) =>
         val inner = shift.withBody(rewrite(shift.body))
-        reuse(inner).getOrElse { inner.stmt }
+        reuse(inner).map { removed(shift.stmt.prompt.id, _) }.getOrElse { inner.stmt }
 
       case Stmt.Reset(BlockLit(tparams, cparams, vparams, List(prompt), body)) =>
         val inner = rewrite(body)
         Stmt.Reset(BlockLit(tparams, cparams, vparams, List(prompt),
-          if (atPrompt(prompt.id, inner, Set(prompt.id))) erase(prompt.id, Set.empty).rewrite(inner) else inner))
+          if (atPrompt(prompt.id, inner, Set(prompt.id))) removed(prompt.id, erase(prompt.id, Map.empty).rewrite(inner)) else inner))
 
       case other => super.rewrite(other)
     }
@@ -148,17 +176,31 @@ object StaticResumptions {
     }
   }
 
-  class erase(prompt: Id, resumptions: Set[Id]) extends Tree.Rewrite {
+  /**
+   * @param resumptions the continuations whose shift is removed and the local definitions that use them, together with
+   *                    what the computations capture that they resume with. The definitions now run these computations.
+   */
+  class erase(prompt: Id, resumptions: Map[Id, Captures]) extends Tree.Rewrite {
     override def rewrite(stmt: Stmt): Stmt = stmt match {
-      case Stmt.Shift(Block.BlockVar(p, _, _), BlockParam(k, _, _), body) if p == prompt => erase(prompt, resumptions + k).rewrite(body)
+      case Stmt.Shift(Block.BlockVar(p, _, _), BlockParam(k, BlockType.Resume(_, used, _, _), _), body) if p == prompt =>
+        erase(prompt, resumptions + (k -> used)).rewrite(body)
       case Stmt.Resume(Block.BlockVar(k, _, _), resumed) if resumptions.contains(k) => rewrite(resumed)
+      case Stmt.Def(f, block, rest) if resumptions.keys.exists(block.free.contains) =>
+        val used = resumptions.collect { case (k, capt) if block.free.contains(k) => capt }.flatten.toSet
+        val inner = erase(prompt, resumptions + (f -> used))
+        Stmt.Def(f, inner.rewrite(block), inner.rewrite(rest))
       case other => super.rewrite(other)
+    }
+    override def rewrite(block: BlockVar): BlockVar = block match {
+      case Block.BlockVar(f, tpe, capt) => Block.BlockVar(f, tpe, capt ++ resumptions.getOrElse(f, Set.empty))
     }
   }
 
   /** A `Stmt.Shift` + what we need here: the resumption `k` it binds, the `result` values that `k` resumes with, and the body that uses it. */
   case class Shift(stmt: Stmt.Shift, k: Id, result: List[ValueType]) {
     def body: Stmt = stmt.body
+    /** what the computation that `k` is resumed with captures */
+    def used: Captures = stmt.k.tpe match { case BlockType.Resume(_, used, _, _) => used; case _ => Set.empty }
     def withBody(body: Stmt): Shift = copy(stmt = stmt.copy(body = body))
 
     /** `resume(k){s}` */
@@ -264,9 +306,9 @@ object StaticResumptions {
 
         case other if other.free.contains(k) => break(None)
 
-        // [[ f(…) ]] = f(…)   a tail call to a block only ever tail-called
+        // [[ f(…) ]] = f(…)   a tail call to a block only ever tail-called, which now runs what it resumes with
         case Stmt.App(Block.BlockVar(f, BlockType.Function(tps, cps, vps, bps, _), capt), targs, vargs, bargs) if transparent.contains(f) =>
-          Stmt.App(Block.BlockVar(f, BlockType.Function(tps, cps, vps, bps, result), capt), targs, vargs, bargs)
+          Stmt.App(Block.BlockVar(f, BlockType.Function(tps, cps, vps, bps, result), capt ++ shift.used), targs, vargs, bargs)
 
         // an exit that never returns is no exit
         case h: Stmt.Hole => retypeAnswer(h, result)

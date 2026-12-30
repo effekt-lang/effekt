@@ -407,10 +407,46 @@ class OptimizerTests extends CoreTests {
         |""".stripMargin
 
     val expected =
-      """ def main = { () => reset { (){p: Prompt[Int @ {}]} => def w = { () => return 1 } (w : () => Int @ {})() } }
+      """ def main = { () => reset { (){p: Prompt[Int @ {}]} => def w = { () => return 1 } (w : () => Int @ {p})() } }
         |""".stripMargin
 
     removeTailResumptions(input, expected)
+  }
+
+  test("a function whose shift is removed captures what the stack below the prompt provides") {
+    val input =
+      """ def main = { (){b: () => Int} => reset { (){p @ pc: Prompt[Int @ {b}]} => def f = { () => shift (p : Prompt[Int @ {b}] @ {pc}) { {k: Resume[Int @ {pc}, Int @ {b}]} => val x = (b : () => Int @ {b})(); resume (k : Resume[Int @ {pc}, Int @ {b}] @ {b}) { return x:Int } } } (f : () => Int @ {pc})() } }
+        |""".stripMargin
+
+    val expected =
+      """ def main = { (){b: () => Int} => reset { (){p @ pc: Prompt[Int @ {b}]} => def f = { () => val x = (b : () => Int @ {b})(); return x:Int } (f : () => Int @ {pc, b})() } }
+        |""".stripMargin
+
+    removeTailResumptions(input, expected)
+  }
+
+  test("a function that resumes captures what it resumes with, once the shift is removed") {
+    val input =
+      """ def main = { (){b: () => Int} => reset { (){p @ pc: Prompt[Int @ {}]} => val y = shift (p : Prompt[Int @ {}] @ {pc}) { {k: Resume[Int @ {pc, b}, Int @ {}]} => def w = { () => resume (k : Resume[Int @ {pc, b}, Int @ {}] @ {}) { (b : () => Int @ {b})() } } (w : () => Int @ {})() }; return y:Int } }
+        |""".stripMargin
+
+    val expected =
+      """ def main = { (){b: () => Int} => reset { (){p @ pc: Prompt[Int @ {}]} => val y = { def w = { () => (b : () => Int @ {b})() } (w : () => Int @ {pc, b})() }; return y:Int } }
+        |""".stripMargin
+
+    removeTailResumptions(input, expected)
+  }
+
+  test("nothing captures a prompt that was removed") {
+    val input =
+      """ def main = { (){b: () => Int} => reset { (){p @ pc: Prompt[Int @ {b}]} => def f = { () => (b : () => Int @ {b})() } (f : () => Int @ {pc, b})() } }
+        |""".stripMargin
+
+    val expected =
+      """ def main = { (){b: () => Int} => def f = { () => (b : () => Int @ {b})() } (f : () => Int @ {b})() }
+        |""".stripMargin
+
+    removeUnused(input, expected)
   }
 
   test("an abort behind a joinpoint in a tail-called worker is still in tail position") {
