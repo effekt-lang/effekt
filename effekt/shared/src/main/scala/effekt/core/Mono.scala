@@ -45,8 +45,8 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
       result: List[MonoValueType[V]]
     )
     case Interface(name: Id, targs: List[MonoValueType[V]])
-    case Prompt(answer: List[MonoValueType[V]])
-    case Resume(result: List[MonoValueType[V]], answer: List[MonoValueType[V]])
+    case Prompt(answer: List[MonoValueType[V]], capt: Set[MonoCapture])
+    case Resume(result: List[MonoValueType[V]], resultCapt: Set[MonoCapture], answer: List[MonoValueType[V]], answerCapt: Set[MonoCapture])
   }
 
   type FlowType = MonoValueType[Projection]
@@ -103,12 +103,19 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
         case core.BlockType.Interface(name, targs) =>
           MonoBlockType.Interface(name, targs.map(valueType))
 
-        case core.BlockType.Prompt(answer) =>
-          MonoBlockType.Prompt(answer.map(valueType))
+        case core.BlockType.Prompt(answer, capt) =>
+          MonoBlockType.Prompt(answer.map(valueType), captures(capt))
 
-        case core.BlockType.Resume(result, answer) =>
-          MonoBlockType.Resume(result.map(valueType), answer.map(valueType))
+        case core.BlockType.Resume(result, resultCapt, answer, answerCapt) =>
+          MonoBlockType.Resume(result.map(valueType), captures(resultCapt), answer.map(valueType), captures(answerCapt))
       }
+
+      private def captures(capt: core.Captures)(using env: Environment): Set[MonoCapture] =
+        capt.map { id =>
+          env.captureIndex(id)
+            .map((level, position) => MonoCapture.Bound(level, position))
+            .getOrElse(MonoCapture.Named(id))
+        }
 
       private def valueType(tpe: core.ValueType)(using env: Environment, context: Context): GroundType = tpe match {
         case core.ValueType.Var(id) =>
@@ -120,12 +127,8 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
         case core.ValueType.Data(name, targs) =>
           MonoValueType.Data(name, targs.map(valueType))
 
-        case core.ValueType.Boxed(tpe, captures) =>
-          MonoValueType.Boxed(blockType(tpe), captures.map { id =>
-            env.captureIndex(id)
-              .map((level, position) => MonoCapture.Bound(level, position))
-              .getOrElse(MonoCapture.Named(id))
-          })
+        case core.ValueType.Boxed(tpe, capt) =>
+          MonoValueType.Boxed(blockType(tpe), captures(capt))
       }
 
       private def freeTypeVariables(tpe: core.BlockType, bound: Set[Id]): List[Id] = tpe match {
@@ -138,10 +141,10 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
         case core.BlockType.Interface(_, targs) =>
           targs.flatMap(freeTypeVariables(_, bound))
 
-        case core.BlockType.Prompt(answer) =>
+        case core.BlockType.Prompt(answer, _) =>
           answer.flatMap(freeTypeVariables(_, bound))
 
-        case core.BlockType.Resume(result, answer) =>
+        case core.BlockType.Resume(result, _, answer, _) =>
           (result ++ answer).flatMap(freeTypeVariables(_, bound))
       }
 
@@ -162,11 +165,11 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
         case core.BlockType.Interface(_, targs) =>
           targs.flatMap(freeCaptureVariables(_, bound)).toSet
 
-        case core.BlockType.Prompt(answer) =>
-          answer.flatMap(freeCaptureVariables(_, bound)).toSet
+        case core.BlockType.Prompt(answer, capt) =>
+          answer.flatMap(freeCaptureVariables(_, bound)).toSet ++ capt.diff(bound)
 
-        case core.BlockType.Resume(result, answer) =>
-          (result ++ answer).flatMap(freeCaptureVariables(_, bound)).toSet
+        case core.BlockType.Resume(result, resultCapt, answer, answerCapt) =>
+          (result ++ answer).flatMap(freeCaptureVariables(_, bound)).toSet ++ (resultCapt ++ answerCapt).diff(bound)
       }
 
       private def freeCaptureVariables(tpe: core.ValueType, bound: Set[Id]): Set[Id] = tpe match {
@@ -341,11 +344,11 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
         case BlockType.Interface(name, targs) =>
           BlockType.Interface(name, targs.map(rewrite))
 
-        case BlockType.Prompt(answer) =>
-          BlockType.Prompt(answer.map(rewrite))
+        case BlockType.Prompt(answer, capt) =>
+          BlockType.Prompt(answer.map(rewrite), capt)
 
-        case BlockType.Resume(result, answer) =>
-          BlockType.Resume(result.map(rewrite), answer.map(rewrite))
+        case BlockType.Resume(result, resultCapt, answer, answerCapt) =>
+          BlockType.Resume(result.map(rewrite), resultCapt, answer.map(rewrite), answerCapt)
       }
 
       override def rewrite(stmt: Stmt)(using scope: Scope): Stmt = stmt match {
@@ -752,13 +755,13 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
       case BlockType.Interface(name, targs) =>
         val (arguments, flows) = valueTypes(targs, env)
         (MonoBlockType.Interface(name, arguments), Flow(arguments.toVector, name) :: flows)
-      case BlockType.Prompt(answer) =>
+      case BlockType.Prompt(answer, capt) =>
         val (answers, flows) = valueTypes(answer, env)
-        (MonoBlockType.Prompt(answers), flows)
-      case BlockType.Resume(result, answer) =>
+        (MonoBlockType.Prompt(answers, capt.map(env.capture)), flows)
+      case BlockType.Resume(result, resultCapt, answer, answerCapt) =>
         val (results, resultFlows) = valueTypes(result, env)
         val (answers, answerFlows) = valueTypes(answer, env)
-        (MonoBlockType.Resume(results, answers), resultFlows ++ answerFlows)
+        (MonoBlockType.Resume(results, resultCapt.map(env.capture), answers, answerCapt.map(env.capture)), resultFlows ++ answerFlows)
       case BlockType.Function(tparams, cparams, vparams, bparams, result) =>
         val local = env.enter(tparams, cparams)
         val valueResults = vparams.map(valueType(_, local))
@@ -796,10 +799,7 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
       case MonoValueType.Boxed(tpe, captures) =>
         for {
           groundType <- groundBlockType(tpe, typeBinders, captureBinders)
-          if captures.forall {
-            case MonoCapture.Bound(level, position) => isBound(level, position, captureBinders)
-            case MonoCapture.Named(_) => true
-          }
+          if areBound(captures, captureBinders)
         } yield MonoValueType.Boxed(groundType, captures)
     }
 
@@ -814,13 +814,17 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
         } yield MonoBlockType.Function(tarity, carity, groundVparams.toList, groundBparams.toList, groundResult.toList)
       case MonoBlockType.Interface(name, targs) =>
         sequence(targs.map(groundValueType(_, typeBinders, captureBinders))).map(targs => MonoBlockType.Interface(name, targs.toList))
-      case MonoBlockType.Prompt(answer) =>
-        sequence(answer.map(groundValueType(_, typeBinders, captureBinders))).map(answer => MonoBlockType.Prompt(answer.toList))
-      case MonoBlockType.Resume(result, answer) =>
+      case MonoBlockType.Prompt(answer, capt) =>
+        for {
+          groundAnswer <- sequence(answer.map(groundValueType(_, typeBinders, captureBinders)))
+          if areBound(capt, captureBinders)
+        } yield MonoBlockType.Prompt(groundAnswer.toList, capt)
+      case MonoBlockType.Resume(result, resultCapt, answer, answerCapt) =>
         for {
           groundResult <- sequence(result.map(groundValueType(_, typeBinders, captureBinders)))
           groundAnswer <- sequence(answer.map(groundValueType(_, typeBinders, captureBinders)))
-        } yield MonoBlockType.Resume(groundResult.toList, groundAnswer.toList)
+          if areBound(resultCapt ++ answerCapt, captureBinders)
+        } yield MonoBlockType.Resume(groundResult.toList, resultCapt, groundAnswer.toList, answerCapt)
     }
 
     private def sequence[A](values: Iterable[Option[A]]): Option[Vector[A]] =
@@ -831,6 +835,11 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
 
     private def isBound(level: Int, position: Int, binders: List[Int]): Boolean =
       level >= 0 && position >= 0 && binders.lift(level).exists(position < _)
+
+    private def areBound(captures: Set[MonoCapture], binders: List[Int]): Boolean = captures.forall {
+      case MonoCapture.Bound(level, position) => isBound(level, position, binders)
+      case MonoCapture.Named(_) => true
+    }
 
     // One specific variant of a type variable
     type Variant = (FlowVar, Vector[FlowType])
@@ -890,10 +899,10 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
         )
       case MonoBlockType.Interface(name, targs) =>
         MonoBlockType.Interface(name, targs.map(substitute(_, substitution)))
-      case MonoBlockType.Prompt(answer) =>
-        MonoBlockType.Prompt(answer.map(substitute(_, substitution)))
-      case MonoBlockType.Resume(result, answer) =>
-        MonoBlockType.Resume(result.map(substitute(_, substitution)), answer.map(substitute(_, substitution)))
+      case MonoBlockType.Prompt(answer, capt) =>
+        MonoBlockType.Prompt(answer.map(substitute(_, substitution)), capt)
+      case MonoBlockType.Resume(result, resultCapt, answer, answerCapt) =>
+        MonoBlockType.Resume(result.map(substitute(_, substitution)), resultCapt, answer.map(substitute(_, substitution)), answerCapt)
     }
 
     private def dependencies(variant: Vector[FlowType]): List[FlowVar] =
@@ -910,8 +919,8 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
       case MonoBlockType.Function(_, _, vparams, bparams, result) =>
         vparams.flatMap(dependencies) ++ bparams.flatMap(dependencies) ++ result.flatMap(dependencies)
       case MonoBlockType.Interface(_, targs) => targs.flatMap(dependencies)
-      case MonoBlockType.Prompt(answer) => answer.flatMap(dependencies)
-      case MonoBlockType.Resume(result, answer) => (result ++ answer).flatMap(dependencies)
+      case MonoBlockType.Prompt(answer, _) => answer.flatMap(dependencies)
+      case MonoBlockType.Resume(result, _, answer, _) => (result ++ answer).flatMap(dependencies)
     }
 
     private def rejectGrowingRecursion(owner: FlowVar, variants: Set[Vector[FlowType]])(using Context): Unit =
@@ -931,8 +940,8 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
           bparams.exists(grows(owner, _)) ||
           result.exists(grows(owner, _, guarded = true))
       case MonoBlockType.Interface(_, targs) => targs.exists(grows(owner, _, guarded = true))
-      case MonoBlockType.Prompt(answer) => answer.exists(grows(owner, _, guarded = true))
-      case MonoBlockType.Resume(result, answer) => (result ++ answer).exists(grows(owner, _, guarded = true))
+      case MonoBlockType.Prompt(answer, _) => answer.exists(grows(owner, _, guarded = true))
+      case MonoBlockType.Resume(result, _, answer, _) => (result ++ answer).exists(grows(owner, _, guarded = true))
     }
 
     // Cross product of existing substitutions and all variants for one flow variable
@@ -954,11 +963,13 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
       case MonoValueType.Data(name, targs) =>
         s"D${name.name.name}[${targs.map(typeKey).mkString(",")}]"
       case MonoValueType.Boxed(tpe, captures) =>
-        val captureKey = captures.toList.map {
-          case MonoCapture.Bound(level, position) => s"$level.$position"
-          case MonoCapture.Named(id) => id.name.name
-        }.sorted.mkString("{", ",", "}")
-        s"B${blockTypeKey(tpe)}@$captureKey"
+        s"B${blockTypeKey(tpe)}@${captureKey(captures)}"
+
+    private def captureKey(captures: Set[MonoCapture]): String =
+      captures.toList.map {
+        case MonoCapture.Bound(level, position) => s"$level.$position"
+        case MonoCapture.Named(id) => id.name.name
+      }.sorted.mkString("{", ",", "}")
 
     private def blockTypeKey(tpe: MonoBlockType[Nothing]): String = tpe match
       case MonoBlockType.Function(tarity, carity, vparams, bparams, result) =>
@@ -966,10 +977,10 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
           s"{${bparams.map(blockTypeKey).mkString(",")}}:${result.map(typeKey).mkString(",")}"
       case MonoBlockType.Interface(name, targs) =>
         s"${name.name.name}[${targs.map(typeKey).mkString(",")}]"
-      case MonoBlockType.Prompt(answer) =>
-        s"Prompt[${answer.map(typeKey).mkString(",")}]"
-      case MonoBlockType.Resume(result, answer) =>
-        s"(${result.map(typeKey).mkString(",")})~>(${answer.map(typeKey).mkString(",")})"
+      case MonoBlockType.Prompt(answer, capt) =>
+        s"Prompt[${answer.map(typeKey).mkString(",")}@${captureKey(capt)}]"
+      case MonoBlockType.Resume(result, resultCapt, answer, answerCapt) =>
+        s"Resume[${result.map(typeKey).mkString(",")}@${captureKey(resultCapt)};${answer.map(typeKey).mkString(",")}@${captureKey(answerCapt)}]"
 
     case class State(
       solution: Solution,
@@ -1044,8 +1055,8 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
     private def isSpecialized(tpe: BlockType)(using dctx: DeclarationContext): Boolean = tpe match
       case BlockType.Function(_, _, vparams, bparams, result) => (vparams ++ result).exists(isSpecialized) || bparams.exists(isSpecialized)
       case BlockType.Interface(name, targs) => targs.nonEmpty && dctx.findInterface(name).isDefined || targs.exists(isSpecialized)
-      case BlockType.Prompt(answer) => answer.exists(isSpecialized)
-      case BlockType.Resume(result, answer) => (result ++ answer).exists(isSpecialized)
+      case BlockType.Prompt(answer, _) => answer.exists(isSpecialized)
+      case BlockType.Resume(result, _, answer, _) => (result ++ answer).exists(isSpecialized)
 
     def monomorphize(extern: Extern)(using ctx: State)(using Context, DeclarationContext): List[Extern] = extern match
       case d: Extern.Def if d.tparams.isEmpty => List(instantiate(d, d.id))
@@ -1317,10 +1328,10 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
         } else {
           BlockType.Interface(funName, List.empty)
         }
-      case BlockType.Prompt(answer) =>
-        BlockType.Prompt(answer map monomorphize)
-      case BlockType.Resume(result, answer) =>
-        BlockType.Resume(result map monomorphize, answer map monomorphize)
+      case BlockType.Prompt(answer, capt) =>
+        BlockType.Prompt(answer map monomorphize, capt)
+      case BlockType.Resume(result, resultCapt, answer, answerCapt) =>
+        BlockType.Resume(result map monomorphize, resultCapt, answer map monomorphize, answerCapt)
     }
 
     def monomorphize(valueType: ValueType)(using ctx: State)(using dctx: DeclarationContext): ValueType = valueType match {
@@ -1357,10 +1368,12 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
       case MonoValueType.Data(name, targs) =>
         replacementData(name, targs.toVector)
       case MonoValueType.Boxed(tpe, captures) =>
-        ValueType.Boxed(monomorphize(tpe, binders), captures.map {
-          case MonoCapture.Bound(level, position) => binders.captureBinder(level, position)
-          case MonoCapture.Named(id) => id
-        })
+        ValueType.Boxed(monomorphize(tpe, binders), monomorphize(captures, binders))
+    }
+
+    private def monomorphize(captures: Set[MonoCapture], binders: Binders): Captures = captures.map {
+      case MonoCapture.Bound(level, position) => binders.captureBinder(level, position)
+      case MonoCapture.Named(id) => id
     }
 
     private def monomorphize(tpe: MonoBlockType[Nothing], binders: Binders)(using ctx: State, dctx: DeclarationContext): BlockType = tpe match {
@@ -1381,10 +1394,12 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
         val replacement = ctx.funNames.getOrElse((name, targs.toVector), name)
         if replacement == name then BlockType.Interface(name, targs.map(monomorphize(_, binders)))
         else BlockType.Interface(replacement, Nil)
-      case MonoBlockType.Prompt(answer) =>
-        BlockType.Prompt(answer.map(monomorphize(_, binders)))
-      case MonoBlockType.Resume(result, answer) =>
-        BlockType.Resume(result.map(monomorphize(_, binders)), answer.map(monomorphize(_, binders)))
+      case MonoBlockType.Prompt(answer, capt) =>
+        BlockType.Prompt(answer.map(monomorphize(_, binders)), monomorphize(capt, binders))
+      case MonoBlockType.Resume(result, resultCapt, answer, answerCapt) =>
+        BlockType.Resume(
+          result.map(monomorphize(_, binders)), monomorphize(resultCapt, binders),
+          answer.map(monomorphize(_, binders)), monomorphize(answerCapt, binders))
     }
 
     private def containsBound(tpe: GroundType): Boolean = tpe match {
@@ -1398,8 +1413,8 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
       case MonoBlockType.Function(_, _, vparams, bparams, result) =>
         vparams.exists(containsBound) || bparams.exists(containsBound) || result.exists(containsBound)
       case MonoBlockType.Interface(_, targs) => targs.exists(containsBound)
-      case MonoBlockType.Prompt(answer) => answer.exists(containsBound)
-      case MonoBlockType.Resume(result, answer) => (result ++ answer).exists(containsBound)
+      case MonoBlockType.Prompt(answer, _) => answer.exists(containsBound)
+      case MonoBlockType.Resume(result, _, answer, _) => (result ++ answer).exists(containsBound)
     }
 
     private def freshMonoTypeName(
@@ -1452,12 +1467,14 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
         }
       case ValueType.Data(name, targs) => MonoValueType.Data(name, targs.map(toGroundType(_, binders)))
       case ValueType.Boxed(tpe, captures) =>
-        MonoValueType.Boxed(toGroundType(tpe, binders), captures.map { id =>
-          binders.captureIndex(id) match {
-            case Some((level, position)) => MonoCapture.Bound(level, position)
-            case None => MonoCapture.Named(id)
-          }
-        })
+        MonoValueType.Boxed(toGroundType(tpe, binders), toMonoCaptures(captures, binders))
+    }
+
+    private def toMonoCaptures(captures: Captures, binders: Binders): Set[MonoCapture] = captures.map { id =>
+      binders.captureIndex(id) match {
+        case Some((level, position)) => MonoCapture.Bound(level, position)
+        case None => MonoCapture.Named(id)
+      }
     }
 
     private def toGroundType(tpe: BlockType, binders: Binders)(using ctx: State): MonoBlockType[Nothing] = tpe match {
@@ -1472,10 +1489,12 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
         )
       case BlockType.Interface(name, targs) =>
         MonoBlockType.Interface(name, targs.map(toGroundType(_, binders)))
-      case BlockType.Prompt(answer) =>
-        MonoBlockType.Prompt(answer.map(toGroundType(_, binders)))
-      case BlockType.Resume(result, answer) =>
-        MonoBlockType.Resume(result.map(toGroundType(_, binders)), answer.map(toGroundType(_, binders)))
+      case BlockType.Prompt(answer, capt) =>
+        MonoBlockType.Prompt(answer.map(toGroundType(_, binders)), toMonoCaptures(capt, binders))
+      case BlockType.Resume(result, resultCapt, answer, answerCapt) =>
+        MonoBlockType.Resume(
+          result.map(toGroundType(_, binders)), toMonoCaptures(resultCapt, binders),
+          answer.map(toGroundType(_, binders)), toMonoCaptures(answerCapt, binders))
     }
   }
 }

@@ -42,9 +42,9 @@ def identify(m: ModuleDecl): ModuleDecl = {
   val frames = mutable.Map.empty[Id, BlockVar]
   object identification extends Tree.Rewrite {
     override def rewrite(s: Stmt): Stmt = s match {
-      case Stmt.Resume(BlockVar(r, BlockType.Resume(_, answer), capt), resumed) if frames.contains(r) =>
+      case Stmt.Resume(BlockVar(r, BlockType.Resume(_, used, answer, below), capt), resumed) if frames.contains(r) =>
         val k = frames(r)
-        Stmt.Resume(BlockVar(r, BlockType.Resume(result(k), answer), capt), identified(resumed, k))
+        Stmt.Resume(BlockVar(r, BlockType.Resume(result(k), used ++ k.capt, answer, below), capt), identified(resumed, k))
       case Stmt.Val(ids, binding, body) =>
         val continuation = BlockLit(Nil, Nil, (ids zip binding.tpe).map(ValueParam.apply), Nil, rewrite(body))
         val k = Id("k")
@@ -71,10 +71,10 @@ def identify(m: ModuleDecl): ModuleDecl = {
       case Stmt.Get(id, tpe, ref, capt, rest) => Stmt.Get(id, tpe, ref, capt, identified(rest, k))
       case Stmt.Put(ref, capt, value, rest) => Stmt.Put(ref, capt, rewrite(value), identified(rest, k))
       case Stmt.Hole(tpe, span) => Stmt.Hole(result(k), span)
-      case shift @ Stmt.Shift(prompt, BlockParam(r, BlockType.Resume(from, answer), capt), body)
+      case shift @ Stmt.Shift(prompt, BlockParam(r, BlockType.Resume(from, used, answer, below), capt), body)
           if StaticResumptions.Shift(shift, r, from).resumesOnly =>
         frames(r) = k
-        Stmt.Shift(prompt, BlockParam(r, BlockType.Resume(result(k), answer), capt), rewrite(body))
+        Stmt.Shift(prompt, BlockParam(r, BlockType.Resume(result(k), used ++ k.capt, answer, below), capt), rewrite(body))
       case other =>
         val results = other.tpe.map { _ => Id("r") }
         Stmt.Val(results, rewrite(other), Stmt.App(k, Nil, (results zip other.tpe).map(ValueVar.apply), Nil))
@@ -144,7 +144,7 @@ def returnsTo(m: ModuleDecl): Map[Id, Set[Target]] = {
         query(body)(using Set(Target.Unknown))
       case Stmt.Region(block) => query(block.body)(using Set(Target.Unknown))
       case Stmt.Reset(block) => query(block.body)(using Set(Target.Unknown))
-      case shift @ Stmt.Shift(prompt, BlockParam(r, BlockType.Resume(from, _), _), body) =>
+      case shift @ Stmt.Shift(prompt, BlockParam(r, BlockType.Resume(from, _, _, _), _), body) =>
         if StaticResumptions.Shift(shift, r, from).resumesOnly then targets(r) = tail
         query(body)(using Set(Target.Unknown))
       case Stmt.Resume(BlockVar(r, _, _), body) => query(body)(using targets.getOrElse(r, Set(Target.Unknown)))
@@ -186,14 +186,16 @@ def contify(m: ModuleDecl, analysis: Map[Id, Set[Target]]): ModuleDecl = {
       case BlockVar(f, BlockType.Function(tparams, cparams, vparams, bparams, _), capt) if continuation.contains(f) =>
         val k = rewrite(continuation(f))
         BlockVar(f, BlockType.Function(tparams, cparams, vparams, bparams, result(k)), capt ++ k.capt)
-      case BlockVar(r, BlockType.Resume(_, answer), capt) if continuation.contains(r) =>
-        BlockVar(r, BlockType.Resume(result(rewrite(continuation(r))), answer), capt)
+      case BlockVar(r, BlockType.Resume(_, used, answer, below), capt) if continuation.contains(r) =>
+        val k = rewrite(continuation(r))
+        BlockVar(r, BlockType.Resume(result(k), used ++ k.capt, answer, below), capt)
       case other => super.rewrite(other)
     }
 
     override def rewrite(p: BlockParam): BlockParam = p match {
-      case BlockParam(r, BlockType.Resume(_, answer), capt) if continuation.contains(r) =>
-        BlockParam(r, BlockType.Resume(result(rewrite(continuation(r))), answer), capt)
+      case BlockParam(r, BlockType.Resume(_, used, answer, below), capt) if continuation.contains(r) =>
+        val k = rewrite(continuation(r))
+        BlockParam(r, BlockType.Resume(result(k), used ++ k.capt, answer, below), capt)
       case other => super.rewrite(other)
     }
 

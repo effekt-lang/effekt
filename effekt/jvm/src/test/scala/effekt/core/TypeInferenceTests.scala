@@ -58,13 +58,13 @@ class TypeInferenceTests extends CoreTests {
   test("shift and resume with multiple values") {
     val p = Id("p")
     val k = Id("k")
-    val prompt: Block.BlockVar = Block.BlockVar(p, BlockType.Prompt(List(TInt)), Set(p))
-    val resumption = BlockType.Resume(List(TInt, TBoolean), List(TInt))
+    val prompt: Block.BlockVar = Block.BlockVar(p, BlockType.Prompt(List(TInt), Set.empty), Set(p))
+    val resumption = BlockType.Resume(List(TInt, TBoolean), Set(p), List(TInt), Set.empty)
 
-    // shift(p) { {k: (Int, Bool) ~> Int} => resume(k) { return 1, true } }
+    // shift(p) { {k: Resume[(Int, Bool) @ {p}, Int @ {}]} => resume(k) { return 1, true } }
     val resumed = Stmt.Return(List(Literal(1, TInt), Literal(true, TBoolean)))
-    val resume = Stmt.Resume(Block.BlockVar(k, resumption, Set(k)), resumed)
-    val shift = Stmt.Shift(prompt, BlockParam(k, resumption, Set(k)), resume)
+    val resume = Stmt.Resume(Block.BlockVar(k, resumption, Set.empty), resumed)
+    val shift = Stmt.Shift(prompt, BlockParam(k, resumption, Set.empty), resume)
 
     assertEquals(resume.tpe, List(TInt))
     assertEquals(shift.tpe, List(TInt, TBoolean))
@@ -72,7 +72,7 @@ class TypeInferenceTests extends CoreTests {
 
     // resuming with the wrong number of values
     intercept[TypeError] {
-      typecheck(Stmt.Resume(Block.BlockVar(k, resumption, Set(k)), Stmt.Return(List(Literal(1, TInt)))))
+      typecheck(Stmt.Resume(Block.BlockVar(k, resumption, Set.empty), Stmt.Return(List(Literal(1, TInt)))))
     }
   }
 
@@ -80,13 +80,13 @@ class TypeInferenceTests extends CoreTests {
     val p = Id("p")
     val k = Id("k")
     val answer = List(TInt, TBoolean)
-    val promptParam = BlockParam(p, BlockType.Prompt(answer), Set(p))
-    val prompt: Block.BlockVar = Block.BlockVar(p, BlockType.Prompt(answer), Set(p))
-    val resumption = BlockType.Resume(List(TInt), answer)
+    val promptParam = BlockParam(p, BlockType.Prompt(answer, Set.empty), Set(p))
+    val prompt: Block.BlockVar = Block.BlockVar(p, BlockType.Prompt(answer, Set.empty), Set(p))
+    val resumption = BlockType.Resume(List(TInt), Set(p), answer, Set.empty)
 
-    // reset { {p: Prompt[(Int, Bool)]} => val x = shift(p) { {k} => resume(k) { return 1 } }; return x, true }
-    val shift = Stmt.Shift(prompt, BlockParam(k, resumption, Set(k)),
-      Stmt.Resume(Block.BlockVar(k, resumption, Set(k)), Stmt.Return(List(Literal(1, TInt)))))
+    // reset { {p: Prompt[(Int, Bool) @ {}]} => val x = shift(p) { {k} => resume(k) { return 1 } }; return x, true }
+    val shift = Stmt.Shift(prompt, BlockParam(k, resumption, Set.empty),
+      Stmt.Resume(Block.BlockVar(k, resumption, Set.empty), Stmt.Return(List(Literal(1, TInt)))))
     val body = Stmt.Val(List(x), shift, Stmt.Return(List(ValueVar(x, TInt), Literal(true, TBoolean))))
     val reset = Stmt.Reset(Block.BlockLit(Nil, List(p), Nil, List(promptParam), body))
 
@@ -96,10 +96,39 @@ class TypeInferenceTests extends CoreTests {
 
     // the shift body must compute the answer of the prompt
     intercept[TypeError] {
-      val wrong = BlockType.Resume(List(TInt), List(TInt))
-      typecheck(Stmt.Shift(prompt, BlockParam(k, wrong, Set(k)),
-        Stmt.Resume(Block.BlockVar(k, wrong, Set(k)), Stmt.Return(List(Literal(1, TInt))))))
+      val wrong = BlockType.Resume(List(TInt), Set(p), List(TInt), Set.empty)
+      typecheck(Stmt.Shift(prompt, BlockParam(k, wrong, Set.empty),
+        Stmt.Resume(Block.BlockVar(k, wrong, Set.empty), Stmt.Return(List(Literal(1, TInt))))))
     }
+  }
+
+  test("captures of reset, shift, and resume") {
+    val p = Id("p")
+    val pc = Id("pc")
+    val k = Id("k")
+    val f = Id("f")
+    val g = Id("g")
+    val below = Set(Id("io"))
+    val prompt: Block.BlockVar = Block.BlockVar(p, BlockType.Prompt(List(TInt), below), Set(pc))
+    val resumption = BlockType.Resume(List(TInt), Set(pc, g), List(TInt), below)
+
+    def call(f: Id, capt: Captures): Stmt = Stmt.App(Block.BlockVar(f, BlockType.Function(Nil, Nil, Nil, Nil, List(TInt)), capt), Nil, Nil, Nil)
+
+    // reset { {p @ pc: Prompt[Int @ {io}]} =>
+    //   shift(p) { {k: Resume[Int @ {pc, g}, Int @ {io}]} => val x = f() /* uses io */; resume(k) { g() } }
+    // }
+    val resume = Stmt.Resume(Block.BlockVar(k, resumption, below), call(g, Set(g)))
+    val shift = Stmt.Shift(prompt, BlockParam(k, resumption, below), Stmt.Val(List(x), call(f, below), resume))
+    val reset = Stmt.Reset(Block.BlockLit(Nil, List(pc), Nil, List(BlockParam(p, prompt.annotatedTpe, Set(pc))), shift))
+
+    // `g` is available where `k` was captured
+    assertEquals(resume.capt, below)
+    assertEquals(typecheck(resume).capt, below)
+    // `io` is available on the stack below the prompt
+    assertEquals(shift.capt, Set(pc, g))
+    assertEquals(typecheck(shift).capt, Set(pc, g))
+    assertEquals(reset.capt, below + g)
+    assertEquals(typecheck(reset).capt, below + g)
   }
 
   test("type equality") {

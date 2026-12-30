@@ -55,8 +55,8 @@ object ArityRaising extends Phase[CoreTransformed, CoreTransformed] {
     case BlockType.Function(_, _, vparams, bparams, result) =>
       (vparams ++ result).flatMap(occurrences) ++ bparams.flatMap(occurrences)
     case BlockType.Interface(_, targs) => targs.flatMap(occurrences)
-    case BlockType.Prompt(answer) => answer.flatMap(occurrences)
-    case BlockType.Resume(result, answer) => (result ++ answer).flatMap(occurrences)
+    case BlockType.Prompt(answer, _) => answer.flatMap(occurrences)
+    case BlockType.Resume(result, _, answer, _) => (result ++ answer).flatMap(occurrences)
   }
 
   /** Value types occurring inside function types. */
@@ -214,8 +214,9 @@ object ArityRaising extends Phase[CoreTransformed, CoreTransformed] {
         val components = bparams.map(reprs)
         BlockType.Function(tparams, captures(cparams, components), vparams.flatMap(repr), components.flatten, result.flatMap(repr))
       case BlockType.Interface(_, _) => tpe
-      case BlockType.Prompt(answer) => BlockType.Prompt(answer.flatMap(repr))
-      case BlockType.Resume(result, answer) => BlockType.Resume(result.flatMap(repr), answer.flatMap(repr))
+      case BlockType.Prompt(answer, capt) => BlockType.Prompt(answer.flatMap(repr), capt)
+      case BlockType.Resume(result, resultCapt, answer, answerCapt) =>
+        BlockType.Resume(result.flatMap(repr), resultCapt, answer.flatMap(repr), answerCapt)
     }
 
     def reprs(tpe: BlockType): List[BlockType] = tpe match {

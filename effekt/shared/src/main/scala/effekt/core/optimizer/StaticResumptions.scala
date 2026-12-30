@@ -34,14 +34,14 @@ object StaticResumptions {
       def empty = Set.empty
       def combine = _ ++ _
       override def stmt(using Unit) = {
-        case shift @ Stmt.Shift(Block.BlockVar(prompt, _, _), BlockParam(k, BlockType.Resume(result, _), _), body) =>
+        case shift @ Stmt.Shift(Block.BlockVar(prompt, _, _), BlockParam(k, BlockType.Resume(result, _, _, _), _), body) =>
           (if (Shift(shift, k, result).resumesOnly && !escapes(k, body)) Set.empty else Set(prompt)) ++ query(body)
         case Stmt.Reset(BlockLit(_, _, _, _, body)) => query(body)
       }
       override def block(using Unit) = {
-        case Block.BlockVar(id, BlockType.Prompt(_), _) => Set(id)
+        case Block.BlockVar(id, BlockType.Prompt(_, _), _) => Set(id)
         case BlockLit(_, _, _, bparams, body) =>
-          bparams.collect { case BlockParam(id, BlockType.Prompt(_), _) => id }.toSet ++ query(body)
+          bparams.collect { case BlockParam(id, BlockType.Prompt(_, _), _) => id }.toSet ++ query(body)
       }
     }
     blocking.query(m)(using ())
@@ -119,7 +119,7 @@ object StaticResumptions {
     def clean(free: Free): Boolean = !names.exists(free.contains)
     def here(stmt: Stmt): Boolean = atPrompt(prompt, stmt, names)
     stmt match {
-      case shift @ Stmt.Shift(Block.BlockVar(p, _, _), BlockParam(k, BlockType.Resume(result, _), _), body) if p == prompt =>
+      case shift @ Stmt.Shift(Block.BlockVar(p, _, _), BlockParam(k, BlockType.Resume(result, _, _, _), _), body) if p == prompt =>
         val handler = Shift(shift, k, result)
         object resumed extends Tree.Query[Unit, Boolean] {
           def empty = true
@@ -210,7 +210,7 @@ object StaticResumptions {
   }
   /** Reads a `Stmt.Shift` into a [[Shift]]. */
   private def asShift(stmt: Stmt): Option[Shift] = stmt match {
-    case shift @ Stmt.Shift(_, BlockParam(k, BlockType.Resume(result, _), _), _) => Some(Shift(shift, k, result))
+    case shift @ Stmt.Shift(_, BlockParam(k, BlockType.Resume(result, _, _, _), _), _) => Some(Shift(shift, k, result))
     case _ => None
   }
 

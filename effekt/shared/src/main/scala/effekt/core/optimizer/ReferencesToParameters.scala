@@ -71,7 +71,7 @@ object ReferencesToParameters extends Tree.Rewrite {
       case Stmt.Reset(BlockLit(_, _, _, List(BlockParam(prompt, _, _)), body)) if uses.contains(prompt) => escaping(body)
       case Stmt.Shift(BlockVar(prompt, _, _), _, body) if uses.contains(prompt) => escaping(body)
       case Stmt.Resume(BlockVar(k, _, _), body) if uses.contains(k) => escaping(body)
-      case shift @ Stmt.Shift(prompt, BlockParam(k, BlockType.Resume(result, _), _), _) if mentioned(shift.free) =>
+      case shift @ Stmt.Shift(prompt, BlockParam(k, BlockType.Resume(result, _, _, _), _), _) if mentioned(shift.free) =>
         val captured = StaticResumptions.Shift(shift, k, result)
         !outside.contains(prompt.id) || !captured.resumesOnly ||
           mentioned(captured.replaceResumptions { _ => Stmt.Return(Nil) }.free) ||
@@ -187,15 +187,15 @@ object ReferencesToParameters extends Tree.Rewrite {
         Stmt.Let(next, value, go(rest, ValueVar(next, stateType)))
       case Stmt.Put(other, capt, value, rest) => Stmt.Put(other, capt, value, go(rest, current))
       case Stmt.Hole(tpe, span) => Stmt.Hole(tpe :+ stateType, span)
-      case Stmt.Reset(BlockLit(tparams, cparams, vparams, List(BlockParam(prompt, BlockType.Prompt(answer), capt)), body)) if uses.contains(prompt) =>
-        Stmt.Reset(BlockLit(tparams, cparams, vparams, List(BlockParam(prompt, BlockType.Prompt(answer :+ stateType), capt)), go(body, current)))
-      case Stmt.Shift(BlockVar(prompt, BlockType.Prompt(answer), promptCapt), BlockParam(k, BlockType.Resume(result, _), capt), body) if uses.contains(prompt) =>
-        Stmt.Shift(BlockVar(prompt, BlockType.Prompt(answer :+ stateType), promptCapt),
-          BlockParam(k, BlockType.Resume(result :+ stateType, answer :+ stateType), capt), go(body, current))
-      case Stmt.Resume(BlockVar(k, BlockType.Resume(result, answer), capt), body) if uses.contains(k) =>
-        Stmt.Resume(BlockVar(k, BlockType.Resume(result :+ stateType, answer :+ stateType), capt), go(body, current))
-      case shift @ Stmt.Shift(prompt, BlockParam(k, BlockType.Resume(result, answer), capt), _) if mentions(ref, uses, shift.free) =>
-        val retyped = BlockParam(k, BlockType.Resume(result :+ stateType, answer), capt)
+      case Stmt.Reset(BlockLit(tparams, cparams, vparams, List(BlockParam(prompt, BlockType.Prompt(answer, below), capt)), body)) if uses.contains(prompt) =>
+        Stmt.Reset(BlockLit(tparams, cparams, vparams, List(BlockParam(prompt, BlockType.Prompt(answer :+ stateType, below), capt)), go(body, current)))
+      case Stmt.Shift(BlockVar(prompt, BlockType.Prompt(answer, below), promptCapt), BlockParam(k, BlockType.Resume(result, used, _, _), capt), body) if uses.contains(prompt) =>
+        Stmt.Shift(BlockVar(prompt, BlockType.Prompt(answer :+ stateType, below), promptCapt),
+          BlockParam(k, BlockType.Resume(result :+ stateType, used, answer :+ stateType, below), capt), go(body, current))
+      case Stmt.Resume(BlockVar(k, BlockType.Resume(result, used, answer, below), capt), body) if uses.contains(k) =>
+        Stmt.Resume(BlockVar(k, BlockType.Resume(result :+ stateType, used, answer :+ stateType, below), capt), go(body, current))
+      case shift @ Stmt.Shift(prompt, BlockParam(k, BlockType.Resume(result, used, answer, below), capt), _) if mentions(ref, uses, shift.free) =>
+        val retyped = BlockParam(k, BlockType.Resume(result :+ stateType, used, answer, below), capt)
         Stmt.Shift(prompt, retyped, StaticResumptions.Shift(shift, k, result).replaceResumptions { resumed =>
           Stmt.Resume(BlockVar(k, retyped.tpe, retyped.capt), go(resumed, current))
         })

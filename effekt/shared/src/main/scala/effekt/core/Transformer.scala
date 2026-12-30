@@ -406,11 +406,13 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
 
     case source.TryHandle(prog, handlers, _) =>
       val answerType = transform(Context.inferredTypeOf(prog))
+      // what the program and the handlers use together, without the capabilities
+      val answerCapt = transform(Context.inferredCapture(tree))
 
       // create a fresh prompt, a variable referring to it, and a parameter binding it
       val promptId   = Id("p")
       val promptCapt = Id("pCapt")
-      val promptTpe = core.BlockType.Prompt(List(answerType))
+      val promptTpe = core.BlockType.Prompt(List(answerType), answerCapt)
       val promptVar: core.BlockVar = core.BlockVar(promptId, promptTpe, Set(promptCapt))
       val promptParam: core.BlockParam = core.BlockParam(promptId, promptTpe, Set(promptCapt))
 
@@ -547,6 +549,8 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
         prompt match {
           case Some(prompt) =>
             val resumeSymbol = resume.symbol.asInstanceOf[BlockSymbol]
+            // what the stack below the prompt provides
+            val core.BlockType.Prompt(_, below) = prompt.annotatedTpe : @unchecked
             Context.blockTypeOf(resumeSymbol) match {
 
               // uni-directional
@@ -566,11 +570,11 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
 
                 // (1) bind the continuation (k)itself
 
-                // THIS IS NOT CORRECT: in the source language the capture of resume is transparent
-                // This suggests we need to change the representation of Shift and its typing...
-                val resumeCapture = transform(Context.captureOf(resumeSymbol))
+                // As in the source language, the capture of resume is transparent. The continuation is resumed with a value,
+                // which only needs the prompt.
+                val resumeCapture = below
                 val resumeId = Id("k")
-                val resumeTpe = core.BlockType.Resume(List(resultTpe), List(answerTpe))
+                val resumeTpe = core.BlockType.Resume(List(resultTpe), prompt.annotatedCapt, List(answerTpe), below)
                 val resumeParam = core.BlockParam(resumeId, resumeTpe, resumeCapture)
                 val resumeVar: core.BlockVar = core.BlockVar(resumeId, resumeTpe, resumeCapture)
 
@@ -593,13 +597,11 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
               //   ... resume(k) { def h {f} = ...; h {g} } ...
               // }
               //
-              // If `resume123` is not called directly, it is eta-expanded to `{ {h} => resume(k) { h {g} } }`.
+              // What `h {g}` uses is available where `k` was captured: the prompt, `g`, and what the handler uses.
+              // The type of `k` tracks this, and `resume` subtracts it.
               //
-              // Again the typing is wrong in core now. `g` will be tracked, but resume should subtract it.
+              // If `resume123` is not called directly, it is eta-expanded to `{ {h} => resume(k) { h {g} } }`.
               case BlockType.FunctionType(_, _, List(Tracked(_, argTpe @ BlockType.FunctionType(_, _, _, result, _))), answer, _) =>
-                // IDEA (still not sound, but might be backwards compatible): have
-                //    resume(k)) at {g} { h {g} }
-                // where at {g} annotates the captures that should be _subtracted_ by the resume.
                 val resultTpe = transform(result)
                 val answerTpe = transform(answer)
 
@@ -612,9 +614,9 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
                 val bvars: List[core.BlockVar] = bparams.map { b => core.BlockVar(b.id, b.tpe, b.capt) }
 
                 // (1) bind the continuation (k) itself
-                val resumeCapture = transform(Context.captureOf(resumeSymbol))
+                val resumeCapture = below
                 val resumeId = Id("k")
-                val resumeTpe = core.BlockType.Resume(List(resultTpe), List(answerTpe))
+                val resumeTpe = core.BlockType.Resume(List(resultTpe), prompt.annotatedCapt ++ cps ++ below, List(answerTpe), below)
                 val resumeParam: core.BlockParam = core.BlockParam(resumeId, resumeTpe, resumeCapture)
                 val resumeVar: core.BlockVar = core.BlockVar(resumeId, resumeTpe, resumeCapture)
 

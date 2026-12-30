@@ -2,10 +2,10 @@
 // what it is resumed with jumps to the continuation of the shift, and that one to the continuation of the call.
 
 def main = { (c: Int) =>
-  reset { (){p: Prompt[Int]} =>
+  reset { (){p: Prompt[Int @ {}]} =>
     def f(x: Bool) = {
-      val y: Bool = shift (p: Prompt[Int] @ {p}) { {r: (Bool) ~> Int} =>
-        resume (r: (Bool) ~> Int @ {r}) { return x: Bool }
+      val y: Bool = shift (p: Prompt[Int @ {}] @ {p}) { {r: Resume[Bool @ {p}, Int @ {}]} =>
+        resume (r: Resume[Bool @ {p}, Int @ {}] @ {}) { return x: Bool }
       };
       if (y: Bool) {
         return false
@@ -25,7 +25,7 @@ def main = { (c: Int) =>
 /// IDENTIFY
 
 def main(c: Int) = {
-  reset { (){p @ p: Prompt[Int]} =>
+  reset { (){p @ p: Prompt[Int @ {}]} =>
     def f(x: Bool) = {
       def k1(y: Bool) = {
         if (y: Bool) {
@@ -34,8 +34,8 @@ def main(c: Int) = {
           return true
         }
       }
-      shift(p: Prompt[Int] @ {p}) {{r: (Bool) ~> Int} =>
-        resume(r: (Bool) ~> Int @ {r}) {
+      shift(p: Prompt[Int @ {}] @ {p}) {{r: Resume[Bool @ {p}, Int @ {}]} =>
+        resume(r: Resume[Bool @ {p}, Int @ {}] @ {}) {
           k1: (Bool) => Bool @ {}(x: Bool)
         }
       }
@@ -62,7 +62,7 @@ r ↦ k2
 /// CONTIFY
 
 def main(c: Int) = {
-  reset { (){p @ p: Prompt[Int]} =>
+  reset { (){p @ p: Prompt[Int @ {}]} =>
     def k2(a: Bool) = {
       if (a: Bool) {
         return 1
@@ -78,8 +78,8 @@ def main(c: Int) = {
           k2: (Bool) => Int @ {}(true)
         }
       }
-      shift(p: Prompt[Int] @ {p}) {{r: (Int) ~> Int} =>
-        resume(r: (Int) ~> Int @ {r}) {
+      shift(p: Prompt[Int @ {}] @ {p}) {{r: Resume[Int @ {p}, Int @ {}]} =>
+        resume(r: Resume[Int @ {p}, Int @ {}] @ {}) {
           k1: (Bool) => Int @ {}(x: Bool)
         }
       }
@@ -91,7 +91,7 @@ def main(c: Int) = {
 /// CLEANUP
 
 def main(c: Int) = {
-  reset { (){p @ p: Prompt[Int]} =>
+  reset { (){p @ p: Prompt[Int @ {}]} =>
     def k2(a: Bool) = {
       if (a: Bool) {
         return 1
@@ -100,8 +100,8 @@ def main(c: Int) = {
       }
     }
     let x = true
-    shift(p: Prompt[Int] @ {p}) {{r: (Int) ~> Int} =>
-      resume(r: (Int) ~> Int @ {r}) {
+    shift(p: Prompt[Int @ {}] @ {p}) {{r: Resume[Int @ {p}, Int @ {}]} =>
+      resume(r: Resume[Int @ {p}, Int @ {}] @ {}) {
         if (x: Bool) {
           k2: (Bool) => Int @ {}(false)
         } else {

@@ -18,12 +18,12 @@ class TransformerTests extends CoreTests {
     override lazy val compiler = frontend.asInstanceOf
   }
 
-  private def compile(source: String): ModuleDecl = {
+  def compile(program: String)(using munit.Location): ModuleDecl = {
     val config = new EffektConfig(Seq("--Koutput", "string"))
     config.verify()
     context.setup(config)
 
-    context.frontend.Core(StringSource(source, "test.effekt"))(using context) match {
+    context.frontend.Core(StringSource(program, "input.effekt"))(using context) match {
       case Some(CoreTransformed(_, _, _, core)) => core
       case None => fail(messaging.formatMessages(context.messaging.buffer))
     }
@@ -46,6 +46,43 @@ class TransformerTests extends CoreTests {
     }.getOrElse(fail("Expected a handled capability invocation in main"))
 
     assertEquals(receiver.capt, handler.capt)
+  }
+
+  test("prompts and continuations track what is available when they run") {
+    val core = compile(
+      """interface Choose { def choose { f: () => Int }: Int }
+        |
+        |def main() = {
+        |  val x = try { do choose { 1 } } with Choose {
+        |    def choose() = { println("choose"); resume { {f} => f() } }
+        |  }
+        |  println(x)
+        |}
+        |""".stripMargin)
+
+    val io: Id = symbols.builtins.IOCapability.capture
+
+    val (prompt, handler, op) = core.definitions.collectFirst {
+      case Toplevel.Def(_, BlockLit(_, _, _, _, Val(_,
+            Reset(BlockLit(_, _, _, List(prompt), Def(_, handler @ New(Implementation(_, List(op))), _))), _))) => (prompt, handler, op)
+    }.getOrElse(fail("Expected a handler in main"))
+
+    // the clause prints
+    val below = prompt.tpe match {
+      case BlockType.Prompt(_, below) => below
+      case other => fail(s"Expected a prompt, but got ${other}")
+    }
+    assertEquals(below, Set(io))
+
+    // what `resume` is given can use the prompt and `f`, too
+    op.body match {
+      case Shift(_, BlockParam(_, BlockType.Resume(_, used, _, answerCapt), capt), _) =>
+        assertEquals(used, below ++ prompt.capt ++ op.cparams)
+        assertEquals(answerCapt, below)
+        assertEquals(capt, below)
+      case other => fail("Expected a shift")
+    }
+    assertEquals(handler.capt, below ++ prompt.capt)
   }
 
   test("resume is only a function if it is used as one") {

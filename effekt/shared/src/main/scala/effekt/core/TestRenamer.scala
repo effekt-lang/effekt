@@ -242,8 +242,9 @@ class TestRenamer(names: Names = Names(Map.empty), prefix: String = "$", preserv
       }
     case BlockType.Interface(name, targs) =>
       BlockType.Interface(rewrite(name), targs map rewrite)
-    case BlockType.Prompt(answer) => BlockType.Prompt(answer map rewrite)
-    case BlockType.Resume(result, answer) => BlockType.Resume(result map rewrite, answer map rewrite)
+    case BlockType.Prompt(answer, capt) => BlockType.Prompt(answer map rewrite, rewrite(capt))
+    case BlockType.Resume(result, resultCapt, answer, answerCapt) =>
+      BlockType.Resume(result map rewrite, rewrite(resultCapt), answer map rewrite, rewrite(answerCapt))
   }
 
   override def rewrite(b: BlockType.Interface): BlockType.Interface = b match {

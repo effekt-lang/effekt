@@ -159,8 +159,9 @@ object BindSubexpressions {
       BlockType.Function(tparams, cparams, vparams.map(transform), bparams.map(transform), result.map(transform))
     case BlockType.Interface(name, targs) =>
       BlockType.Interface(name, targs.map(transform))
-    case BlockType.Prompt(answer) => BlockType.Prompt(answer.map(transform))
-    case BlockType.Resume(result, answer) => BlockType.Resume(result.map(transform), answer.map(transform))
+    case BlockType.Prompt(answer, capt) => BlockType.Prompt(answer.map(transform), transform(capt))
+    case BlockType.Resume(result, resultCapt, answer, answerCapt) =>
+      BlockType.Resume(result.map(transform), transform(resultCapt), answer.map(transform), transform(answerCapt))
   }
   def transform(captures: Captures)(using Env): Captures = captures.map(transform)
 }
