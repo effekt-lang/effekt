@@ -11,7 +11,7 @@ import sbt.io.syntax.*
 import scala.sys.process.*
 import scala.language.implicitConversions
 
-trait EffektTests extends munit.FunSuite {
+trait EffektTests extends CheckFileTests {
   override val munitTimeout = scala.concurrent.duration.Duration(2, "m")
 
   // The name of the backend as it is passed to the --backend flag.
@@ -39,20 +39,15 @@ trait EffektTests extends munit.FunSuite {
   // Test files that should be run with optimizations disabled
   def withoutOptimizations: Set[File] = Set()
 
-  // Use `EFFEKT_UPDATE_CHECKFILES=1 sbt testBackendJS` to update check files instead of failing (then review with `git diff`)
-  def updateCheckFiles = sys.env.get("EFFEKT_UPDATE_CHECKFILES").nonEmpty
-
   def snapshotTest(input: File, mode: String, expected: Option[String])(obtained: => String): Unit =
     test(s"${input.getPath} (${mode})") {
-      if (updateCheckFiles) {
-        CheckFiles.update(input, getClass.getSimpleName, mode, obtained, expected).foreach { conflict => fail(conflict) }
-      } else {
-        assertNoDiff(obtained, expected.getOrElse { fail(s"Missing checkfile for ${input.getPath}") })
-      }
+      assertCheckFile(checkFileFor(input), mode, obtained, expected)
     }
 
-  override def afterAll(): Unit =
-    if (updateCheckFiles) CheckFiles.write(getClass.getSimpleName, negatives ++ positives ++ withoutOptimizations)
+  override def afterAll(): Unit = {
+    super.afterAll()
+    if (updateCheckFiles) orphansIn(negatives ++ positives ++ withoutOptimizations).foreach { checkfile => println(s"orphaned: ${checkfile.getPath}") }
+  }
 
   def runTestFor(input: File, expected: String): Unit =
     test(input.getPath + s" (${backendName})") {
@@ -198,61 +193,18 @@ def expectedResultFor(f: File): Option[String] = {
   if checkfile.exists() then Some(IO.read(checkfile)) else None
 }
 
+/** Check files without a test. */
+def orphansIn(dirs: Set[File]): List[File] = {
+  def hasTest(checkfile: File): Boolean = {
+    val base = checkfile.getPath.stripSuffix(".check")
+    File(base + ".effekt").exists || File(base + ".effekt.md").exists
+  }
+  dirs.toList.flatMap { dir => (dir ** "*.check").get() }.filterNot(hasTest).distinct.sortBy(_.getPath)
+}
+
 /** A line of a negative test stating a diagnostic it expects, for example `// ERROR Expected Int`. */
 val inlineExpectation = """//\s*(ERROR|WARN)\s*(.*)$""".r
 
 /** A negative test with inline expectations checks only those, so it has no check file. */
 def hasInlineExpectations(f: File): Boolean =
   IO.readLines(f).exists { line => inlineExpectation.findFirstIn(line).nonEmpty }
-
-object CheckFiles {
-  enum Kind { case Added, Updated }
-
-  private case class Change(suite: String, kind: Kind, checkfile: File, content: String)
-
-  private val written = java.util.concurrent.ConcurrentHashMap[File, (String, String)]()
-  private val changes = java.util.concurrent.ConcurrentLinkedQueue[Change]()
-
-  private def same(obtained: String, expected: String): Boolean = 
-    munit.diff.Diff(obtained, expected).isEmpty
-
-  /** Records the check file for `input` unless it already says `obtained`, `write` writes it. Returns a conflict, if it occurred. */
-  def update(input: File, suite: String, mode: String, obtained: String, expected: Option[String]): Option[String] = {
-    val writer = s"${suite} (${mode})"
-    val checkfile = checkFileFor(input).getCanonicalFile
-    val content = obtained.replaceAll("\u001B\\[[;\\d]*m", "")
-    val first = written.putIfAbsent(checkfile, (writer, content))
-    if (first != null && !same(content, first._2)) {
-      Some(s"${writer} and ${first._1} disagree on ${checkFileFor(input).getPath}; it keeps the output of ${first._1}")
-    } else {
-      if (!expected.exists { e => same(content, e) }) {
-        // keep the file's own ending, so that the diff shows only what the test compares
-        val toWrite = expected.fold(content) { e => if (e.endsWith("\n")) content else content.replaceAll("\n+\\z", "") }
-        changes.add(Change(suite, if (expected.isEmpty) Kind.Added else Kind.Updated, checkFileFor(input), toWrite))
-      }
-      None
-    }
-  }
-
-  /** Note: we write the checkfiles only for a suite that ran to its end (and was not interrupted). */
-  def write(suite: String, dirs: Set[File]): Unit = {
-    changedBy(suite).foreach { (kind, checkfile, content) =>
-      IO.write(checkfile, content)
-      println(s"${kind.toString.toLowerCase}: ${checkfile.getPath}")
-    }
-    orphansIn(dirs).foreach { checkfile => println(s"orphaned: ${checkfile.getPath}") }
-  }
-
-  private def changedBy(suite: String): List[(Kind, File, String)] = {
-    import scala.jdk.CollectionConverters.*
-    changes.asScala.toList.collect { case Change(`suite`, kind, checkfile, content) => (kind, checkfile, content) }.distinct.sortBy { (_, f, _) => f.getPath }
-  }
-
-  private def orphansIn(dirs: Set[File]): List[File] = {
-    def hasTest(checkfile: File): Boolean = {
-      val base = checkfile.getPath.stripSuffix(".check")
-      File(base + ".effekt").exists || File(base + ".effekt.md").exists
-    }
-    dirs.toList.flatMap { dir => (dir ** "*.check").get() }.filterNot(hasTest).distinct.sortBy(_.getPath)
-  }
-}
