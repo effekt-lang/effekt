@@ -286,7 +286,7 @@ object GenerateImplicitArgs {
           Context.panic("Unexpected type for implicit stencil for a block argument.")
       }
     } else {
-      Context.abort("Not instantiating implicit block argument since there are errors.")
+      Context.abort(util.messages.ImplicitSkipped(b.kind))
     }
   }
 
