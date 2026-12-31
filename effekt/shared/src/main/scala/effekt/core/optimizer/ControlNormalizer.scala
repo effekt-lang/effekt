@@ -43,9 +43,14 @@ object ControlNormalizer {
    * The prompts whose shifts are emitted before other code runs, since that code could resume a continuation that contains
    * the prompt, and the machine does not allow a prompt twice on the stack (#1510):
    *   - some shift to it lets its continuation escape, also through a block that closes over it, or
-   *   - it occurs other than as the prompt of a shift, or as the argument of a known function. Then it is blocked if the
-   *     parameter is, and the other way around, or
-   *   - its continuation is used within a `reset` whose prompt is blocked. Code that captures up to that `reset` then also captures the use.
+   *   - it occurs other than as the prompt of a shift, or as the argument of a known function.
+   *
+   * It is also blocked if one of these is:
+   *   - the parameter of a known function that it is passed to, and the other way around,
+   *   - the prompt of a `reset` that its continuation is used in. Code that captures up to that `reset` then also captures the use,
+   *   - a prompt that its shifts may capture although it does not know about them, since the continuation is resumed with a
+   *     computation that shifts: `shift(q) { k => reset { p => resume(k) { shift(p) { ... } } } }`. If the continuation is resumed
+   *     in an unknown function that takes blocks, then that can be a shift to any prompt.
    *
    * Continuations that do not escape are checked where we emit code, see [[Normalizer.resumes]].
    */
@@ -55,42 +60,67 @@ object ControlNormalizer {
     def go(s: Any): Unit = Tree.visit(s) { case Stmt.Def(id, b: BlockLit, rest) => functions(id) = b; go(b.body); go(rest) }
     go(m)
 
-    val aliases = mutable.ListBuffer.empty[(Id, Id)]
-    // a prompt, and that of a `reset` its continuation may be used in
-    val under = mutable.ListBuffer.empty[(Id, Id)]
-    def resets(s: Stmt)(f: Id => Unit): Unit = Tree.visit(s) {
-      case Stmt.Reset(BlockLit(_, _, _, List(prompt), body)) => f(prompt.id); resets(body)(f)
-    }
-    def prompts(b: BlockLit): Set[Id] = b.bparams.collect { case BlockParam(id, BlockType.Prompt(_), _) => id }.toSet
+    // if the first is blocked, then also the second
+    val implied = mutable.ListBuffer.empty[(Id, Id)]
+    val any = Id("any")
+    def prompts(bparams: List[BlockParam]): Set[Id] = bparams.collect { case BlockParam(id, BlockType.Prompt(_), _) => id }.toSet
 
-    object blocking extends Tree.Query[Unit, Set[Id]] {
+    // what continuations from outside are resumed with, also in the known functions that are used
+    def resumed(block: BlockLit): List[Stmt] = {
+      val seen = mutable.Set.empty[Id]
+      val result = mutable.ListBuffer.empty[Stmt]
+      def go(block: BlockLit): Unit = {
+        def visit(tree: Any): Unit = Tree.visit(tree) {
+          case Stmt.Resume(BlockVar(k, _, _), body) => if block.free.contains(k) then result += body; visit(body)
+          case BlockVar(id, _, _) => if seen.add(id) then functions.get(id).foreach(go)
+        }
+        visit(block.body)
+      }
+      go(block)
+      result.toList
+    }
+    def mayShift(stmt: Stmt): Boolean = stmt match {
+      case Stmt.Return(_) => false
+      case _ => true
+    }
+
+    // the context has the prompts of the shifts around
+    object blocking extends Tree.Query[Set[Id], Set[Id]] {
       def empty = Set.empty
       def combine = _ ++ _
-      override def toplevel(using Unit) = { case Toplevel.Def(_, b: BlockLit) => query(b.body) }
-      override def stmt(using Unit) = {
+      def unknown(block: BlockLit)(using shifts: Set[Id]): Set[Id] = {
+        if block.bparams.nonEmpty && resumed(block).exists(mayShift) then implied ++= shifts.map(_ -> any)
+        prompts(block.bparams)
+      }
+      override def toplevel(using Set[Id]) = { case Toplevel.Def(_, b: BlockLit) => query(b.body) }
+      override def stmt(using shifts: Set[Id]) = {
         case shift @ Stmt.Shift(Block.BlockVar(prompt, _, _), BlockParam(k, BlockType.Resume(result, _), _), body) =>
-          if body.free.contains(k) then resets(body) { inner => under += (prompt -> inner) }
-          (if StaticResumptions.Shift(shift, k, result).resumesOnly && !StaticResumptions.escapes(k, body) then Set.empty else Set(prompt)) ++ query(body)
-        case Stmt.Reset(BlockLit(_, _, _, _, body)) => query(body)
+          (if StaticResumptions.Shift(shift, k, result).resumesOnly && !StaticResumptions.escapes(k, body) then Set.empty else Set(prompt)) ++ query(body)(using shifts + prompt)
+        case Stmt.Reset(block @ BlockLit(_, _, _, List(p), body)) =>
+          val computations = resumed(block)
+          if computations.nonEmpty then implied ++= shifts.map(p.id -> _)
+          if computations.exists(mayShift) then implied ++= shifts.map(_ -> p.id)
+          implied += (any -> p.id)
+          query(body)
         case Stmt.Def(_, BlockLit(_, _, _, _, body), rest) => query(body) ++ query(rest)
         case Stmt.App(Block.BlockVar(f, _, _), _, vargs, bargs) if functions.contains(f) =>
           all(vargs, query) ++ all(functions(f).bparams zip bargs, {
-            case (p, Block.BlockVar(id, BlockType.Prompt(_), _)) => aliases += (p.id -> id); Set.empty[Id]
+            case (p, Block.BlockVar(id, BlockType.Prompt(_), _)) => implied ++= List(p.id -> id, id -> p.id); Set.empty[Id]
             case (_, b) => query(b)
           })
       }
-      override def block(using Unit) = {
+      override def block(using Set[Id]) = {
         case Block.BlockVar(id, BlockType.Prompt(_), _) => Set(id)
-        case Block.BlockVar(id, _, _) => functions.get(id).map(prompts).getOrElse(Set.empty)
-        case b: BlockLit => prompts(b) ++ query(b.body)
+        case Block.BlockVar(id, _, _) => functions.get(id).map(unknown).getOrElse(Set.empty)
+        case block: BlockLit => unknown(block) ++ query(block.body)
+        case Block.New(Implementation(_, operations)) => all(operations, { case Operation(_, tparams, cparams, vparams, bparams, body) => query(BlockLit(tparams, cparams, vparams, bparams, body): Block) })
       }
     }
-    var result = blocking.query(m)(using ())
+    var result = blocking.query(m)(using Set.empty)
     var size = -1
     while result.size != size do {
       size = result.size
-      aliases.foreach { case (a, b) => if result(a) then result += b else if result(b) then result += a }
-      under.foreach { case (outer, inner) => if result(inner) then result += outer }
+      result ++= implied.collect { case (a, b) if result(a) => b }
     }
     result
   }
