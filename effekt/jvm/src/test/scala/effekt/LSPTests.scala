@@ -1702,97 +1702,27 @@ class LSPTests extends FunSuite {
   //
 
   test("codeAction infers return type and effects") {
-    withClientAndServer { (client, server) =>
-      val (textDoc, positions) =
-        raw"""
-             |effect bar(): Unit
-             |def foo(x: Int) = { do bar(); x }
-             |    ↑          ↑
-             |""".textDocumentAndPositions
-
-      val didOpenParams = new DidOpenTextDocumentParams()
-      didOpenParams.setTextDocument(textDoc)
-      server.didOpen(didOpenParams)
-
-      val codeActionParams = new CodeActionParams()
-      codeActionParams.setTextDocument(textDoc.versionedTextDocumentIdentifier)
-      codeActionParams.setRange(new Range(positions(0), positions(0)))
-
-      val expected: Seq[messages.Either[Command, CodeAction]] = Seq(
-        messages.Either.forRight[Command, CodeAction]({
-          val action = new CodeAction()
-          action.setTitle("Update return type with inferred effects")
-          action.setKind(CodeActionKind.Refactor)
-
-          val edit = new WorkspaceEdit()
-
-          val textEdit = new TextEdit()
-          textEdit.setRange(Range(positions(1), positions(1)))
-          textEdit.setNewText(": Int / { bar }")
-
-          val changes = new util.HashMap[String, util.List[TextEdit]]()
-          val textEdits = new util.ArrayList[TextEdit]()
-          textEdits.add(textEdit)
-          changes.put("file://test.effekt", textEdits)
-
-          edit.setChanges(changes)
-
-          action.setEdit(edit)
-
-          action
-        })
-      )
-
-      val response = server.codeAction(codeActionParams).get()
-      assertEquals(response, expected.asJava)
-    }
+    assertCodeAction("Update return type with inferred effects", CodeActionKind.Refactor)(
+      """
+        |effect bar(): Unit
+        |def foo(x: Int) = { do bar(); x }
+        |    ↑
+        |""",
+      """
+        |effect bar(): Unit
+        |def foo(x: Int): Int / { bar } = { do bar(); x }
+        |""")
   }
 
   test("codeAction doesn't show empty effects list") {
-    withClientAndServer { (client, server) =>
-      val (textDoc, positions) =
-        raw"""
-             |def foo(x: Int) = x
-             |    ↑          ↑
-             |""".textDocumentAndPositions
-
-      val didOpenParams = new DidOpenTextDocumentParams()
-      didOpenParams.setTextDocument(textDoc)
-      server.didOpen(didOpenParams)
-
-      val codeActionParams = new CodeActionParams()
-      codeActionParams.setTextDocument(textDoc.versionedTextDocumentIdentifier)
-      codeActionParams.setRange(new Range(positions(0), positions(0)))
-
-      val expected: Seq[messages.Either[Command, CodeAction]] = Seq(
-        messages.Either.forRight[Command, CodeAction]({
-          val action = new CodeAction()
-          action.setTitle("Update return type with inferred effects")
-          action.setKind(CodeActionKind.Refactor)
-
-          val edit = new WorkspaceEdit()
-
-          val textEdit = new TextEdit()
-          textEdit.setRange(Range(positions(1), positions(1)))
-          // Rather than `: Int / {}`, we just show `: Int`
-          textEdit.setNewText(": Int")
-
-          val changes = new util.HashMap[String, util.List[TextEdit]]()
-          val textEdits = new util.ArrayList[TextEdit]()
-          textEdits.add(textEdit)
-          changes.put("file://test.effekt", textEdits)
-
-          edit.setChanges(changes)
-
-          action.setEdit(edit)
-
-          action
-        })
-      )
-
-      val response = server.codeAction(codeActionParams).get()
-      assertEquals(response, expected.asJava)
-    }
+    assertCodeAction("Update return type with inferred effects", CodeActionKind.Refactor)(
+      """
+        |def foo(x: Int) = x
+        |    ↑
+        |""",
+      """
+        |def foo(x: Int): Int = x
+        |""")
   }
 
   // Regression test: we had codeActions targeting the wrong file
@@ -1890,49 +1820,14 @@ class LSPTests extends FunSuite {
   }
 
   test("codeAction can close hole with an expression") {
-    withClientAndServer { (client, server) =>
-      val (textDoc, range) =
-        """
-             |def foo(x: Int): Int = <" ${ x } ">
-             |                       ↑          ↑
-             |""".textDocumentAndRange
-
-      val didOpenParams = new DidOpenTextDocumentParams()
-      didOpenParams.setTextDocument(textDoc)
-      server.didOpen(didOpenParams)
-
-      val codeActionParams = new CodeActionParams()
-      codeActionParams.setTextDocument(textDoc.versionedTextDocumentIdentifier)
-      codeActionParams.setRange(range)
-
-      val expected: Seq[messages.Either[Command, CodeAction]] = Seq(
-        messages.Either.forRight[Command, CodeAction]({
-          val action = new CodeAction()
-          action.setTitle("Close hole")
-          action.setKind(CodeActionKind.Refactor)
-
-          val edit = new WorkspaceEdit()
-
-          val textEdit = new TextEdit()
-          textEdit.setRange(range)
-          textEdit.setNewText("x")
-
-          val changes = new util.HashMap[String, util.List[TextEdit]]()
-          val textEdits = new util.ArrayList[TextEdit]()
-          textEdits.add(textEdit)
-          changes.put("file://test.effekt", textEdits)
-
-          edit.setChanges(changes)
-
-          action.setEdit(edit)
-
-          action
-        })
-      )
-
-      val response = server.codeAction(codeActionParams).get()
-      assertEquals(response, expected.asJava)
-    }
+    assertCodeAction("Close hole", CodeActionKind.Refactor)(
+      """
+        |def foo(x: Int): Int = <" ${ x } ">
+        |                       ↑
+        |""",
+      """
+        |def foo(x: Int): Int = x
+        |""")
   }
 
   test("codeAction is only offered for the text that was compiled") {
@@ -1963,49 +1858,14 @@ class LSPTests extends FunSuite {
   }
 
   test("codeAction can close hole with statements") {
-    withClientAndServer { (client, server) =>
-      val (textDoc, range) =
-           """
-             |def foo[T](x: T): Unit = <" ${ println("1"); println("2") } ">
-             |                         ↑                                   ↑
-             |""".textDocumentAndRange
-
-      val didOpenParams = new DidOpenTextDocumentParams()
-      didOpenParams.setTextDocument(textDoc)
-      server.didOpen(didOpenParams)
-
-      val codeActionParams = new CodeActionParams()
-      codeActionParams.setTextDocument(textDoc.versionedTextDocumentIdentifier)
-      codeActionParams.setRange(range)
-
-      val expected: Seq[messages.Either[Command, CodeAction]] = Seq(
-        messages.Either.forRight[Command, CodeAction]({
-          val action = new CodeAction()
-          action.setTitle("Close hole")
-          action.setKind(CodeActionKind.Refactor)
-
-          val edit = new WorkspaceEdit()
-
-          val textEdit = new TextEdit()
-          textEdit.setRange(range)
-          textEdit.setNewText("locally { println(\"1\"); println(\"2\") }")
-
-          val changes = new util.HashMap[String, util.List[TextEdit]]()
-          val textEdits = new util.ArrayList[TextEdit]()
-          textEdits.add(textEdit)
-          changes.put("file://test.effekt", textEdits)
-
-          edit.setChanges(changes)
-
-          action.setEdit(edit)
-
-          action
-        })
-      )
-
-      val response = server.codeAction(codeActionParams).get()
-      assertEquals(response, expected.asJava)
-    }
+    assertCodeAction("Close hole", CodeActionKind.Refactor)(
+      """
+        |def foo[T](x: T): Unit = <" ${ println("1"); println("2") } ">
+        |                         ↑
+        |""",
+      """
+        |def foo[T](x: T): Unit = locally { println("1"); println("2") }
+        |""")
   }
 
   // Effekt: Publish IR
