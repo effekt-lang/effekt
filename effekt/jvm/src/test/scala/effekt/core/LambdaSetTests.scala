@@ -107,7 +107,7 @@ class LambdaSetTests extends CoreTests {
 
   private def specialize(input: ModuleDecl): ModuleDecl = {
     val result = LambdaSets.transform(input)
-    result.typecheck()
+    result.typecheck(captures = true)
     result
   }
 

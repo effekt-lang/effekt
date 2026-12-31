@@ -2,6 +2,7 @@ package effekt
 package core
 
 import effekt.context.Context
+import effekt.util.debug
 import effekt.util.messages.ErrorMessageReifier
 import effekt.core.Type.functionType
 import effekt.core.optimizer.Deadcode
@@ -14,10 +15,47 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
   override def run(input: CoreTransformed)(using Context): Option[CoreTransformed] = input match {
     case CoreTransformed(source, tree, mod, core) =>
       val bound = BindSubexpressions.transform(core)
-      val preprocessed = preprocess(bound)
+      // The copies made below can mention captures that are not in scope, so this is the last place where we can check captures.
+      debug { bound.typecheck(captures = true) }
+      val preprocessed = preprocess(ChooseCaptures().rewrite(bound))
       val constraints = collect(preprocessed)
       val solution = solve(constraints)
       Some(CoreTransformed(source, tree, mod, specialize(preprocessed, solution)))
+  }
+
+  /**
+   * Copies `let x[c] = e` for each choice of `c`, if the type of `e` has a data type or an interface that mentions `c`.
+   * They are specialized to their type arguments, so the type of `x` has to be the same as the types of its uses.
+   */
+  private class ChooseCaptures extends Tree.Rewrite {
+    // The copies of each `let` by their types.
+    private val copies = collection.mutable.Map.empty[Id, collection.mutable.LinkedHashMap[ValueType, Id]]
+
+    override def rewrite(expr: Expr): Expr = expr match {
+      case ValueVar(id, tpe) if copies.contains(id) => ValueVar(copies(id).getOrElseUpdate(tpe, Id(id)), tpe)
+      case other => super.rewrite(other)
+    }
+
+    override def rewrite(stmt: Stmt): Stmt = stmt match {
+      case Let(id, cparams, binding, body) if cparams.exists(arguments(binding.tpe).flatMap(Type.freeCaptures).contains) =>
+        copies(id) = collection.mutable.LinkedHashMap.empty
+        val rest = rewrite(body)
+        copies.remove(id).get.foldRight(rest) { case ((tpe, copy), rest) =>
+          Let(copy, Nil, rewrite(Renamer().rewrite(substitutions.instantiate(cparams, binding, tpe))), rest)
+        }
+      case other => super.rewrite(other)
+    }
+
+    /** The type arguments of data types and interfaces. */
+    private def arguments(tpe: Type): List[ValueType] = tpe match {
+      case ValueType.Var(_) => Nil
+      case ValueType.Data(_, targs) => targs
+      case ValueType.Boxed(tpe, _) => arguments(tpe)
+      case BlockType.Function(_, _, vparams, bparams, result) => (vparams ++ bparams ++ result).flatMap(arguments)
+      case BlockType.Interface(_, targs) => targs
+      case BlockType.Prompt(answer, _) => answer.flatMap(arguments)
+      case BlockType.Resume(result, _, answer, _) => (result ++ answer).flatMap(arguments)
+    }
   }
 
   type FlowVar = Id
@@ -647,7 +685,7 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
       case Def(id, literal: BlockLit, body) =>
         function(id, 0, literal, env) ++ statement(body, env)
       case Def(_, binding, body) => block(binding, env) ++ statement(body, env)
-      case Let(_, binding, body) => expression(binding, env) ++ statement(body, env)
+      case Let(_, _, binding, body) => expression(binding, env) ++ statement(body, env)
       case ImpureApp(_, callee, targs, vargs, bargs, body) =>
         application(callee, targs, vargs, bargs, env) ++ statement(body, env)
       case Return(exprs) => exprs.flatMap(expression(_, env))
@@ -1208,8 +1246,8 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
       case App(callee, targs, vargs, bargs) =>
         if targs.nonEmpty then Context.abort(pretty"Polymorphic application has no stable flow variable: ${callee}")
         App(monomorphize(callee), Nil, vargs map monomorphize, bargs map monomorphize)
-      case Let(id, binding, body) =>
-        Let(id, monomorphize(binding), monomorphize(body))
+      case Let(id, cparams, binding, body) =>
+        Let(id, cparams, monomorphize(binding), monomorphize(body))
       case If(cond, thn, els) =>
         If(monomorphize(cond), monomorphize(thn), monomorphize(els))
       case Invoke(callee, method, methodTpe: BlockType.Function, targs, vargs, bargs) =>

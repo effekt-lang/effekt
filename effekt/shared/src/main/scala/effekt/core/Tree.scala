@@ -2,7 +2,7 @@ package effekt
 package core
 
 import effekt.source.FeatureFlag
-import effekt.util.{ DB, Structural, Trampoline }
+import effekt.util.{ DB, Structural, Trampoline, toDB }
 import effekt.util.messages.INTERNAL_ERROR
 import effekt.util.messages.ErrorReporter
 import effekt.util.debug
@@ -94,9 +94,9 @@ case class ModuleDecl(
   /**
    * Since core programs have free variables before aggregation, this check is not performed automatically
    */
-  def typecheck()(using ErrorReporter): Unit =
-    Type.typecheck(this)
-    checkNames(this)
+  def typecheck(captures: Boolean = false)(using ErrorReporter): Unit =
+    Type.typecheck(this, captures)
+    checkNames(captures)(this)
 
   lazy val size: Int = sizes.size(this)
 }
@@ -273,7 +273,9 @@ enum Stmt extends Tree {
 
   // Definitions
   case Def(id: Id, block: Block, body: Stmt)
-  case Let(id: Id, binding: Expr, body: Stmt)
+  // The captures [[cparams]] are bound in [[binding]] only. They stand for any captures, each use of [[id]] chooses them.
+  // e.g. let x[c] = box {c} { ... }; body
+  case Let(id: Id, cparams: List[Id], binding: Expr, body: Stmt)
   case ImpureApp(id: Id, callee: Block.BlockVar, targs: List[ValueType], vargs: List[Expr], bargs: List[Block], body: Stmt)
 
   // Fine-grain CBV, statements return a (possibly empty) sequence of values
@@ -359,7 +361,7 @@ case class Operation(name: Id, tparams: List[Id], cparams: List[Id], vparams: Li
  */
 private[core] enum Binding {
   case Val(ids: List[Id], binding: Stmt)
-  case Let(id: Id, binding: Expr)
+  case Let(id: Id, cparams: List[Id], binding: Expr)
   case ImpureApp(id: Id, callee: Block.BlockVar, targs: List[ValueType], vargs: List[Expr], bargs: List[Block])
   case Def(id: Id, binding: Block)
   case Alloc(id: Id, init: Expr, region: Id, annotatedCapt: Captures)
@@ -369,7 +371,7 @@ private[core] enum Binding {
 
   def toStmt(rest: Stmt): Stmt = this match {
     case Binding.Val(ids, binding) => Stmt.Val(ids, binding, rest)
-    case Binding.Let(id, binding) => Stmt.Let(id, binding, rest)
+    case Binding.Let(id, cparams, binding) => Stmt.Let(id, cparams, binding, rest)
     case Binding.ImpureApp(id, callee, targs, vargs, bargs) => Stmt.ImpureApp(id, callee, targs, vargs, bargs, rest)
     case Binding.Def(id, binding) => Stmt.Def(id, binding, rest)
     case Binding.Alloc(id, init, region, annotatedCapt) => Stmt.Alloc(id, init, region, annotatedCapt, rest)
@@ -387,7 +389,7 @@ private[core] object Binding {
   def toToplevel(b: Binding): Toplevel = b match {
     case Binding.Val(List(name), binding) => Toplevel.Val(name, binding)
     case Binding.Val(names, binding) => ???
-    case Binding.Let(name, binding) => ??? //Toplevel.Val(name, tpe, Stmt.Return(binding))
+    case Binding.Let(name, cparams, binding) => ??? //Toplevel.Val(name, tpe, Stmt.Return(binding))
     case Binding.ImpureApp(name, callee, targs, vargs, bargs) => ??? //Toplevel.Val(name, tpe, ???)
     case Binding.Def(name, binding) => Toplevel.Def(name, binding)
     case Binding.Alloc(name, init, region, capt) => ???
@@ -406,12 +408,22 @@ case class Bind[+A](value: A, bindings: List[Binding]) {
     val Bind(result, other) = f(value)
     Bind(result, bindings ++ other)
   def apply[B](f: A => Bind[B]): Bind[B] = flatMap(f)
+
+  /** Moves the bindings out of the scope of [[captures]]; every `let` that mentions one of them binds it itself. */
+  def outOf(captures: List[Id]): Bind[A] = Bind(value, bindings.map {
+    case let: Binding.Let => captures.foldLeft(let) { (let, capture) =>
+      val fresh = Id(capture)
+      val renamed = substitutions.substituteCaptures(let.binding, DB(capture, Set(fresh)))
+      if renamed == let.binding then let else Binding.Let(let.id, let.cparams :+ fresh, renamed)
+    }
+    case other => other
+  })
 }
 object Bind {
   def pure[A](value: A): Bind[A] = Bind(value, Nil)
   def bind[A](expr: Expr): Bind[ValueVar] =
     val id = Id("tmp")
-    Bind(ValueVar(id, expr.tpe), List(Binding.Let(id, expr)))
+    Bind(ValueVar(id, expr.tpe), List(Binding.Let(id, Nil, expr)))
 
   def bind[A](b: Block.BlockVar, targs: List[ValueType], vargs: List[Expr], bargs: List[Block]): Bind[ValueVar] =
     val id = Id("tmp")
@@ -506,8 +518,8 @@ object Tree {
     def rewrite(s: Stmt): Stmt = s match {
       case Stmt.Def(id, block, body) =>
         Stmt.Def(rewrite(id), rewrite(block), rewrite(body))
-      case Stmt.Let(id, binding, body) =>
-        Stmt.Let(rewrite(id), rewrite(binding), rewrite(body))
+      case Stmt.Let(id, cparams, binding, body) =>
+        Stmt.Let(rewrite(id), cparams map rewrite, rewrite(binding), rewrite(body))
       case Stmt.ImpureApp(id, callee, targs, vargs, bargs, body) =>
         Stmt.ImpureApp(rewrite(id), rewrite(callee), targs map rewrite, vargs map rewrite, bargs map rewrite, rewrite(body))
       case Stmt.Return(exprs) =>
@@ -682,11 +694,12 @@ object Tree {
         body2  <- rewrite(body)
       } yield Stmt.Def(id2, block2, body2)
 
-      case Stmt.Let(id, binding, body) => for {
+      case Stmt.Let(id, cparams, binding, body) => for {
         id2      <- done(rewrite(id))
+        cparams2 <- done(cparams map rewrite)
         binding2 <- rewrite(binding)
         body2    <- rewrite(body)
-      } yield Stmt.Let(id2, binding2, body2)
+      } yield Stmt.Let(id2, cparams2, binding2, body2)
 
       case Stmt.ImpureApp(id, callee, targs, vargs, bargs, body) => for {
         id2     <- done(rewrite(id))
@@ -923,8 +936,8 @@ object Tree {
     def rewrite(s: Stmt)(using Ctx): Stmt = s match {
       case Stmt.Def(id, block, body) =>
         Stmt.Def(rewrite(id), rewrite(block), rewrite(body))
-      case Stmt.Let(id, binding, body) =>
-        Stmt.Let(rewrite(id), rewrite(binding), rewrite(body))
+      case Stmt.Let(id, cparams, binding, body) =>
+        Stmt.Let(rewrite(id), cparams map rewrite, rewrite(binding), rewrite(body))
       case Stmt.ImpureApp(id, callee, targs, vargs, bargs, body) =>
         Stmt.ImpureApp(rewrite(id), rewrite(callee), targs map rewrite, vargs map rewrite, bargs map rewrite, rewrite(body))
       case Stmt.Return(exprs) =>
@@ -1092,14 +1105,21 @@ object substitutions {
         substitute(body)(using Substitution(tSubst, cSubst, vSubst, bSubst))
     }
 
+  def substituteCaptures(expression: Expr, captures: DB[Captures]): Expr =
+    substitute(expression)(using Substitution(DB.empty, captures, DB.empty, DB.empty))
+
+  /** The value of `let x[cparams] = binding` for a use of `x` with type [[tpe]]. */
+  def instantiate(cparams: List[Id], binding: Expr, tpe: ValueType): Expr =
+    if cparams.isEmpty then binding else substituteCaptures(binding, Type.choose(cparams, binding.tpe, tpe))
+
   def substitute(statement: Stmt)(using subst: Substitution): Stmt =
     statement match {
       case Def(id, block, body) =>
         Def(id, substitute(block)(using subst `shadowBlocks` List(id)),
           substitute(body)(using subst `shadowBlocks` List(id)))
 
-      case Let(id, binding, body) =>
-        Let(id, substitute(binding),
+      case Let(id, cparams, binding, body) =>
+        Let(id, cparams, substitute(binding),
           substitute(body)(using subst `shadowValues` List(id)))
 
       case ImpureApp(id, callee, targs, vargs, bargs, body) =>
@@ -1246,8 +1266,8 @@ object substitutions {
       case Binding.Val(ids, binding) =>
         Binding.Val(ids, substitute(binding))
 
-      case Binding.Let(id, binding) =>
-        Binding.Let(id, substitute(binding))
+      case Binding.Let(id, cparams, binding) =>
+        Binding.Let(id, cparams, substitute(binding))
 
       case Binding.ImpureApp(id, callee, targs, vargs, bargs) =>
         substitute(callee) match {
@@ -1282,7 +1302,7 @@ object sizes {
 
   inline def size(stmt: Stmt): Int = stmt match {
     case Stmt.Def(id, block, body) => block.size + body.size + 1
-    case Stmt.Let(id, binding, body) => binding.size + body.size + 1
+    case Stmt.Let(id, cparams, binding, body) => binding.size + body.size + 1
     case Stmt.ImpureApp(id, callee, targs, vargs, bargs, body) => all(vargs, _.size) + all(bargs, _.size) + body.size + 1
     case Stmt.Return(exprs) => all(exprs, _.size) + 1
     case Stmt.Val(ids, binding, body) => binding.size + body.size + 1
@@ -1389,7 +1409,7 @@ object freeVariables {
       body.free.withoutBlock(id, block.tpe, block.capt) ++
         block.free.withoutBlock(id, block.tpe, block.capt)
 
-    case Stmt.Let(id, binding, body) =>
+    case Stmt.Let(id, cparams, binding, body) =>
       body.free.withoutValue(id, binding.tpe) ++ binding.free
 
     case s @ Stmt.ImpureApp(id, callee, targs, vargs, bargs, body) =>
@@ -1494,80 +1514,121 @@ object freeVariables {
 /**
  * Checks that every name is bound, and that it is used with the type of its binder.
  *
- * Like in the rest of the type checker, captures are ignored.
+ * If [[captures]] is set, it also checks that blocks are used with what they capture, and
+ * that the types and captures of binders only mention captures that are in scope.
  */
-object checkNames extends Tree.Query[checkNames.Scope, Unit] {
-
-  case class Scope(values: Map[Id, ValueType], blocks: Map[Id, BlockType]) {
-    def value(id: Id, tpe: ValueType): Scope = copy(values = values.updated(id, tpe))
-    def block(id: Id, tpe: BlockType): Scope = copy(blocks = blocks.updated(id, tpe))
-    def params(vparams: List[ValueParam], bparams: List[BlockParam]): Scope =
-      Scope(values ++ vparams.map(p => p.id -> p.tpe), blocks ++ bparams.map(p => p.id -> p.tpe))
-  }
+class checkNames(captures: Boolean) extends Tree.Query[checkNames.Scope, Unit] {
+  import checkNames.{ Scope, Value }
 
   def empty = ()
   def combine = (_, _) => ()
 
   def apply(m: ModuleDecl): Unit = {
-    val values = m.definitions.collect { case Toplevel.Val(id, binding) => id -> Type.single(binding.tpe) }
-    val blocks = m.definitions.collect { case Toplevel.Def(id, block) => id -> block.tpe }
+    val values = m.definitions.collect { case Toplevel.Val(id, binding) => ValueParam(id, Type.single(binding.tpe)) }
+    val blocks = m.definitions.collect { case Toplevel.Def(id, block) => BlockParam(id, block.tpe, block.capt) }
     val externs = m.externs.collect {
-      case Extern.Def(id, _, tparams, cparams, vparams, bparams, ret, _, _) =>
-        id -> BlockType.Function(tparams, cparams, vparams.map(_.tpe), bparams.map(_.tpe), List(ret))
+      case Extern.Def(id, _, tparams, cparams, vparams, bparams, ret, capt, _) =>
+        BlockParam(id, BlockType.Function(tparams, cparams, vparams.map(_.tpe), bparams.map(_.tpe), List(ret)), capt)
     }
-    given toplevel: Scope = Scope(values.toMap, (blocks ++ externs).toMap)
+    given toplevel: Scope = params(Nil, values, blocks ++ externs)(using Scope(Map.empty, Map.empty, Set.empty))
     m.definitions.foreach(query)
     m.externs.foreach {
-      case d: Extern.Def => query(d.body)(using toplevel.params(d.vparams, d.bparams))
+      case d: Extern.Def => query(d.body)(using params(d.cparams, d.vparams, d.bparams))
       case _ => ()
     }
   }
 
-  private def used(id: Id, tpe: ValueType)(using scope: Scope): Unit =
-    val bound = scope.values.get(id)
-    if !bound.exists(Type.equals(_, tpe)) then mismatch(id, tpe, bound)
+  // Binders
+  // -------
+  private def params(cparams: List[Id], vparams: List[ValueParam], bparams: List[BlockParam])(using scope: Scope): Scope = {
+    val inner = scope.copy(captures = scope.captures ++ cparams)
+    vparams.foreach { p => scoped(p.id, p.tpe, Set.empty)(using inner) }
+    bparams.foreach { p => scoped(p.id, p.tpe, p.capt)(using inner) }
+    inner.copy(
+      values = inner.values ++ vparams.map(p => p.id -> Value(Nil, p.tpe)),
+      blocks = inner.blocks ++ bparams.map(p => p.id -> p))
+  }
+  private def value(id: Id, tpe: ValueType)(using Scope): Scope = params(Nil, List(ValueParam(id, tpe)), Nil)
+  private def block(id: Id, tpe: BlockType, capt: Captures)(using Scope): Scope = params(Nil, Nil, List(BlockParam(id, tpe, capt)))
 
-  private def used(id: Id, tpe: BlockType)(using scope: Scope): Unit =
-    val bound = scope.blocks.get(id)
-    if !bound.exists(Type.equals(_, tpe)) then mismatch(id, tpe, bound)
+  private def unbound(capt: Captures)(using scope: Scope): Captures =
+    if captures then capt.filterNot { c => c.isInstanceOf[symbols.Resource] || scope.captures(c) } else Set.empty
+
+  private def scoped(id: Id, tpe: Type, capt: Captures)(using Scope): Unit = {
+    val free = unbound(Type.freeCaptures(tpe) ++ capt)
+    if free.nonEmpty then error(s"${util.show(id)} is bound with type ${util.show(tpe)} at ${Type.showCaptures(capt)}, but ${Type.showCaptures(free)} is not in scope")
+  }
+
+  // Uses
+  // ----
+  private def used(id: Id, tpe: ValueType)(using scope: Scope): Unit =
+    scope.values.get(id) match {
+      case Some(value) if Type.equals(value.tpe, tpe) =>
+        if captures && !instance(value, tpe) then error(s"${util.show(id)} is used with type ${util.show(tpe)}, but is bound with type ${util.show(value.tpe)}")
+      case bound => mismatch(id, tpe, bound.map(_.tpe))
+    }
+
+  private def used(id: Id, tpe: BlockType, capt: Captures)(using scope: Scope): Unit =
+    scope.blocks.get(id) match {
+      case Some(bound) if Type.equals(bound.tpe, tpe) =>
+        Type.checkCaptures(Type.SameCaptures(bound.tpe, tpe), captures)
+        if captures && !bound.capt.subsetOf(capt) then error(s"${util.show(id)} captures ${Type.showCaptures(bound.capt)}, but is used with ${Type.showCaptures(capt)}")
+      case bound => mismatch(id, tpe, bound.map(_.tpe))
+    }
+
+  /** Is there a choice for the captures bound by a `let` that makes the type of the value the same as [[tpe]]? */
+  private def instance(value: Value, tpe: ValueType)(using Scope): Boolean = {
+    val chosen = Type.substitute(value.tpe, DB.empty, Type.choose(value.cparams, value.tpe, tpe))
+    unbound(Type.freeCaptures(tpe)).isEmpty && Type.captures(chosen, tpe).forall(Type.equals(_, _))
+  }
 
   private def mismatch(id: Id, used: Type, bound: Option[Type]) =
     val binder = bound.fold("is not bound") { tpe => s"is bound with type ${util.show(tpe)}" }
-    throw TypeError(s"${util.show(id)} is used with type ${util.show(used)}, but ${binder}", Nil)
+    error(s"${util.show(id)} is used with type ${util.show(used)}, but ${binder}")
+
+  private def error(msg: String) = throw TypeError(msg, Nil)
 
   override def pure(using Scope) = {
     case Expr.ValueVar(id, tpe) => used(id, tpe)
   }
 
-  override def block(using scope: Scope) = {
-    case Block.BlockVar(id, tpe, _) => used(id, tpe)
-    case Block.BlockLit(_, _, vparams, bparams, body) => query(body)(using scope.params(vparams, bparams))
+  override def block(using Scope) = {
+    case Block.BlockVar(id, tpe, capt) => used(id, tpe, capt)
+    case Block.BlockLit(_, cparams, vparams, bparams, body) => query(body)(using params(cparams, vparams, bparams))
   }
 
-  override def operation(using scope: Scope) = {
-    case Operation(_, _, _, vparams, bparams, body) => query(body)(using scope.params(vparams, bparams))
+  override def operation(using Scope) = {
+    case Operation(_, _, cparams, vparams, bparams, body) => query(body)(using params(cparams, vparams, bparams))
   }
 
   override def stmt(using scope: Scope) = {
     case Stmt.Def(id, block, body) =>
-      given Scope = scope.block(id, block.tpe)
+      given Scope = this.block(id, block.tpe, block.capt)
       query(block); query(body)
-    case Stmt.Let(id, binding, body) =>
-      query(binding); query(body)(using scope.value(id, binding.tpe))
+    case Stmt.Let(id, cparams, binding, body) =>
+      val inner = scope.copy(captures = scope.captures ++ cparams)
+      scoped(id, binding.tpe, Set.empty)(using inner); query(binding)(using inner)
+      query(body)(using scope.copy(values = scope.values.updated(id, Value(cparams, binding.tpe))))
     case s @ Stmt.ImpureApp(id, callee, _, vargs, bargs, body) =>
       query(callee); vargs.foreach(query); bargs.foreach(query)
-      query(body)(using scope.value(id, Type.bindingType(s)))
+      query(body)(using value(id, Type.bindingType(s)))
     case Stmt.Val(ids, binding, body) =>
-      query(binding); query(body)(using scope.params(ids.zip(binding.tpe).map(ValueParam.apply), Nil))
-    case Stmt.Alloc(id, init, region, annotatedCapt, body) =>
-      query(init); used(region, Type.TRegion); query(body)(using scope.block(id, Type.TState(init.tpe)))
-    case Stmt.Var(ref, init, _, body) =>
-      query(init); query(body)(using scope.block(ref, Type.TState(init.tpe)))
-    case Stmt.Get(id, tpe, ref, _, body) =>
-      used(ref, Type.TState(tpe)); query(body)(using scope.value(id, tpe))
-    case Stmt.Put(ref, _, value, body) =>
-      used(ref, Type.TState(value.tpe)); query(value); query(body)
+      query(binding); query(body)(using params(Nil, ids.zip(binding.tpe).map(ValueParam.apply), Nil))
+    case Stmt.Alloc(id, init, region, capt, body) =>
+      query(init); used(region, Type.TRegion, capt); query(body)(using this.block(id, Type.TState(init.tpe), capt))
+    case Stmt.Var(ref, init, capture, body) =>
+      // The type of the initial value can mention the capture, but not the variable.
+      given Scope = params(List(capture), Nil, Nil)
+      query(init); query(body)(using this.block(ref, Type.TState(init.tpe), Set(capture)))
+    case Stmt.Get(id, tpe, ref, capt, body) =>
+      used(ref, Type.TState(tpe), capt); query(body)(using value(id, tpe))
+    case Stmt.Put(ref, capt, value, body) =>
+      used(ref, Type.TState(value.tpe), capt); query(value); query(body)
     case Stmt.Shift(prompt, k, body) =>
-      query(prompt); query(body)(using scope.block(k.id, k.tpe))
+      query(prompt); query(body)(using params(Nil, Nil, List(k)))
   }
+}
+object checkNames {
+  case class Value(cparams: List[Id], tpe: ValueType)
+  case class Scope(values: Map[Id, Value], blocks: Map[Id, BlockParam], captures: Set[Id])
 }

@@ -76,7 +76,7 @@ object Transformer {
       LetDef(id, transform(block), transform(body, ks, k))
 
     // dealiasing
-    case core.Stmt.Let(id, core.Expr.ValueVar(x, _), body) =>
+    case core.Stmt.Let(id, _, core.Expr.ValueVar(x, _), body) =>
       binding(id, C.lookupValue(x)) { transform(body, ks, k) }
 
     case core.Stmt.ImpureApp(id, b, targs, vargs, bargs, body) =>
@@ -87,7 +87,7 @@ object Transformer {
         case _ => sys error "Should not happen"
       }
 
-    case core.Stmt.Let(id, pure: core.Expr, body) =>
+    case core.Stmt.Let(id, _, pure: core.Expr, body) =>
       LetExpr(id, transform(pure), transform(body, ks, k))
 
     case core.Stmt.Return(values) =>

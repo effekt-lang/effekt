@@ -121,7 +121,7 @@ object Show extends Phase[CoreTransformed, CoreTransformed] {
 
   def transform(stmt: Stmt)(using ctx: ShowContext)(using Context, DeclarationContext): Stmt =
     stmt match {
-      case Let(id, PureApp(BlockVar(bid, bannotatedTpe, bannotatedCapt), targs, vargs), body) if bid.name.name == FUNCTION_NAME =>
+      case Let(id, _, PureApp(BlockVar(bid, bannotatedTpe, bannotatedCapt), targs, vargs), body) if bid.name.name == FUNCTION_NAME =>
         val targ = targs match {
           case targ :: Nil => targ
           case _ => Context.abort(pretty"Expected targs for '${FUNCTION_NAME}' to have exactly one argument")
@@ -132,10 +132,10 @@ object Show extends Phase[CoreTransformed, CoreTransformed] {
         ctx.withBindings {
           Stmt.Val(List(id), Stmt.App(getShowBlockVar(targ), List.empty, vargs_, List.empty), transform(body))
         }
-      case Let(id, binding, body) =>
+      case Let(id, cparams, binding, body) =>
         val binding_ = transform(binding)
         ctx.withBindings {
-          Let(id, binding_, transform(body))
+          Let(id, cparams, binding_, transform(body))
         }
       case Return(exprs) =>
         val exprs_ = exprs map transform

@@ -189,7 +189,10 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
 
       case v @ source.VarDef(id, _, binding, doc, span) =>
         val sym = v.symbol
-        Context.emit(Binding.Var(sym, Context.bind(transform(binding)), sym.capture))
+        // the type of the initial value can mention the capture of the variable
+        val (init, bindings) = Context.withBindings { Context.bind(transform(binding)) }
+        Bind(init, bindings).outOf(List(sym.capture)).bindings.foreach(Context.emit)
+        Context.emit(Binding.Var(sym, init, sym.capture))
         transform(rest)
 
       case d: source.Def.Extern => Context.panic("Only allowed on the toplevel")
@@ -978,7 +981,7 @@ trait TransformerOps extends ContextOps { Context: Context =>
       // create a fresh symbol and assign the type
       val x = TmpValue("r")
 
-      val binding = Binding.Let(x, e)
+      val binding = Binding.Let(x, Nil, e)
       bindings += binding
 
       ValueVar(x, e.tpe)

@@ -137,6 +137,23 @@ class RenamerTests extends CoreTests {
     assertEquals(use, binding)
   }
 
+  test("the initial value of a var can mention its capture"){
+    val input = parse(
+      """module main
+        |
+        |def foo = { () =>
+        |  var x @ state = box {state} { () => return 4 } ;
+        |  return 5
+        |}
+        |""".stripMargin)
+
+    Renamer().rewrite(input).definitions match {
+      case List(Toplevel.Def(_, Block.BlockLit(_, _, _, _, Stmt.Var(_, Expr.Box(_, capt), capture, _)))) =>
+        assertEquals(capt, Set(capture))
+      case other => fail(s"Expected a variable, but got ${other}")
+    }
+  }
+
   test("function (value) parameters"){
     val code =
       """module main

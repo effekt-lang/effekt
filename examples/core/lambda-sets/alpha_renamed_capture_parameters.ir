@@ -13,9 +13,9 @@ def run(){program @ c: (){reader: Reader} => Int} = {
   }
 }
 
-def forward(){program @ d: (){input: Reader} => Int} = {
+def forward(){action @ d: (){input: Reader} => Int} = {
   (run: (){program: (){reader: Reader} => Int} => Int @ {})(){
-    (program: (){input: Reader} => Int @ {d})
+    (action: (){input: Reader} => Int @ {d})
   }
 }
 
@@ -48,9 +48,9 @@ def run(){program @ c: (){reader: Reader} => Int} = {
   }
 }
 
-def forward(){program @ d: (){input: Reader} => Int} = {
+def forward(){action @ d: (){input: Reader} => Int} = {
   (run: (){program: (){reader: Reader} => Int} => Int @ {})(){
-    (program: (){input: Reader} => Int @ {d})
+    (action: (){input: Reader} => Int @ {d})
   }
 }
 

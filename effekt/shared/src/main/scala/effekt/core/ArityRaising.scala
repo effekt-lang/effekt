@@ -78,9 +78,10 @@ object ArityRaising extends Phase[CoreTransformed, CoreTransformed] {
 
   private case class CallSite(f: Extern.Def, targs: List[ValueType], control: Boolean)
 
-  private case class Env(values: Map[Id, List[Expr]], refs: Map[Id, List[Id]]) {
+  /** The components of values and references. */
+  private case class Env(values: Map[Id, List[Id]], refs: Map[Id, List[Id]]) {
     def bind(id: Id, params: List[ValueParam]): Env =
-      copy(values = values + (id -> params.map(p => ValueVar(p.id, p.tpe))))
+      copy(values = values + (id -> params.map(_.id)))
     def bind(ids: List[Id], params: List[List[ValueParam]]): Env =
       ids.zip(params).foldLeft(this) { case (env, (id, ps)) => env.bind(id, ps) }
     def bindRef(id: Id, refs: List[Id]): Env = copy(refs = this.refs + (id -> refs))
@@ -271,16 +272,17 @@ object ArityRaising extends Phase[CoreTransformed, CoreTransformed] {
           List(Binding.Val(results.map(_.id), Match(e, results.map(_.tpe), List(records(id).id -> clause), None))))
       } else Bind.pure(List(e))
 
-    def lets(params: List[ValueParam], es: List[Expr], body: Stmt): Stmt = {
+    def lets(params: List[ValueParam], cparams: List[Id], es: List[Expr], body: Stmt): Stmt = {
       util.assert(params.size == es.size, "Wrong number of components")
-      params.zip(es).foldRight(body) { case ((p, e), rest) => Let(p.id, e, rest) }
+      Bind((), params.zip(es).map { case (p, e) => Binding.Let(p.id, Nil, e) }).outOf(cparams).run { _ => body }
     }
 
     // Terms
     // -----
     def expr(e: Expr)(using env: Env): Bind[List[Expr]] = e match {
       case ValueVar(id, tpe) => env.values.get(id) match {
-        case Some(es) => Bind.pure(es)
+        // the captures in the type of a use can be different from the ones of the binder
+        case Some(ids) => Bind.pure(ids.zip(repr(tpe)).map(ValueVar.apply))
         // toplevel values keep the original representation
         case None => open(e, tpe)
       }
@@ -343,14 +345,14 @@ object ArityRaising extends Phase[CoreTransformed, CoreTransformed] {
       case Stmt.Def(id, BlockVar(ref, _, _), body) if env.refs.contains(ref) => stmt(body)(using env.bindRef(id, env.refs(ref)))
       case Stmt.Def(id, b, body) => Stmt.Def(id, block(b), stmt(body))
 
-      case Stmt.Let(id, e, body) => expr(e).run { es =>
+      case Stmt.Let(id, cparams, e, body) => expr(e).outOf(cparams).run { es =>
         val params = binders(id, e.tpe)
-        lets(params, es, stmt(body)(using env.bind(id, params)))
+        lets(params, cparams, es, stmt(body)(using env.bind(id, params)))
       }
 
       case s @ Stmt.ImpureApp(id, callee, targs, vargs, bargs, body) => impureCall(callee, targs, vargs, bargs).run { es =>
         val params = binders(id, Type.bindingType(s))
-        lets(params, es, stmt(body)(using env.bind(id, params)))
+        lets(params, Nil, es, stmt(body)(using env.bind(id, params)))
       }
 
       case Stmt.Return(es) => exprs(es).run(Return(_))
@@ -382,7 +384,7 @@ object ArityRaising extends Phase[CoreTransformed, CoreTransformed] {
         clauses match {
           case List((_, BlockLit(_, _, vparams, _, body))) =>
             val params = vparams.map(p => binders(p.id, p.tpe))
-            lets(params.flatten, cs, stmt(body)(using env.bind(vparams.map(_.id), params)))
+            lets(params.flatten, Nil, cs, stmt(body)(using env.bind(vparams.map(_.id), params)))
           case _ => default match {
             case Some(d) => stmt(d)
             // an absurd match (no clauses, no default) keeps its scrutinee
@@ -402,7 +404,7 @@ object ArityRaising extends Phase[CoreTransformed, CoreTransformed] {
         refs.zip(es).foldRight(stmt(body)(using env.bindRef(id, refs))) { case ((r, e), rest) => Stmt.Alloc(r, e, region, capt, rest) }
       }
 
-      case Stmt.Var(ref, init, capture, body) => expr(init).run { es =>
+      case Stmt.Var(ref, init, capture, body) => expr(init).outOf(List(capture)).run { es =>
         val refs = references(ref, es.size)
         val capts = captures(capture, es.size)
         refs.zip(es).zip(capts).foldRight(stmt(body)(using env.bindRef(ref, refs))) { case (((r, e), c), rest) => Stmt.Var(r, e, c, rest) }
@@ -482,7 +484,7 @@ object ArityRaising extends Phase[CoreTransformed, CoreTransformed] {
     // Toplevel values with a single component are translated; others keep the original representation.
     val toplevel: Env = Env(m.definitions.collect {
       case Toplevel.Val(id, binding) if repr(Type.single(binding.tpe)).size == 1 =>
-        id -> List(ValueVar(id, repr(Type.single(binding.tpe)).head))
+        id -> List(id)
     }.toMap, Map.empty)
 
     def definition(d: Toplevel): Toplevel = d match {

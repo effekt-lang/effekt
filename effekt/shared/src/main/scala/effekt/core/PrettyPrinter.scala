@@ -240,8 +240,9 @@ class PrettyPrinter(printDetails: Boolean, printInternalIds: Boolean = true) ext
       "def" <+> toDoc(id) <+> "=" <+> toDoc(block) <> line <>
         toDocStmts(rest)
 
-    case Let(id, binding, rest) =>
-      "let" <+> toDoc(id) <+> "=" <+> toDoc(binding) <> line <>
+    case Let(id, cparams, binding, rest) =>
+      val captures = if cparams.isEmpty then emptyDoc else brackets(hsep(cparams.map(toDoc), comma))
+      "let" <+> toDoc(id) <> captures <+> "=" <+> toDoc(binding) <> line <>
         toDocStmts(rest)
 
     case ImpureApp(id, callee, targs, vargs, bargs, rest) =>

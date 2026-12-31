@@ -92,9 +92,9 @@ class TestRenamer(names: Names = Names(Map.empty), prefix: String = "$", preserv
       // can be recursive
       withBinding(id) { core.Def(rewrite(id), rewrite(block), rewrite(body)) }
 
-    case core.Let(id, binding, body) =>
-      val resolvedBinding = rewrite(binding)
-      withBinding(id) { core.Let(rewrite(id), resolvedBinding, rewrite(body)) }
+    case core.Let(id, cparams, binding, body) =>
+      val (resolvedCparams, resolvedBinding) = withBindings(cparams) { (cparams map rewrite, rewrite(binding)) }
+      withBinding(id) { core.Let(rewrite(id), resolvedCparams, resolvedBinding, rewrite(body)) }
 
     case core.ImpureApp(id, callee, targs, vargs, bargs, body) =>
       val resolvedCallee = rewrite(callee)
@@ -114,9 +114,11 @@ class TestRenamer(names: Names = Names(Map.empty), prefix: String = "$", preserv
       withBinding(id) { core.Alloc(rewrite(id), resolvedInit, resolvedReg, resolvedCapt, rewrite(body)) }
 
     case core.Var(ref, init, capt, body) =>
-      val resolvedInit = rewrite(init)
-      // binds the variable and its capture
-      withBindings(List(ref, capt)) { core.Var(rewrite(ref), resolvedInit, rewrite(capt), rewrite(body)) }
+      // the type of the initial value can mention the capture, but not the variable
+      withBinding(capt) {
+        val resolvedInit = rewrite(init)
+        withBinding(ref) { core.Var(rewrite(ref), resolvedInit, rewrite(capt), rewrite(body)) }
+      }
 
     case core.Get(id, tpe, ref, capt, body) =>
       val resolvedRef = rewrite(ref)

@@ -162,7 +162,7 @@ object StaticResumptions {
       case Stmt.Def(f, block: BlockLit, rest) if !clean(block.free) =>
         atPrompt(prompt, block.body, names + f) && atPrompt(prompt, rest, names + f)
       case Stmt.Def(f, block, rest) => clean(block.free) && here(rest)
-      case Stmt.Let(id, binding, rest) => clean(binding.free) && here(rest)
+      case Stmt.Let(id, cparams, binding, rest) => clean(binding.free) && here(rest)
       case Stmt.ImpureApp(id, callee, targs, vargs, bargs, rest) =>
         vargs.forall { arg => clean(arg.free) } && bargs.forall { arg => clean(arg.free) } && here(rest)
       case Stmt.Val(ids, binding, rest) => clean(binding.free) && here(rest)
@@ -355,8 +355,8 @@ object StaticResumptions {
 
     case Stmt.Val(ids, binding, body) =>
       Some(TailPositions(f => Stmt.Val(ids, binding, f(body)), binding.free))
-    case Stmt.Let(id, binding, body) =>
-      Some(TailPositions(f => Stmt.Let(id, binding, f(body)), binding.free))
+    case Stmt.Let(id, cparams, binding, body) =>
+      Some(TailPositions(f => Stmt.Let(id, cparams, binding, f(body)), binding.free))
     case Stmt.ImpureApp(id, callee, targs, vargs, bargs, body) =>
       val arguments = (vargs.map(_.free) ++ bargs.map(_.free)).foldLeft(callee.free)(_ ++ _)
       Some(TailPositions(f => Stmt.ImpureApp(id, callee, targs, vargs, bargs, f(body)), arguments))

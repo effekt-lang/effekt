@@ -43,13 +43,15 @@ class DropBindings(canDrop: Expr => Boolean) extends Phase[CoreTransformed, Core
   private case class DropContext(
     usage: Map[Id, Usage],
     usedInCalledBlock: Set[Id],
-    definitions: Map[Id, Expr]
+    definitions: Map[Id, (List[Id], Expr)]
   ) {
-    def updated(id: Id, p: Expr): DropContext = this.copy(definitions = definitions.updated(id, p))
+    def updated(id: Id, cparams: List[Id], p: Expr): DropContext = this.copy(definitions = definitions.updated(id, (cparams, p)))
   }
 
   private def hasDefinition(id: Id)(using C: DropContext) = C.definitions.isDefinedAt(id)
-  private def definitionOf(id: Id)(using C: DropContext): Expr = C.definitions(id)
+  private def definitionOf(id: Id, tpe: ValueType)(using C: DropContext): Expr =
+    val (cparams, definition) = C.definitions(id)
+    substitutions.instantiate(cparams, definition, tpe)
   private def usedOnce(id: Id)(using C: DropContext) = C.usage.get(id).contains(Usage.Once)
   private def droppable(id: Id)(using C: DropContext) = usedOnce(id) && !C.usedInCalledBlock.contains(id)
   private def currentContext(using C: DropContext): C.type = C
@@ -57,14 +59,14 @@ class DropBindings(canDrop: Expr => Boolean) extends Phase[CoreTransformed, Core
   private object dropping extends Tree.RewriteWithContext[DropContext] {
 
     override def rewrite(expr: Expr)(using DropContext): Expr = expr match {
-      case Expr.ValueVar(id, tpe) if usedOnce(id) && hasDefinition(id) => definitionOf(id)
+      case Expr.ValueVar(id, tpe) if usedOnce(id) && hasDefinition(id) => definitionOf(id, tpe)
       case other => super.rewrite(other)
     }
 
     override def rewrite(stmt: Stmt)(using C: DropContext): Stmt = stmt match {
-      case Stmt.Let(id, p: Expr, body) if droppable(id) && canDrop(p) =>
+      case Stmt.Let(id, cparams, p, body) if droppable(id) && canDrop(p) =>
         val transformed = rewrite(p)
-        rewrite(body)(using C.updated(id, transformed))
+        rewrite(body)(using C.updated(id, cparams, transformed))
       case other => super.rewrite(other)
     }
   }
@@ -78,7 +80,7 @@ class DropBindings(canDrop: Expr => Boolean) extends Phase[CoreTransformed, Core
       case Expr.ValueVar(id, _) if !lets.contains(id) => Set(id)
     }
     override def stmt(using lets: Set[Id]) = {
-      case Stmt.Let(id, binding, body) => query(binding) ++ query(body)(using lets + id)
+      case Stmt.Let(id, cparams, binding, body) => query(binding) ++ query(body)(using lets + id)
       // run in place
       case Stmt.Reset(b) => query(b.body)
       case Stmt.Region(b) => query(b.body)

@@ -140,7 +140,7 @@ class TransformerTests extends CoreTests {
 
     core.definitions match {
       case List(Toplevel.Def(_, counter @ BlockLit(_, _, _, _, Region(BlockLit(_, _, _, List(r),
-        Let(_, _, Alloc(_, _, region, capt, _))))))) =>
+        Let(_, _, _, Alloc(_, _, region, capt, _))))))) =>
         assertEquals(region, r.id)
         assertEquals(capt, r.capt)
         assertEquals(counter.capt, Set.empty)

@@ -53,7 +53,7 @@ object ReferencesToParameters extends Tree.Rewrite {
     def escaping(s: Stmt): Boolean = s match {
       case Stmt.Def(id, lit: BlockLit, rest) if uses.contains(id) => escaping(lit.body) || escaping(rest)
       case Stmt.Def(id, block, rest) => mentioned(block.free) || escaping(rest)
-      case Stmt.Let(id, binding, rest) => mentioned(binding.free) || escaping(rest)
+      case Stmt.Let(id, cparams, binding, rest) => mentioned(binding.free) || escaping(rest)
       case Stmt.ImpureApp(id, callee, targs, vargs, bargs, rest) =>
         mentioned(callee.free) || vargs.exists(v => mentioned(v.free)) || bargs.exists(b => mentioned(b.free)) || escaping(rest)
       case Stmt.Return(exprs) => exprs.exists(e => mentioned(e.free))
@@ -87,7 +87,7 @@ object ReferencesToParameters extends Tree.Rewrite {
     val stateType = init.tpe
     val initial = Id(ref)
     val transformation = Transformation(ref, stateType, uses)
-    val transformed = Stmt.Let(initial, init,
+    val transformed = Stmt.Let(initial, Nil, init,
       transformation.dropState(transformation.go(body, ValueVar(initial, stateType)), body.tpe))
     RemoveCapture(capture).rewrite(transformed)
   }
@@ -163,7 +163,7 @@ object ReferencesToParameters extends Tree.Rewrite {
         val lit = BlockLit(tparams, cparams, vparams :+ param, bparams, go(body, ValueVar(param.id, stateType)))
         Stmt.Def(id, lit, go(rest, current))
       case Stmt.Def(id, block, rest) => Stmt.Def(id, block, go(rest, current))
-      case Stmt.Let(id, binding, rest) => Stmt.Let(id, binding, go(rest, current))
+      case Stmt.Let(id, cparams, binding, rest) => Stmt.Let(id, cparams, binding, go(rest, current))
       case Stmt.ImpureApp(id, callee, targs, vargs, bargs, rest) =>
         Stmt.ImpureApp(id, callee, targs, vargs, bargs, go(rest, current))
       case Stmt.Return(exprs) => Stmt.Return(exprs :+ current)
@@ -180,11 +180,11 @@ object ReferencesToParameters extends Tree.Rewrite {
           default.map(go(_, current)))
       case Stmt.Var(other, init, capture, rest) => Stmt.Var(other, init, capture, go(rest, current))
       case Stmt.Alloc(id, init, region, capt, rest) => Stmt.Alloc(id, init, region, capt, go(rest, current))
-      case Stmt.Get(id, tpe, other, capt, rest) if other == ref => Stmt.Let(id, current, go(rest, current))
+      case Stmt.Get(id, tpe, other, capt, rest) if other == ref => Stmt.Let(id, Nil, current, go(rest, current))
       case Stmt.Get(id, tpe, other, capt, rest) => Stmt.Get(id, tpe, other, capt, go(rest, current))
       case Stmt.Put(other, capt, value, rest) if other == ref =>
         val next = Id(ref)
-        Stmt.Let(next, value, go(rest, ValueVar(next, stateType)))
+        Stmt.Let(next, Nil, value, go(rest, ValueVar(next, stateType)))
       case Stmt.Put(other, capt, value, rest) => Stmt.Put(other, capt, value, go(rest, current))
       case Stmt.Hole(tpe, span) => Stmt.Hole(tpe :+ stateType, span)
       case Stmt.Reset(BlockLit(tparams, cparams, vparams, List(BlockParam(prompt, BlockType.Prompt(answer, below), capt)), body)) if uses.contains(prompt) =>

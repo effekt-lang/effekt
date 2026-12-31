@@ -1,0 +1,21 @@
+// The type of these variables mentions the variable.
+
+def boxes(c: Bool): Int = {
+  var get = box { if (c) { 1 } else { 2 } }
+  val first = get()
+  get = box { get = box { 0 }; 3 }
+  first + get() + get()
+}
+
+def constructors(): Int = {
+  var next = None()
+  next = Some(box { next = None(); 5 })
+  val f = next.getOrElse { box { 0 } }
+  if (next.isDefined) { f() } else { 0 }
+}
+
+def main() = {
+  println(boxes(true))
+  println(boxes(false))
+  println(constructors())
+}

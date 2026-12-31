@@ -59,7 +59,7 @@ def identify(m: ModuleDecl): ModuleDecl = {
         val k2 = Id("k")
         Stmt.Def(k2, continuation, identified(binding, BlockVar(k2, continuation.tpe, continuation.capt)))
       case Stmt.Def(id, block, rest) => Stmt.Def(id, rewrite(block), identified(rest, k))
-      case Stmt.Let(id, binding, rest) => Stmt.Let(id, rewrite(binding), identified(rest, k))
+      case Stmt.Let(id, cparams, binding, rest) => Stmt.Let(id, cparams, rewrite(binding), identified(rest, k))
       case Stmt.ImpureApp(id, callee, targs, vargs, bargs, rest) =>
         Stmt.ImpureApp(id, callee, targs, vargs.map(rewrite), bargs.map(rewrite), identified(rest, k))
       case Stmt.If(cond, thn, els) => Stmt.If(rewrite(cond), identified(thn, k), identified(els, k))
@@ -234,7 +234,7 @@ def contify(m: ModuleDecl, analysis: Map[Id, Set[Target]]): ModuleDecl = {
       case Stmt.Return(exprs) => Stmt.App(k, Nil, exprs, Nil)
       case Stmt.App(BlockVar(f, _, _), _, _, _) if continuation.get(f).exists(_.id == k.id) => s
       case Stmt.Def(id, block, rest) => Stmt.Def(id, block, go(rest, k))
-      case Stmt.Let(id, binding, rest) => Stmt.Let(id, binding, go(rest, k))
+      case Stmt.Let(id, cparams, binding, rest) => Stmt.Let(id, cparams, binding, go(rest, k))
       case Stmt.ImpureApp(id, callee, targs, vargs, bargs, rest) =>
         Stmt.ImpureApp(id, callee, targs, vargs, bargs, go(rest, k))
       case Stmt.Val(ids, binding, rest) => Stmt.Val(ids, binding, go(rest, k))
@@ -316,15 +316,15 @@ def inlineOnce(m: ModuleDecl, once: Set[Id]): ModuleDecl = {
         val block = inlined(f)
         val types = Substitution(DB.from(block.tparams zip targs), DB.from(block.cparams zip bargs.map(_.capt)), DB.empty, DB.empty)
         val withValues = (block.vparams zip vargs).foldRight(substitute(block.body)(using types)) {
-          case ((param, arg), rest) => Stmt.Let(param.id, arg, rest)
+          case ((param, arg), rest) => Stmt.Let(param.id, Nil, arg, rest)
         }
         (block.bparams zip bargs).foldRight(rewrite(withValues)) { case ((param, arg), rest) => Stmt.Def(param.id, rewrite(arg), rest) }
-      case Stmt.Let(id, binding, rest) =>
+      case Stmt.Let(id, cparams, binding, rest) =>
         rewrite(binding) match {
           case alias: ValueVar =>
             aliases(id) = alias
             rewrite(rest)
-          case other => Stmt.Let(id, other, rewrite(rest))
+          case other => Stmt.Let(id, cparams, other, rewrite(rest))
         }
       case other => super.rewrite(other)
     }

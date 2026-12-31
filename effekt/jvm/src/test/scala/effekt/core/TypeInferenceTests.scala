@@ -37,7 +37,7 @@ class TypeInferenceTests extends CoreTests {
 
   test("names are used with the type of their binder") {
     def thunk(result: ValueType) = BlockType.Function(Nil, Nil, Nil, Nil, List(result))
-    def check(block: Block) = checkNames(ModuleDecl("test", Nil, Nil, Nil, List(Toplevel.Def(Id("main"), block)), Nil))
+    def check(block: Block) = checkNames(captures = false)(ModuleDecl("test", Nil, Nil, Nil, List(Toplevel.Def(Id("main"), block)), Nil))
 
     // { (x: Int) => return x }
     def value(used: ValueType) =
@@ -129,6 +129,69 @@ class TypeInferenceTests extends CoreTests {
     assertEquals(typecheck(shift).capt, Set(pc, g))
     assertEquals(reset.capt, below + g)
     assertEquals(typecheck(reset).capt, below + g)
+  }
+
+  /** The program has a type, but it only checks if we ignore captures. */
+  def assertWrongCaptures(block: Block)(using munit.Location) = {
+    val program = ModuleDecl("test", Nil, Nil, Nil, List(Toplevel.Def(Id("main"), block)), Nil)
+    program.typecheck()
+    intercept[TypeError] { program.typecheck(captures = true) }
+  }
+  def assertChecks(block: Block) =
+    ModuleDecl("test", Nil, Nil, Nil, List(Toplevel.Def(Id("main"), block)), Nil).typecheck(captures = true)
+
+  test("shift and resume only use what is available") {
+    val p = Id("p")
+    val k = Id("k")
+    val thunk = BlockType.Function(Nil, Nil, Nil, Nil, List(TInt))
+
+    // { {f: () => Int, g: () => Int} =>
+    //   reset { {p: Prompt[Int @ below]} =>
+    //     shift(p) { {k: Resume[Int @ used, Int @ below]} => val x = f(); resume(k) { g() } }
+    //   }
+    // }
+    def program(used: Captures, below: Captures) = {
+      def call(f: Id): Stmt = Stmt.App(Block.BlockVar(f, thunk, Set(f)), Nil, Nil, Nil)
+      val prompt = BlockType.Prompt(List(TInt), below)
+      val resumption = BlockType.Resume(List(TInt), used, List(TInt), below)
+      val shift = Stmt.Shift(Block.BlockVar(p, prompt, Set(p)), BlockParam(k, resumption, below),
+        Stmt.Val(List(x), call(f), Stmt.Resume(Block.BlockVar(k, resumption, below), call(g))))
+      val reset = Stmt.Reset(Block.BlockLit(Nil, List(p), Nil, List(BlockParam(p, prompt, Set(p))), shift))
+      Block.BlockLit(Nil, List(f, g), Nil, List(BlockParam(f, thunk, Set(f)), BlockParam(g, thunk, Set(g))), reset)
+    }
+    assertChecks(program(used = Set(p, g), below = Set(f, g)))
+    assertWrongCaptures(program(used = Set(p), below = Set(f, g)))
+    assertWrongCaptures(program(used = Set(p, g), below = Set(g)))
+    // the captures of the prompt are not in scope outside of `reset`
+    assertWrongCaptures(program(used = Set(p, g), below = Set(f, g, p)))
+  }
+
+  test("each use of a let chooses its captures") {
+    val a = Id("a")
+    val b = Id("b")
+    val c = Id("c")
+    val old = Id("old")
+    val thunk = BlockType.Function(Nil, Nil, Nil, Nil, List(TInt))
+    def boxed(capt: Captures) = ValueType.Boxed(thunk, capt)
+    def use(capt: Captures) = Expr.ValueVar(x, boxed(capt))
+    val take = BlockType.Function(Nil, Nil, List(boxed(Set(a)), boxed(Set(b))), Nil, List(TInt))
+
+    // { {a, b, f: (() => Int at {a}, () => Int at {b}) => Int} =>
+    //   let x[cparams] = box {annotated} { () => return 42 }
+    //   f(x, x)
+    // }
+    def program(cparams: List[Id], annotated: Captures) =
+      Block.BlockLit(Nil, List(a, b, f), Nil, List(BlockParam(a, thunk, Set(a)), BlockParam(b, thunk, Set(b)), BlockParam(f, take, Set(f))),
+        Stmt.Let(x, cparams, Expr.Box(Block.BlockLit(Nil, Nil, Nil, Nil, Stmt.Return(List(Literal(42, TInt)))), annotated),
+          Stmt.App(Block.BlockVar(f, take, Set(f)), Nil, List(use(Set(a)), use(Set(b))), Nil)))
+
+    assertChecks(program(List(c), Set(c)))
+    assertWrongCaptures(program(Nil, Set(a)))
+    assertWrongCaptures(program(Nil, Set(a, b)))
+    assertWrongCaptures(program(List(c), Set(a, c)))
+    // every other capture has to be in scope
+    assertWrongCaptures(program(Nil, Set(old)))
+    assertWrongCaptures(program(List(c), Set(c, old)))
   }
 
   test("captures of region allocations") {

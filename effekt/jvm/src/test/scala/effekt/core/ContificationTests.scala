@@ -9,7 +9,7 @@ class ContificationTests extends CoreTests {
 
   private def checked(transform: ModuleDecl => ModuleDecl)(input: ModuleDecl): ModuleDecl = {
     val result = transform(input)
-    result.typecheck()
+    result.typecheck(captures = true)
     result
   }
 

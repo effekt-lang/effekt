@@ -314,7 +314,7 @@ trait Compiler[Executable] {
 
       val aggregated = core.ModuleDecl(main.path, Nil, declarations, externs, definitions, exports)
 
-      debug { aggregated.typecheck() }
+      debug { aggregated.typecheck(captures = true) }
 
       // TODO in the future check for duplicate exports
       CoreTransformed(src, tree, mod, aggregated)

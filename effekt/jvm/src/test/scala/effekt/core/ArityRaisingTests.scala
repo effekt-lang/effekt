@@ -6,7 +6,7 @@ class ArityRaisingTests extends CoreTests {
 
   private def raise(input: ModuleDecl): ModuleDecl = {
     val result = ArityRaising.transform(input)
-    result.typecheck()
+    result.typecheck(captures = true)
     result
   }
 

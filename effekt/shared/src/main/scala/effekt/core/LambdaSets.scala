@@ -180,6 +180,7 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
     private[LambdaSets] val escapes: List[Entry],
     private[LambdaSets] val functions: Map[Id, FunctionDefinition],
     private[LambdaSets] val implementations: Map[Id, ImplementationDefinition],
+    private[LambdaSets] val parameters: Map[Id, Capture],
     private[LambdaSets] val anonymous: IdentityHashMap[Block, BlockCase],
     private[LambdaSets] val boxFlows: List[BoxFlow],
     private[LambdaSets] val boxes: IdentityHashMap[Expr.Box, Entry],
@@ -1161,19 +1162,12 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
           val current = graph(set).cases.foldLeft(Set.empty[Capture]) {
             case (summary, LambdaCase(block, captures)) =>
               val latent = block match {
-                case BlockCase.Function(id) =>
-                  val owner = Callable.Function(id)
-                  val info = constraints.callables(owner)
-                  val substitution = DB.from(info.captureIds zip captures.map(result))
-                  Type.substitute(originalCapture(owner), substitution)
-                case BlockCase.Implementation(id) =>
-                  val info = constraints.implementations(id)
-                  val substitution = DB.from(info.captureIds zip captures.map(result))
-                  Type.substitute(info.implementation.capt, substitution)
+                case BlockCase.Function(id) => originalCapture(Callable.Function(id))
+                case BlockCase.Implementation(id) => constraints.implementations(id).implementation.capt
                 case BlockCase.Open =>
                   Context.abort(pretty"Cannot summarize captures of an open lambda set")
               }
-              summary ++ latent
+              summary ++ Type.substitute(latent, capturesOf(captureIds(block) zip captures, result))
           }
           if current != result(set) then {
             result(set) = current
@@ -1188,18 +1182,44 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
       captureSummaries.getOrElse(set,
         Context.abort(pretty"Cannot summarize captures of an open lambda set"))
 
+    private def captureIds(block: BlockCase): Vector[Id] = block match {
+      case BlockCase.Function(id) => constraints.callables(Callable.Function(id)).captureIds
+      case BlockCase.Implementation(id) => constraints.implementations(id).captureIds
+      case BlockCase.Open => Vector.empty
+    }
+
+    /** What captures stand for, once the sets of the given blocks are selected.
+      *
+      * The capture of a parameter stands for the captures of its set. A definition does not have a capture of its own,
+      * it captures what the blocks capture that are free in it.
+      */
+    private def capturesOf(blocks: Iterable[(Id, LambdaSetId)], summary: LambdaSetId => Captures): DB[Captures] = {
+      val result = mutable.Map.empty[Capture, Captures].withDefaultValue(Set.empty)
+      val seen = mutable.Set.empty[LambdaSetId]
+      def visit(blocks: Iterable[(Id, LambdaSetId)]): Unit = blocks.foreach { case (id, set) =>
+        constraints.parameters.get(id) match {
+          case Some(capture) => result(capture) ++= summary(set)
+          case None => if seen.add(set) then graph(set).cases.foreach { case LambdaCase(block, captures) =>
+            visit(captureIds(block) zip captures)
+          }
+        }
+      }
+      visit(blocks)
+      DB.from(result)
+    }
+
+    private def captureSubstitution(owner: Callable, shape: Shape): DB[Captures] = {
+      val ids = constraints.callables(owner).captureIds ++ originalLiteral(owner).bparams.map(_.id)
+      capturesOf((ids zip shape).collect { case (id, Some(set)) => id -> set }, selectedCapture)
+    }
+
     /** The formal block types determine the representation at both ends of a
       * specialized call. The actual argument can use alpha-renamed capture
       * parameters, so its syntactic type is not a representation key. */
     private def specializedBlockTypes(owner: Callable, shape: Shape): List[BlockType] =
       originalType(owner) match {
-        case BlockType.Function(_, cparams, _, bparams, _) =>
-          val choices = explicitShape(owner, shape)
-          val substitution = DB.from(
-            (cparams zip choices).collect {
-              case (capture, Some(set)) => capture -> selectedCapture(set)
-            })
-          bparams.map(Type.substitute(_, DB.empty, substitution))
+        case BlockType.Function(_, _, _, bparams, _) =>
+          bparams.map(Type.substitute(_, DB.empty, captureSubstitution(owner, shape)))
       }
 
     private def specializedType(owner: Callable, shape: Shape): BlockType.Function =
@@ -1209,10 +1229,7 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
           if cparams.size != choices.size || bparams.size != choices.size then
             Context.abort(pretty"Capture and block parameter arities disagree for '${show(owner)}'")
 
-          val captureSubstitution = DB.from(
-            (cparams zip choices).collect {
-              case (capture, Some(set)) => capture -> selectedCapture(set)
-            })
+          val substitution = captureSubstitution(owner, shape)
           val noTypes = DB.empty[ValueType]
           val rewrittenBlocks = specializedBlockTypes(owner, shape)
           val literal = originalLiteral(owner)
@@ -1227,9 +1244,9 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
             tparams,
             residual(owner, shape, cparams),
             (vparams ++ capturedValues ++ lowered)
-              .map(Type.substitute(_, noTypes, captureSubstitution)),
+              .map(Type.substitute(_, noTypes, substitution)),
             (choices zip rewrittenBlocks).collect { case (None, block) => block }.toList,
-            result.map(Type.substitute(_, noTypes, captureSubstitution)))
+            result.map(Type.substitute(_, noTypes, substitution)))
       }
 
     private def functionRef(owner: Callable, shape: Shape, target: Id): BlockVar =
@@ -1237,17 +1254,7 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
 
     private def specializedCapture(owner: Callable, shape: Shape): Captures = {
       val literal = originalLiteral(owner)
-      val info = constraints.callables(owner)
-      val hidden = info.captureIds zip shape.take(info.captures.size)
-      val explicit = literal.cparams zip explicitShape(owner, shape)
-      val captureSubstitution = DB.from(
-        (hidden ++ explicit).collect {
-          case (capture, Some(set)) => capture -> selectedCapture(set)
-        })
-      val residual = explicit.collect {
-        case (capture, None) => capture
-      }.toSet
-      Type.substitute(literal.body.capt, captureSubstitution) -- residual
+      Type.substitute(literal.body.capt, captureSubstitution(owner, shape)) -- residual(owner, shape, literal.cparams)
     }
 
     private def representative(set: LambdaSetId): Block = {
@@ -1639,10 +1646,6 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
       }
       val rewritten = bodyRewriter.rewrite(literal)(using
         specializationContext(owner, shape, literal, selected))
-      val captureSubstitution = DB.from(
-        (literal.cparams zip choices).collect {
-          case (capture, Some(set)) => capture -> selectedCapture(set)
-        })
       val usedBlocks = rewritten.body.free.blocks.keySet
       val blockSubstitution = DB.from(
         selected.collect {
@@ -1660,7 +1663,7 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
       })
       val substitution = substitutions.Substitution(
         DB.empty,
-        captureSubstitution,
+        captureSubstitution(owner, shape),
         valueSubstitution,
         blockSubstitution)
 
@@ -1743,7 +1746,7 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
 
       val valueSubstitution = layout.valueSubstitution ++ DB.from(
         literal.vparams.map(_.id) zip dispatcher.values.map(p => Expr.ValueVar(p.id, p.tpe)))
-      val captureSubstitution = DB.from(
+      val captureSubstitution = capturesOf(captureIds(lambda.block) zip lambda.captures, selectedCapture) ++ DB.from(
         literal.cparams zip dispatcher.blocks.map(_.capt))
       val parameterBlocks = DB.from(
         literal.bparams.map(_.id) zip dispatcher.blocks.map(p => BlockVar(p.id, p.tpe, p.capt)))
@@ -1830,6 +1833,8 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
     private val escapes = mutable.ListBuffer.empty[Entry]
     private val functions = mutable.LinkedHashMap.empty[Id, FunctionDefinition]
     private val implementations = mutable.LinkedHashMap.empty[Id, ImplementationDefinition]
+    /** The capture of each block parameter. */
+    private val parameters = mutable.LinkedHashMap.empty[Id, Capture]
     private val anonymous = new IdentityHashMap[Block, BlockCase]
     private val boxFlows = mutable.ListBuffer.empty[BoxFlow]
     private val boxes = new IdentityHashMap[Expr.Box, Entry]
@@ -1880,6 +1885,7 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
         escapes.toList,
         functions.toMap,
         implementations.toMap,
+        parameters.toMap,
         anonymous,
         boxFlows.toList,
         boxes,
@@ -1910,11 +1916,12 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
       val freeValues = orderedFreeValues(literal.free)
       functions(id) = FunctionDefinition(literal, freeValues, topLevel)
       callables(owner) = CallableInfo(capturedIds.toVector, captured, literal.bparams.size)
+      parameters ++= literal.bparams.map(_.id) zip literal.cparams
 
-      val parameters = literal.bparams.zipWithIndex.map { case (parameter, index) =>
+      val entries = literal.bparams.zipWithIndex.map { case (parameter, index) =>
         parameter.id -> Entry.Project(Projection(owner, captured.size + index))
       }.toMap
-      val local = outer + (id -> Entry.Known(BlockCase.Function(id))) ++ parameters
+      val local = outer + (id -> Entry.Known(BlockCase.Function(id))) ++ entries
       statement(literal.body, local)
       Entry.Known(BlockCase.Function(id))
     }
@@ -1944,11 +1951,12 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
         val captured = capturedIds.map(block => local.getOrElse(block, Entry.Open)).toVector
         callables(owner) = CallableInfo(capturedIds.toVector, captured, operation.bparams.size)
         operations(id -> operation.name) = owner
+        parameters ++= operation.bparams.map(_.id) zip operation.cparams
 
-        val parameters = operation.bparams.zipWithIndex.map { case (parameter, index) =>
+        val entries = operation.bparams.zipWithIndex.map { case (parameter, index) =>
           parameter.id -> Entry.Project(Projection(owner, captured.size + index))
         }.toMap
-        statement(operation.body, local ++ parameters)
+        statement(operation.body, local ++ entries)
       }
       receiver
     }
@@ -2003,7 +2011,7 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
         val entry = define(id, binding, env)
         statement(body, env + (id -> entry), boxedDestinations)
 
-      case Stmt.Let(id, binding, body) =>
+      case Stmt.Let(id, cparams, binding, body) =>
         binding.tpe match {
           case _: ValueType.Boxed => boxFlows += BoxFlow(boxSource(binding, env), id)
           case _ => expression(binding, env)

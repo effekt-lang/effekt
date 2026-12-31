@@ -247,7 +247,7 @@ class Interpreter(instrumentation: Instrumentation, runtime: Runtime) {
         // create a closure
         case Stmt.Def(id, block, body) => State.Step(body, env.bind(id, eval(block, env)), stack, heap)
 
-        case Stmt.Let(id, binding, body) => State.Step(body, env.bind(id, eval(binding, env)), stack, heap)
+        case Stmt.Let(id, cparams, binding, body) => State.Step(body, env.bind(id, eval(binding, env)), stack, heap)
 
         case Stmt.ImpureApp(id, callee, targs, vargs, bargs, body) =>
           val result = env.lookupBuiltin(callee.id) match {

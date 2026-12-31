@@ -27,7 +27,7 @@ class Deadcode(reachable: Map[Id, Usage])
   override def rewrite(stmt: Stmt): Trampoline[Stmt] = stmt match {
     // Remove local unused definitions
     case Stmt.Def(id, block, body) if unused(id) => rewrite(body)
-    case Stmt.Let(id, binding, body) if unused(id) => rewrite(body)
+    case Stmt.Let(id, cparams, binding, body) if unused(id) => rewrite(body)
 
     // Remove local unused 'val's as long as they are pure calls.
     case Stmt.Val(ids, binding, body) if ids.forall(unused) && isPureCall(binding) => rewrite(body)

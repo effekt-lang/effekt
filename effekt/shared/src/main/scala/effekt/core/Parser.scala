@@ -418,9 +418,9 @@ class CoreParsers(names: Names) extends EffektLexers {
         case (name ~ callee ~ targs ~ vargs ~ bargs ~ body) =>
           ImpureApp(name, callee, targs, vargs, bargs, body)
       }
-    | `let` ~/> id ~ (`=` ~/> expr) ~ stmts ^^ {
-      case (name ~ binding ~ body) =>
-        Let(name, binding, body)
+    | `let` ~/> id ~ (`[` ~> manySep(id, `,`) <~ `]`).? ~ (`=` ~/> expr) ~ stmts ^^ {
+      case (name ~ cparams ~ binding ~ body) =>
+        Let(name, cparams.getOrElse(Nil), binding, body)
     }
       | `get` ~> id ~ (`:` ~> valueType) ~ (`=` ~> `!` ~> id) ~ (`@` ~> id) ~ (`;` ~> stmts) ^^ {
       case name ~ tpe ~ ref ~ cap ~ body => Get(name, tpe, ref, Set(cap), body)

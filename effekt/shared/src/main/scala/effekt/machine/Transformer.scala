@@ -252,10 +252,10 @@ object Transformer {
       case core.Def(id, block @ core.Unbox(expr), rest) =>
         ErrorReporter.panic(s"Unbox of a non-variable expression: ${expr}")
 
-      case core.Let(id, core.ValueVar(otherId, otherTpe), rest) =>
+      case core.Let(id, _, core.ValueVar(otherId, otherTpe), rest) =>
         transform(substitute(rest)(using Substitution(DB.empty, DB.empty, DB(id, core.ValueVar(otherId, otherTpe)), DB.empty)))
 
-      case core.Let(id, expr @ core.Box(block, _), rest) => block match {
+      case core.Let(id, _, expr @ core.Box(block, _), rest) => block match {
         case core.BlockVar(other, tpe, capt) if !(BPC.globals contains other) && isParameter(other) =>
           transform(substitute(rest)(using Substitution(DB.empty, DB.empty, DB(id, expr), DB.empty)))
         case core.Unbox(pure) =>
@@ -266,7 +266,7 @@ object Transformer {
           }
       }
 
-      case core.Let(id, expr, rest) =>
+      case core.Let(id, _, expr, rest) =>
         transformNamed(Variable(transform(id), transform(expr.tpe)), expr).run { _ =>
           transform(rest)
         }

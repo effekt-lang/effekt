@@ -119,7 +119,7 @@ class Reachable(
     case Stmt.Def(id, block, body) =>
       // Do NOT process `block` here, since this would mean the definition is used
       process(body)(using defs + (id -> block))
-    case Stmt.Let(id, binding, body) =>
+    case Stmt.Let(id, cparams, binding, body) =>
       // We would need to process the binding if it was impure,
       // to keep it for its side effects; however, the binding is guaranteed to be pure
       process(body)(using defs + (id -> binding))
