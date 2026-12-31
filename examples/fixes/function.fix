@@ -6,6 +6,6 @@ def main() = { val x = answer; () }
 def answer(): Int = 42
 def main() = { val x = box answer; () }
 
-/// FIX(0, 1): Did you mean to call the function using `answer()`?
+/// FIX(0, 1): Use `answer()` to call the function.
 def answer(): Int = 42
 def main() = { val x = answer(); () }

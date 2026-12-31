@@ -3,4 +3,4 @@
                    ^^^^^^
 
    * help: Use `box resume` to pass it as a value.
-   * help: Did you mean to resume using `resume(...)`?
+   * help: Use `resume(...)` to resume.

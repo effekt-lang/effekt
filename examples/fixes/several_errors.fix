@@ -17,7 +17,7 @@ def main() = {
   ()
 }
 
-/// FIX(0, 1): Did you mean to call the function using `answer()`?
+/// FIX(0, 1): Use `answer()` to call the function.
 def answer(): Int = 42
 def increment(x: Int): Int = x + 1
 def main() = {
@@ -44,7 +44,7 @@ def main() = {
   ()
 }
 
-/// FIX(4, 5): Did you mean to call the function using `answer()`?
+/// FIX(4, 5): Use `answer()` to call the function.
 def answer(): Int = 42
 def increment(x: Int): Int = x + 1
 def main() = {

@@ -2,6 +2,6 @@ type Color { Red(); Green() }
 def main() = { val c: Color = Red; () }
                               ↑ ↑
 
-/// FIX(0, 1): Did you mean to call the constructor using `Red()`?
+/// FIX(0, 1): Use `Red()` to call the constructor.
 type Color { Red(); Green() }
 def main() = { val c: Color = Red(); () }

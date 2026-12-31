@@ -4,7 +4,7 @@ namespace colors {
 def main() = { val c: colors::Color = colors::Red; () }
                                       ↑         ↑
 
-/// FIX(0, 1): Did you mean to call the constructor using `Red()`?
+/// FIX(0, 1): Use `colors::Red()` to call the constructor.
 namespace colors {
   type Color { Red(); Green() }
 }

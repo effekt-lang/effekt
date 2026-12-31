@@ -3,7 +3,7 @@
                   ^^^^^^
 
     * help: Use `box action` to pass it as a value.
-    * help: Did you mean to call the function using `action()`?
+    * help: Use `action()` to call the function.
 [error] examples/neg/must_box_recovery.effekt:11:16: Expected a value, but `new` creates a computation (an object instance). [unbox]
 11    val object = new Action {
                    ^
@@ -14,4 +14,4 @@
                  ^^^^^^
 
     * help: Use `box action` to pass it as a value.
-    * help: Did you mean to call the function using `action()`?
+    * help: Use `action()` to call the function.

@@ -3,4 +3,4 @@
              ^^^^^^^^
 
    * help: Use `box toString` to pass it as a value.
-   * help: Did you mean to call the function using `toString()`?
+   * help: Use `toString()` to call the function.
