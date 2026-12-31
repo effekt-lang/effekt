@@ -18,24 +18,24 @@ class TransformerTests extends CoreTests {
     override lazy val compiler = frontend.asInstanceOf
   }
 
-  test("handler capabilities use the captures of their local binding") {
-    val source = StringSource(
-      """effect tick(): Unit
-        |
-        |def main() =
-        |  try { do tick() } with tick { resume(()); println("tick") }
-        |""".stripMargin,
-      "handler-captures.effekt"
-    )
-
+  private def compile(source: String): ModuleDecl = {
     val config = new EffektConfig(Seq("--Koutput", "string"))
     config.verify()
     context.setup(config)
 
-    val core = context.frontend.Core(source)(using context) match {
+    context.frontend.Core(StringSource(source, "test.effekt"))(using context) match {
       case Some(CoreTransformed(_, _, _, core)) => core
       case None => fail(messaging.formatMessages(context.messaging.buffer))
     }
+  }
+
+  test("handler capabilities use the captures of their local binding") {
+    val core = compile(
+      """effect tick(): Unit
+        |
+        |def main() =
+        |  try { do tick() } with tick { resume(()); println("tick") }
+        |""".stripMargin)
 
     val (handler, receiver) = core.definitions.collectFirst {
       case Toplevel.Def(_, BlockLit(_, _, _, _,
@@ -46,5 +46,30 @@ class TransformerTests extends CoreTests {
     }.getOrElse(fail("Expected a handled capability invocation in main"))
 
     assertEquals(receiver.capt, handler.capt)
+  }
+
+  test("resume is only a function if it is used as one") {
+    def functions(clause: String) = compile(
+      s"""interface Choose { def choose { f: () => Int }: Int }
+         |
+         |def main() = {
+         |  val x = try { do choose { 1 } } with Choose {
+         |    def choose() = ${clause}
+         |  }
+         |  println(x)
+         |}
+         |""".stripMargin).definitions.map { definition =>
+      object resumes extends Tree.Query[Unit, Int] {
+        def empty = 0
+        def combine = _ + _
+        override def stmt(using Unit) = {
+          case Stmt.Shift(_, k, Stmt.Def(_, BlockLit(_, _, _, List(h), Stmt.Resume(_, _)), _)) => 1
+        }
+      }
+      resumes.query(definition)(using ())
+    }.sum
+
+    assertEquals(functions("resume { {f} => f() + f() }"), 0)
+    assertEquals(functions("{ val again = box resume; again { {f} => f() } }"), 1)
   }
 }
