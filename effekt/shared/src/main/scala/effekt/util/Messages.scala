@@ -18,6 +18,11 @@ object messages {
       case Rejected(messages)       => messages
       case Undecided(cause, others) => others :+ cause
     }
+
+    def undecidedBy: List[Reason] = this match {
+      case Rejected(messages)       => Nil
+      case Undecided(cause, others) => cause.reason.undecidedBy
+    }
   }
 
   enum Severity { case Error, Warning, Info, Hint }
@@ -56,8 +61,10 @@ object messages {
   trait Reason {
     def claim: StructuredMessage
 
-    // the outcome is unknown (rather than wrong), that is a search was cut off at its depth bound
-    def undecided: Boolean = false
+    // why the outcome is unknown (rather than wrong), e.g., because a search was cut off at its depth bound
+    def undecidedBy: List[Reason] = Nil
+
+    def undecided: Boolean = undecidedBy.nonEmpty
 
     // how the claim reads in an output with lines
     def show: List[StructuredMessage] = List(claim) // claim only by default
@@ -213,9 +220,9 @@ object messages {
   /** Overload resolution that did not resolve. */
   case class OverloadResolution(candidates: List[Candidate]) extends Resolution {
 
-    override def undecided: Boolean = !ambiguous && candidates.exists { c =>
-      c.failure.exists { case _: Failure.Undecided => true; case _ => false }
-    }
+    override lazy val undecidedBy =
+      if ambiguous then Nil
+      else candidates.flatMap { c => c.failure }.flatMap { f => f.undecidedBy }.distinct
 
     def claim =
       if ambiguous then pretty"Ambiguous overload."
@@ -252,7 +259,7 @@ object messages {
   case class ImplicitMaxRecursion(text: String) extends Reason {
     def claim = pretty"${text}"
 
-    override def undecided = true
+    override def undecidedBy = List(this)
   }
 
   case class ImplicitInstantiation(stencil: source.GenerateImplicitArgs.Error, tpe: symbols.Type) extends Reason {
@@ -268,10 +275,7 @@ object messages {
       pretty"Cannot instantiate ${index} ${stencil.kind} ${stencil.name} of type ${tpe}." :: stencil.explanation
     }
 
-    override def undecided: Boolean = stencil.failure match {
-      case _: Failure.Undecided => true
-      case _ => false
-    }
+    override def undecidedBy = stencil.failure.undecidedBy
 
     override def causes = stencil.failure.diagnostics
   }
