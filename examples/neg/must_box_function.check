@@ -3,4 +3,9 @@
              ^^^^^^^^
 
    * help: Use `box toString` to pass it as a value.
+5  |  -   println(toString)
+5  |  +   println(box toString)
+
    * help: Use `toString()` to call the function.
+5  |  -   println(toString)
+5  |  +   println(toString())

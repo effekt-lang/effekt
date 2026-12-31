@@ -3,3 +3,5 @@
              ^^^
 
     * help: Use `box ctr` to pass it as a value.
+14  |  -   return ctr
+14  |  +   return box ctr

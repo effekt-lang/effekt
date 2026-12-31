@@ -3,3 +3,5 @@
              ^
 
     * help: Use `box new Counter[...] { ... }` to pass it as a value.
+10  |  -   return new Counter {
+10  |  +   return box new Counter {

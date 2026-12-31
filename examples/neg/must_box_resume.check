@@ -3,4 +3,7 @@
                    ^^^^^^
 
    * help: Use `box resume` to pass it as a value.
+6  |  - } with e: exc { resume }
+6  |  + } with e: exc { box resume }
+
    * help: Use `resume(...)` to resume.
