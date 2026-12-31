@@ -1,0 +1,9 @@
+effect ask(): Int
+def foo(): Int = try { do ask() + 1 } with ask { val k = resume; k(1) }
+                                                         ↑    ↑
+def main() = println(foo())
+
+/// FIX(0, 1): Use `box resume` to pass it as a value.
+effect ask(): Int
+def foo(): Int = try { do ask() + 1 } with ask { val k = box resume; k(1) }
+def main() = println(foo())

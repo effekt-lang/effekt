@@ -1,0 +1,18 @@
+interface Greet { def hello(): Unit }
+def main() = {
+  val greet = new Greet {
+              ↑
+    def hello() = println("hello")
+  }
+  ↑
+  greet.hello()
+}
+
+/// FIX(0, 1): Use `box new Greet[...] { ... }` to pass it as a value.
+interface Greet { def hello(): Unit }
+def main() = {
+  val greet = box new Greet {
+    def hello() = println("hello")
+  }
+  greet.hello()
+}

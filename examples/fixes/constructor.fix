@@ -1,0 +1,7 @@
+type Color { Red(); Green() }
+def main() = { val c: Color = Red; () }
+                              ↑ ↑
+
+/// FIX(0, 1): Did you mean to call the constructor using `Red()`?
+type Color { Red(); Green() }
+def main() = { val c: Color = Red(); () }

@@ -1,0 +1,11 @@
+def run { f: () => Int }: Unit = { val x = f; () }
+                                           ↑
+def main() = run { 21 }
+
+/// FIX(0): Use `box f` to pass it as a value.
+def run { f: () => Int }: Unit = { val x = box f; () }
+def main() = run { 21 }
+
+/// FIX(0): Did you mean to call the function using `f()`?
+def run { f: () => Int }: Unit = { val x = f(); () }
+def main() = run { 21 }
