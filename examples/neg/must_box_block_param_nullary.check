@@ -2,10 +2,10 @@
 3  def foo { block: () => Unit } = block
                                    ^^^^^
 
-   * help: Use `box block` to pass it as a value.
-3  |  - def foo { block: () => Unit } = block
-3  |  + def foo { block: () => Unit } = box block
-
    * help: Use `block()` to call the function.
 3  |  - def foo { block: () => Unit } = block
 3  |  + def foo { block: () => Unit } = block()
+
+   * help: Use `box block` to pass it as a value.
+3  |  - def foo { block: () => Unit } = block
+3  |  + def foo { block: () => Unit } = box block

@@ -1921,7 +1921,7 @@ class LSPTests extends FunSuite {
         """
           |# An answer
           |```effekt
-          |def answer(): Int = 42
+          |def answer(x: Int): Int = 42
           |def main() = { val x = answer; () }
           |                       ↑
           |```
