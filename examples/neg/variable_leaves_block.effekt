@@ -1,0 +1,9 @@
+def test(): Int = {
+  val f = {
+    var l = 1
+    box { l = l + 1; l }
+  }
+  f() + f()
+}
+
+def main() = println(test())

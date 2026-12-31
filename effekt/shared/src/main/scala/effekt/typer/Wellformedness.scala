@@ -6,7 +6,7 @@ import effekt.symbols.*
 import effekt.context.assertions.*
 import effekt.source.{CallTarget, Def, ExprTarget, IdTarget, MatchGuard, MatchPattern, Span, Tree}
 import effekt.source.Tree.Visit
-import effekt.util.messages.ErrorReporter
+import effekt.util.messages.{ ErrorMessageReifier, ErrorReporter }
 
 /**
  * Lexical context used to check wellformedness of inferred types
@@ -98,26 +98,44 @@ object Wellformedness extends Phase[Typechecked, Typechecked], Visit[WFContext] 
     case n => n.toString + "th"
   }
 
+  /**
+   * Values are not computed. They can have types that mention something that is not in scope, yet.
+   */
+  def isValue(s: source.Stmt)(using Context): Boolean = s match {
+    case source.Return(e, _) => isValue(e)
+    case source.BlockStmt(s, _) => isValue(s)
+    case _ => false
+  }
+  def isValue(e: source.Term)(using Context): Boolean = e match {
+    case _: (source.Literal | source.Var | source.Box | source.BlockLiteral | source.New) => true
+    case source.Call(IdTarget(id), _, vargs, _, _) => id.symbol.isInstanceOf[Constructor] && vargs.unspan.forall { arg => isValue(arg.value) }
+    case _ => false
+  }
+
   override def stmt(using Context, WFContext) = {
     case stmt @ source.DefStmt(tree @ source.VarDef(id, annot, rhs, doc, span), rest, _) =>
       val capt = tree.symbol.capture
-      binding(captures = Set(capt)) {
 
+      // Like the value restriction in ML: the variable does not exist yet, when the initial value is computed.
+      val varTpe = Context.inferredTypeOf(rhs)
+      if (freeCapture(varTpe).contains(capt) && !isValue(rhs)) Context.at(rhs) {
+        Context.abort(pretty"The type ${varTpe} of variable ${id} mentions the variable itself, so the initial value has to be a box or a constructor.")
+      }
+
+      binding(captures = Set(capt)) {
         query(rhs)
         query(rest)
 
-        val tpe = Context.inferredTypeOf(rest)
-
-        wellformed(tpe, stmt, " inferred as return type",
-          specificCaptures = {
-            case captures if captures.size == 1 && captures.contains(capt) =>
-              pp"Local variable ${id} escapes through the returned value of type ${tpe}."
-          })
-
-        val varTpe = Context.inferredTypeOf(rhs)
-
         wellformed(varTpe, stmt, pp" inferred for mutable variable ${id}")
       }
+
+      val tpe = Context.inferredTypeOf(rest)
+
+      wellformed(tpe, stmt, " inferred as return type",
+        specificCaptures = {
+          case captures if captures.size == 1 && captures.contains(capt) =>
+            pp"Local variable ${id} escapes through the returned value of type ${tpe}."
+        })
   }
 
   override def expr(using Context, WFContext) = {
