@@ -1,0 +1,12 @@
+// The type of `broken` is annotated, so its uses are checked. Its capture is not known, but that is not reported
+
+def one(x: Int): Int = x
+
+def broken(): Int = one("a")
+
+def boxed() = box { () => broken() }
+def called(): Int = { val f = boxed(); (unbox f)() }
+
+def usesBoxed(): String = called()
+
+def main() = ()

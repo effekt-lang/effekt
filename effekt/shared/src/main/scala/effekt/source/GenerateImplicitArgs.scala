@@ -119,7 +119,7 @@ object GenerateImplicitArgs {
         typer.Typer.iterativeDeepening(1, maxRecurse) { d => 
           currentMaxRecurse.withValue(Some(d)) { check() } 
         } {
-          _.reason.undecided
+          _.reason.undecidedBy.exists { case _: util.messages.ImplicitMaxRecursion => true; case _ => false }
         }
     }
   }

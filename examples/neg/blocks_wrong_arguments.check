@@ -1,0 +1,6 @@
+[error] examples/neg/blocks_wrong_arguments.effekt:7:3: Wrong number of arguments to f: expected 2 value arguments, but got 3 value arguments [typer]
+7    f(2, true, 4)
+     ^^^^^^^^^^^^^
+[error] examples/neg/blocks_wrong_arguments.effekt:10:17: Wrong number of arguments to function: expected 1 value argument, but got 2 value arguments [typer]
+10    val r = foo { (x: Int, y: Bool) =>
+                    ^
