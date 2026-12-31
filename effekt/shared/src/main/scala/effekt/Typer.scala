@@ -70,8 +70,8 @@ object Typer extends Phase[NameResolved, Typechecked] {
               flowingInto(builtins.toplevelCaptures) {
                 // We split the type-checking of definitions into "pre-check" and "check"
                 // to allow mutually recursive defs
-                tree.defs.foreach { d => precheckDef(d) }
-                tree.defs.foreach { d =>
+                tree.toplevel.foreach { d => precheckDef(d) }
+                tree.toplevel.foreach { d =>
                   val Result(_, effs) = synthDef(d)
                   val unhandled = effs.toEffects
                   if (unhandled.nonEmpty)
@@ -813,9 +813,6 @@ object Typer extends Phase[NameResolved, Typechecked] {
         Context.bind(field, tpe, CaptureSet())
       }
 
-    case d @ source.NamespaceDef(name, defs, doc, span) =>
-      defs.map(precheckDef)
-
     case d: source.TypeDef => wellformed(d.symbol.tpe)
     case d: source.EffectDef => d.symbol.effs.foreach { wellformed }
 
@@ -986,13 +983,6 @@ object Typer extends Phase[NameResolved, Typechecked] {
 
         Result((), Pure)
       }
-
-      case d @ source.NamespaceDef(name, defs, doc, span) =>
-        defs
-          .map(synthDef)
-          .foldLeft(Result((), Pure)) {
-            case (Result(_, acc), Result(_, effs)) => Result((), effs ++ acc)
-          }
 
       // all other definitions have already been prechecked
       case d =>

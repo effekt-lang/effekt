@@ -316,7 +316,16 @@ sealed trait Reference extends Named {
  * A module declaration, the path should be an Effekt include path, not a system dependent file path
  *
  */
-case class ModuleDecl(path: String, includes: List[Include], defs: List[Def], doc: Doc, span: Span) extends Tree
+case class ModuleDecl(path: String, includes: List[Include], defs: List[Def], doc: Doc, span: Span) extends Tree {
+  /** All definitions, including those in (nested) namespaces */
+  def toplevel: List[Def] = {
+    def open(d: Def): List[Def] = d match {
+      case NamespaceDef(id, defs, info, span) => defs.flatMap(open)
+      case d => List(d)
+    }
+    defs.flatMap(open)
+  }
+}
 case class Include(path: String, span: Span) extends Tree
 
 /**
