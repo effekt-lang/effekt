@@ -244,6 +244,7 @@ class Server(config: EffektConfig, compileOnChange: Boolean=false) extends Drive
       declaration.map { r => at(r, s"candidate: ${candidate}") }.toList ++ errors.flatMap { error =>
         place(error.excerpts).orElse(declaration).map { r => at(r, s"${candidate}: ${lspStyle.message(error.claim)}") }
       }
+    case Drawing.Block.Fix(_) => Nil
     case Drawing.Block.Item(kind, m, places, _) =>
       List(at(place(places).getOrElse(range), kind.word + lspStyle.message(m)))
     case Drawing.Block.Nested(claim, places, _) =>

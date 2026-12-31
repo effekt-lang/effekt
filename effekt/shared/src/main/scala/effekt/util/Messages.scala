@@ -112,7 +112,7 @@ object messages {
 
   // what a part of a diagnostic is, so each output can style it
   enum Role {
-    case Title, Code, Dim
+    case Title, Code, Dim, Removed, Added
     case Severity(severity: messages.Severity)
     case Token(highlight: Highlight)
   }
@@ -141,6 +141,8 @@ object messages {
       case Role.Title                      => Console.BOLD
       case Role.Code                       => Console.BLACK + Console.WHITE_B
       case Role.Dim                        => "\u001b[2m"
+      case Role.Removed                    => Console.RED
+      case Role.Added                      => Console.GREEN
       case Role.Severity(Severity.Error)   => Console.RED
       case Role.Severity(Severity.Warning) => Console.YELLOW
       case Role.Severity(Severity.Info)    => Console.WHITE

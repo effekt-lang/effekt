@@ -17,6 +17,7 @@ trait ColoredMessaging extends EffektMessaging with Style {
   // precedes a line's content
   enum Lead {
     case Bullet(kind: Option[ItemKind])
+    case Change(kind: Hunk.Kind)
     case Hang
   }
 
@@ -24,6 +25,7 @@ trait ColoredMessaging extends EffektMessaging with Style {
     case Code(at: Position, depth: Int, lead: Option[Lead], segments: List[Segment])
     case Text(depth: Int, lead: Option[Lead], segments: List[Segment])
     case Blank(depth: Int)
+    case Gap
   }
 
   case class Segment(text: String, role: Option[Role])
@@ -43,8 +45,11 @@ trait ColoredMessaging extends EffektMessaging with Style {
   }
 
   private def lead(l: Lead): String = l match {
-    case Lead.Bullet(kind) => "* " + kind.map(_.word).getOrElse("")
-    case Lead.Hang         => "  "
+    case Lead.Bullet(kind)              => "* " + kind.map(_.word).getOrElse("")
+    case Lead.Change(Hunk.Kind.Removed) => styled(Role.Removed, "- ")
+    case Lead.Change(Hunk.Kind.Added)   => styled(Role.Added, "+ ")
+    case Lead.Change(Hunk.Kind.Kept)    => "  "
+    case Lead.Hang                      => "  "
   }
 
   private def emit(line: Option[Lead] => Line)(using L: Lines): Unit = {
@@ -57,6 +62,7 @@ trait ColoredMessaging extends EffektMessaging with Style {
   private def code(at: Position, segments: List[Segment])(using L: Lines): Unit =
     emit { lead => Line.Code(at, L.depth, lead, segments) }
   private def blank()(using L: Lines): Unit = L.drawn += Line.Blank(L.depth)
+  private def gap()(using L: Lines): Unit = L.drawn += Line.Gap
 
   private def deeper(block: Lines ?=> Unit)(using L: Lines): Unit = {
     val (depth, lead) = (L.depth, L.lead)
@@ -95,17 +101,18 @@ trait ColoredMessaging extends EffektMessaging with Style {
   // the places whose code this output shows
   private def shown(excerpts: List[Excerpt]): List[Excerpt] = if (showsCode) excerpts else Nil
 
-  private def excerpts(body: Body): List[Excerpt] = body.blocks.flatMap(excerpts)
-
-  private def excerpts(block: Block): List[Excerpt] = block match {
-    case Block.Candidate(_, declaration, errors) => shown(declaration) ++ errors.flatMap(excerpts)
-    case Block.Item(_, _, excerpts, body)        => shown(excerpts) ++ this.excerpts(body)
-    case Block.Nested(_, excerpts, body)         => shown(excerpts) ++ this.excerpts(body)
+  // the lines of code in a block
+  private def places(block: Block): List[Position] = block match {
+    case Block.Candidate(_, declaration, errors) => places(declaration) ++ errors.flatMap(places)
+    case Block.Item(_, _, excerpts, body)        => places(excerpts) ++ body.blocks.flatMap(places)
+    case Block.Nested(_, excerpts, body)         => places(excerpts) ++ body.blocks.flatMap(places)
+    case Block.Fix(hunks)                        => if (showsCode) hunks.flatMap(_.changes).map(_.at) else Nil
   }
+  private def places(excerpts: List[Excerpt]): List[Position] = shown(excerpts).map(_.at)
 
   // as wide as the largest line number
   private def gutter(d: Drawing): Int =
-    (shown(d.excerpts) ++ excerpts(d.body)).map { e => e.at.line.toString.length }.maxOption.getOrElse(0)
+    (places(d.excerpts) ++ d.body.blocks.flatMap(places)).map { at => at.line.toString.length }.maxOption.getOrElse(0)
 
   def layout(d: Drawing): List[Line] = Lines {
     shown(d.excerpts).foreach { e => layout(e, None) }
@@ -124,7 +131,7 @@ trait ColoredMessaging extends EffektMessaging with Style {
     }
   }
 
-  private def spans(block: Block): Boolean = excerpts(block).nonEmpty
+  private def spans(block: Block): Boolean = places(block).nonEmpty
 
   private def layout(block: Block)(using Lines): Unit = block match {
     case Block.Candidate(m, declaration, errors) => shown(declaration) match {
@@ -147,6 +154,21 @@ trait ColoredMessaging extends EffektMessaging with Style {
         case Nil           => text(segments(claim))
       }
       children { deeper { layout(body) } }
+
+    case Block.Fix(hunks) =>
+      if (showsCode) separated(hunks) { (_, _) => gap() } { hunk => hunk.changes.foreach(layout) }
+  }
+
+  // what stays is dim, so that the change stands out
+  private def layout(change: Hunk.Change)(using L: Lines): Unit = {
+    val role = change.kind match {
+      case Hunk.Kind.Removed => Role.Removed
+      case Hunk.Kind.Added   => Role.Added
+      case Hunk.Kind.Kept    => Role.Dim
+    }
+    L.lead = Some(Lead.Change(change.kind))
+    code(change.at, change.pieces.flatMap { p => as(if (p.isChanged) role else Role.Dim, p.text) })
+    L.lead = None
   }
 
   private def layout(e: Excerpt, claim: Option[StructuredMessage])(using Lines): Unit =
@@ -182,6 +204,9 @@ trait ColoredMessaging extends EffektMessaging with Style {
         s"${number}  ${guides(depth)}${leading(l)}${show(segments)}${location}" :: rendered(rest, Some(at.source))
       case Line.Text(depth, l, segments) :: rest =>
         s"${" " * gutter}  ${guides(depth)}${leading(l)}${show(segments)}" :: rendered(rest, previous)
+      // among the line numbers, so that it does not look like code
+      case Line.Gap :: rest =>
+        dim("...") :: rendered(rest, previous)
       case Line.Blank(0) :: rest =>
         "" :: rendered(rest, previous)
       case Line.Blank(depth) :: rest =>

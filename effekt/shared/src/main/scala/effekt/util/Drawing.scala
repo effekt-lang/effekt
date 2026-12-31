@@ -16,6 +16,7 @@ object Drawing {
     case Candidate(text: StructuredMessage, declaration: List[Excerpt], errors: List[Block.Nested])
     case Item(kind: ItemKind, text: StructuredMessage, excerpts: List[Excerpt], body: Body)
     case Nested(claim: StructuredMessage, excerpts: List[Excerpt], body: Body)
+    case Fix(hunks: List[Hunk])
   }
 
   case class Excerpt(at: Position, labels: List[Label])
@@ -50,8 +51,9 @@ object Drawing {
     Block.Nested(d.reason.claim, places(d), body(d))
 
   private def block(s: Subdiagnostic): Block = s match {
-    case Subdiagnostic.Note(text, at) => Block.Item(ItemKind.Note, text, at.toList.flatMap(excerpt), Body.empty)
-    case Subdiagnostic.Help(text, _)  => Block.Item(ItemKind.Help, text, Nil, Body.empty)
+    case Subdiagnostic.Note(text, at)    => Block.Item(ItemKind.Note, text, at.toList.flatMap(excerpt), Body.empty)
+    case Subdiagnostic.Help(text, Nil)   => Block.Item(ItemKind.Help, text, Nil, Body.empty)
+    case Subdiagnostic.Help(text, edits) => Block.Item(ItemKind.Help, text, Nil, Body(Nil, List(Block.Fix(Hunk.from(edits)))))
   }
 
   // the code at a span with markings
@@ -79,6 +81,8 @@ def contentWithSubdiagnostics(drawing: Drawing, style: Style): String = {
     case Drawing.Block.Nested(claim, _, nested) =>
       lines += "  " * depth + style.message(claim)
       body(nested, depth + 1)
+    // an editor shows the fix itself
+    case Drawing.Block.Fix(_) => ()
   }
   drawing.header.text.foreach { m => lines += style.message(m) }
   body(drawing.body, 1)
