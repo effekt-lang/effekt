@@ -10,7 +10,7 @@ import effekt.symbols.Binder.{ValBinder, VarBinder}
 import effekt.symbols.BlockTypeConstructor.{ExternInterface, Interface}
 import effekt.symbols.TypeConstructor.{DataType, ExternType}
 import effekt.symbols.{Anon, Binder, Callable, Effects, ErrorMessageInterpolator, Module, Param, Symbol, TypeAlias, TypePrinter, UserFunction, ValueType, isSynthetic}
-import effekt.util.messages.{Diagnostic as EffektDiagnostic, Severity, Style, lspSource}
+import effekt.util.messages.{Diagnostic as EffektDiagnostic, Severity, Style, Subdiagnostic, lspSource}
 import effekt.util.{Drawing, PrettyPrinter, contentWithSubdiagnostics}
 import kiama.util.Collections.{mapToJavaMap, seqToJavaList}
 import kiama.util.Convert.*
@@ -21,7 +21,7 @@ import org.eclipse.lsp4j.jsonrpc.services.{JsonNotification, JsonRequest}
 import org.eclipse.lsp4j.jsonrpc.{Launcher, messages}
 import org.eclipse.lsp4j.launch.LSPLauncher
 import org.eclipse.lsp4j.services.*
-import org.eclipse.lsp4j.{CodeAction, CodeActionKind, CodeActionParams, Command, DefinitionParams, Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, DidChangeConfigurationParams, DidChangeTextDocumentParams, DidChangeWatchedFilesParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams, DocumentSymbol, DocumentSymbolParams, Hover, HoverParams, InitializeParams, InitializeResult, InitializedParams, InlayHint, InlayHintKind, InlayHintParams, Location, LocationLink, MarkupContent, MessageParams, MessageType, PublishDiagnosticsParams, ReferenceParams, SaveOptions, ServerCapabilities, SetTraceParams, SymbolInformation, SymbolKind, TextDocumentClientCapabilities, TextDocumentSyncKind, TextDocumentSyncOptions, TextEdit, WorkspaceEdit, Range as LSPRange}
+import org.eclipse.lsp4j.{CodeAction, CodeActionKind, CodeActionParams, Command, DefinitionParams, Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, DidChangeConfigurationParams, DidChangeTextDocumentParams, DidChangeWatchedFilesParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams, DocumentSymbol, DocumentSymbolParams, Hover, HoverParams, InitializeParams, InitializeResult, InitializedParams, InlayHint, InlayHintKind, InlayHintParams, Location, LocationLink, MarkupContent, MessageParams, MessageType, PublishDiagnosticsParams, ReferenceParams, SaveOptions, ServerCapabilities, SetTraceParams, SymbolInformation, SymbolKind, TextDocumentClientCapabilities, TextDocumentSyncKind, TextDocumentSyncOptions, TextEdit, WorkspaceEdit, Position as LSPPosition, Range as LSPRange}
 
 import java.io.{InputStream, OutputStream, PrintWriter}
 import java.net.ServerSocket
@@ -29,6 +29,7 @@ import java.nio.file.Paths
 import java.util
 import java.util.concurrent.{CompletableFuture, ExecutorService, Executors}
 import kiama.util.Range
+import scala.jdk.CollectionConverters.*
 
 /**
  * Effekt Language Server
@@ -62,9 +63,9 @@ class Server(config: EffektConfig, compileOnChange: Boolean=false) extends Drive
 
   private type DocumentUri = String
 
-  // The client's version of a document, and whether we compiled that version
-  private case class OpenDocument(version: Int, isCompiled: Boolean)
-  private var openDocuments: Map[DocumentUri, OpenDocument] = Map.empty
+  // The documents that we compiled just as the client has them, so an edit removes a document from here
+  private case class CompiledDocument(fixes: List[CodeAction])
+  private var compiledDocuments: Map[DocumentUri, CompiledDocument] = Map.empty
 
   // LSP Lifecycle
   //
@@ -249,6 +250,17 @@ class Server(config: EffektConfig, compileOnChange: Boolean=false) extends Drive
       place(places).map { r => at(r, lspStyle.message(claim)) }.toList
   }
 
+  // only fixes in the document itself, others could have had changed
+  private def quickFixes(uri: DocumentUri, message: EffektDiagnostic, diagnostic: Diagnostic): List[CodeAction] = message.subdiagnostics.collect {
+    case Subdiagnostic.Help(text, edits) if edits.nonEmpty && edits.forall { e => e.at.source.name == uri } =>
+      val action = new CodeAction(lspStyle.message(text))
+      val textEdits = edits.map { e => new TextEdit(convertRange(e.at.range), e.text) }
+      action.setKind(CodeActionKind.QuickFix)
+      action.setDiagnostics(util.List.of(diagnostic))
+      action.setEdit(new WorkspaceEdit(util.Map.of(uri, textEdits.asJava)))
+      action
+  }
+
   private def place(excerpts: List[Drawing.Excerpt]): Option[Range] =
     excerpts.flatMap(_.labels).headOption.map(_.span.range)
 
@@ -268,7 +280,12 @@ class Server(config: EffektConfig, compileOnChange: Boolean=false) extends Drive
     val groups = messages.groupBy(msg => msg.range.map(_.from.source.name).getOrElse(""))
     for ((name, msgs) <- groups) {
       val distinct = msgs.distinctBy { msg => (msg.range, msg.reason, msg.severity) } // deduplicate equivalent
-      publishDiagnostics(name, distinct.map(toLSP))
+      val diagnostics = distinct.map(toLSP)
+      if (isUpToDate(name)) {
+        val fixes = distinct.zip(diagnostics).toList.flatMap { (msg, diagnostic) => quickFixes(name, msg, diagnostic) }
+        compiledDocuments += name -> CompiledDocument(fixes)
+      }
+      publishDiagnostics(name, diagnostics)
     }
     try {
       publishIR(source, config)
@@ -301,33 +318,32 @@ class Server(config: EffektConfig, compileOnChange: Boolean=false) extends Drive
   //
 
   private def compile(uri: DocumentUri, text: String): Unit = {
-    openDocuments = openDocuments.updatedWith(uri) { document => document.map(_.copy(isCompiled = true)) }
+    compiledDocuments += uri -> CompiledDocument(Nil)
     clearDiagnostics(uri)
     getDriver.compileString(uri, text, getConfig)
   }
 
   // Otherwise positions in the tree are not positions in the client's text
   private def isUpToDate(uri: DocumentUri): Boolean =
-    openDocuments.get(uri).exists(_.isCompiled)
+    compiledDocuments.contains(uri)
 
   @JsonNotification("textDocument/didChange")
   def didChange(params: DidChangeTextDocumentParams): Unit = {
-    val document = params.getTextDocument
-    openDocuments += document.getUri -> OpenDocument(document.getVersion, isCompiled = false)
-    if (compileOnChange) compile(document.getUri, params.getContentChanges.get(0).getText)
+    val uri = params.getTextDocument.getUri
+    compiledDocuments -= uri
+    if (compileOnChange) compile(uri, params.getContentChanges.get(0).getText)
   }
 
   @JsonNotification("textDocument/didClose")
   def didClose(params: DidCloseTextDocumentParams): Unit = {
     val uri = params.getTextDocument.getUri
-    openDocuments -= uri
+    compiledDocuments -= uri
     clearDiagnostics(uri)
   }
 
   @JsonNotification("textDocument/didOpen")
   def didOpen(params: DidOpenTextDocumentParams): Unit = {
     val document = params.getTextDocument
-    openDocuments += document.getUri -> OpenDocument(document.getVersion, isCompiled = false)
     compile(document.getUri, document.getText)
   }
 
@@ -536,6 +552,12 @@ class Server(config: EffektConfig, compileOnChange: Boolean=false) extends Drive
   @ResponseJsonAdapter(classOf[CodeActionResponseAdapter])
   def codeAction(params: CodeActionParams): CompletableFuture[util.List[messages.Either[Command, CodeAction]]] = {
     val uri = params.getTextDocument.getUri
+    val quickFixes = for {
+      document <- compiledDocuments.get(uri).toList
+      fix <- document.fixes
+      if fix.getDiagnostics.asScala.exists { d => overlap(d.getRange, params.getRange) }
+    } yield fix
+
     val codeActions = for {
       source <- sources.get(uri)
       if isUpToDate(uri)
@@ -546,8 +568,14 @@ class Server(config: EffektConfig, compileOnChange: Boolean=false) extends Drive
       } yield actions
     } yield codeActions.toList
 
-    val result = codeActions.getOrElse(List[CodeAction]()).map(messages.Either.forRight[Command, CodeAction])
+    val result = (quickFixes ++ codeActions.getOrElse(List[CodeAction]())).map(messages.Either.forRight[Command, CodeAction])
     CompletableFuture.completedFuture(Collections.seqToJavaList(result))
+  }
+
+  // also if they only touch, like a cursor at the end of a word
+  private def overlap(a: LSPRange, b: LSPRange): Boolean = {
+    def before(p: LSPPosition, q: LSPPosition) = p.getLine < q.getLine || (p.getLine == q.getLine && p.getCharacter <= q.getCharacter)
+    before(a.getStart, b.getEnd) && before(b.getStart, a.getEnd)
   }
 
   def action(tree: Tree)(using C: Context): Option[CodeAction] = tree match {
