@@ -1,0 +1,28 @@
+import io
+import io/promise
+import io/time
+
+effect ask(): Int
+
+def main() = {
+  // nobody ever resolves this promise, so the waiting task is dropped together with it
+  val promise: Promise[Int] = promise::make()
+  spawn(box {
+    var numbers = [1, 2, 3]
+    try {
+      numbers = Cons(do ask(), numbers)
+      val answer = promise.await
+      println(answer.show ++ numbers.show)
+    } with ask { resume(4) }
+  })
+
+  // ends only this task, and not the whole program
+  spawn(box {
+    println("before abort")
+    abort()
+    println("unreachable")
+  })
+
+  sleep(1)
+  println("done")
+}
