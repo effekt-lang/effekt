@@ -62,8 +62,8 @@ class TransformerTests extends CoreTests {
       object resumes extends Tree.Query[Unit, Int] {
         def empty = 0
         def combine = _ + _
-        override def stmt(using Unit) = {
-          case Stmt.Shift(_, k, Stmt.Def(_, BlockLit(_, _, _, List(h), Stmt.Resume(_, _)), _)) => 1
+        override def block(using Unit) = {
+          case BlockLit(_, _, _, List(h), Stmt.Resume(_, _)) => 1
         }
       }
       resumes.query(definition)(using ())
@@ -71,5 +71,6 @@ class TransformerTests extends CoreTests {
 
     assertEquals(functions("resume { {f} => f() + f() }"), 0)
     assertEquals(functions("{ val again = box resume; again { {f} => f() } }"), 1)
+    assertEquals(functions("{ def again = resume; again { {f} => f() } }"), 1)
   }
 }

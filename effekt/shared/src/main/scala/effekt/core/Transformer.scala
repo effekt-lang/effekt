@@ -289,8 +289,16 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
                 Stmt.Return(List(Expr.ValueVar(result, transform(restpe))))))
           }
 
+          // [[ resume ]] = { {h} => resume(k) { h {g} } }
+          def etaExpandResume(k: BlockVar, blocks: List[BlockVar]): BlockLit = {
+            val List(param) = bparamtps.map { t => val id = Id("h"); core.BlockParam(id, transform(t.tpe), Set(id)) } : @unchecked
+            BlockLit(Nil, List(param.id), Nil, List(param),
+              Resume(k, App(core.BlockVar(param.id, param.tpe, param.capt), Nil, Nil, blocks)))
+          }
+
           sym match {
             case _: ValueSymbol => transformUnbox(tree)
+            case f: BlockSymbol if Context.resumptions.isDefinedAt(f) => etaExpandResume.tupled(Context.resumptions(f))
             case cns: Constructor => etaExpandConstructor(cns)
             case f: ExternFunction if callingConvention(f) == CallingConvention.Pure => etaExpandPure(f)
             case f: ExternFunction if callingConvention(f) == CallingConvention.Direct => etaExpandDirect(f)
@@ -585,7 +593,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
               //   ... resume(k) { def h {f} = ...; h {g} } ...
               // }
               //
-              // If `resume123` is not called directly, we need a function `def resume123 {h} = resume(k) { h {g} }`.
+              // If `resume123` is not called directly, it is eta-expanded to `{ {h} => resume(k) { h {g} } }`.
               //
               // Again the typing is wrong in core now. `g` will be tracked, but resume should subtract it.
               case BlockType.FunctionType(_, _, List(Tracked(_, argTpe @ BlockType.FunctionType(_, _, _, result, _))), answer, _) =>
@@ -610,20 +618,11 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
                 val resumeParam: core.BlockParam = core.BlockParam(resumeId, resumeTpe, resumeCapture)
                 val resumeVar: core.BlockVar = core.BlockVar(resumeId, resumeTpe, resumeCapture)
 
-                // (2) eta-expand and bind continuation as a function
-                val resumeArgId = Id("h")
-                val resumeArgCapture = Id("h")
-                val resumeArgParam: core.BlockParam = core.BlockParam(resumeArgId, resumeArgTpe, Set(resumeArgCapture))
-                val resumeArgVar: core.BlockVar = core.BlockVar(resumeArgId, resumeArgTpe, Set(resumeArgCapture))
-                val resumeFun: core.BlockLit = core.BlockLit(Nil, List(resumeArgCapture), Nil, List(resumeArgParam),
-                  core.Stmt.Resume(resumeVar, core.Stmt.App(resumeArgVar, Nil, Nil, bvars)))
-
+                // (2) `resume` refers to the continuation
                 Context.resumeWith(resumeSymbol, resumeVar, bvars)
-                val clause = insertBindings { transform(body) }
 
                 core.Operation(op.definition, tps, cps, vps, bparams,
-                  core.Shift(prompt, resumeParam,
-                    if clause.free.contains(resumeSymbol) then core.Stmt.Def(resumeSymbol, resumeFun, clause) else clause))
+                  core.Shift(prompt, resumeParam, insertBindings { transform(body) }))
 
               case _ => ???
             }
