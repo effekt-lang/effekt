@@ -42,7 +42,7 @@ class QuickFixTests extends CheckFileTests {
     d.subdiagnostics.collect { case Subdiagnostic.Help(text, edits) if edits.nonEmpty => Fix(plain.message(text), edits) }
 
   def applied(edits: List[Edit], content: String): String =
-    edits.sortBy { e => e.at.from }.foldRight(content) { case (Edit(at, text), content) => content.patch(at.from, text, at.to - at.from) }
+    Edit.applied(edits).headOption.map { (_, after) => after.source.content }.getOrElse(content)
 
   test("edits are applied together") {
     val content = "f(x, y)"

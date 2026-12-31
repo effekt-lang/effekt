@@ -5,7 +5,7 @@ import effekt.source.Span
 import effekt.util.messages.*
 import kiama.util.StringSource
 
-class HunkTests extends munit.FunSuite {
+class FixTests extends munit.FunSuite {
 
   object messaging extends ColoredMessaging { val escape = Style.plain }
 
@@ -54,7 +54,7 @@ class HunkTests extends munit.FunSuite {
     assertFix("""f(
                 |  1,
                 |  2
-                |)""", "f(" -> "f((", "2\n)" -> "2\n))")(
+                |)""", "f(" -> "f((", ")" -> "))")(
       """1  |  - f(
         |1  |  + f((
         |...
@@ -115,10 +115,11 @@ class HunkTests extends munit.FunSuite {
         |1  |  + 1""")
   }
 
-  test("a line is removed") {
+  test("a line is removed: the line after it is shown") {
     assertFix("""a
                 |b
                 |c""", "b\n" -> "")(
-      """2  |  - b""")
+      """2  |  - b
+        |3  |    c""")
   }
 }

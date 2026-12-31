@@ -3,7 +3,7 @@ package util
 
 import effekt.source.{Origin, Span, Tree}
 import effekt.symbols.{Capture, Captures, Effects, ErrorMessageInterpolator, Name, QualifiedName, TypePrinter}
-import kiama.util.Range
+import kiama.util.{ Range, StringSource }
 
 object messages {
 
@@ -56,6 +56,22 @@ object messages {
 
   /** Replaces the code at a span by [[text]]. */
   case class Edit(at: Span, text: String)
+  object Edit {
+    /** The place of every edit, before and after all of them are applied. */
+    def applied(edits: List[Edit]): List[(Span, Span)] = {
+      val sorted = edits.sortBy { e => e.at.from }
+      // earlier edits move the later ones
+      val shifts = sorted.scanLeft(0) { case (shift, Edit(at, text)) => shift + text.length - (at.to - at.from) }
+
+      sorted.headOption.toList.flatMap { case Edit(Span(before, _, _, _), _) =>
+        val content = sorted.foldRight(before.content) { case (Edit(at, text), content) => content.patch(at.from, text, at.to - at.from) }
+        val after = StringSource(content, before.name)
+        sorted.zip(shifts).map { case (Edit(at, text), shift) =>
+          (at, Span(after, at.from + shift, at.from + shift + text.length))
+        }
+      }
+    }
+  }
 
   final class Edits private () {
     private[messages] val collected = scala.collection.mutable.ListBuffer.empty[Edit]
