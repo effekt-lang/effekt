@@ -48,12 +48,29 @@ extern jsNode """
   }
 """
 
+// Runs the callback in a later iteration of the event loop.
+// Used instead of `setTimeout(callback, 0)` which takes at least 1 ms on Node, and 4 ms in browsers when nested.
+// On Node, we use `setImmediate`. In a browser, we use a `MessageChannel` with a small shim.
+extern jsNode """
+  const io$later = setImmediate;
+"""
+
+extern jsWeb """
+  const io$callbacks = [];
+  const io$messages = new MessageChannel();
+  io$messages.port1.onmessage = () => io$callbacks.shift()();
+  function io$later(callback) {
+    io$callbacks.push(callback);
+    io$messages.port2.postMessage(null);
+  }
+"""
+
 extern llvm """
   declare void @c_yield(%Stack)
 """
 
 extern def spawn[T](task: () => T at {io, async, global}) at async: Unit =
-  js "$effekt.capture(k => { setTimeout(() => k($effekt.unit), 0); return $effekt.run(${task}) })"
+  js "$effekt.capture(k => { io$later(() => k($effekt.unit)); return $effekt.run(${task}) })"
   llvm """
     notail call void @c_yield(%Stack %stack)
     notail call void @run(%Neg ${task})
@@ -61,7 +78,7 @@ extern def spawn[T](task: () => T at {io, async, global}) at async: Unit =
   """
 
 extern def yield() at async: Unit =
-  js "$effekt.capture(k => setTimeout(() => k($effekt.unit), 0))"
+  js "$effekt.capture(k => io$later(() => k($effekt.unit)))"
   llvm """
     notail call void @c_yield(%Stack %stack)
     ret void
