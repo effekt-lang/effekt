@@ -946,7 +946,9 @@ define private void @topLevelSharer(%Environment %environment) {
 }
 
 define private void @topLevelEraser(%Environment %environment) {
-    unreachable ; should never be called
+    ; a suspended task was dropped, for example together with the signal it waits for
+    call void @freeStack(%StackPointer %environment)
+    ret void
 }
 
 define private %Stack @withEmptyStack() {
