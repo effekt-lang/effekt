@@ -1,0 +1,17 @@
+[error] examples/neg/name-based-implicits/skipped_after_error.effekt:7:27: Expected Int but got String. [typer]
+7  def wrongArgument() = one("a")
+                             ^^^
+[error] examples/neg/name-based-implicits/skipped_after_error.effekt:11:20: Cannot typecheck call. [typer]
+11  def noOverload() = two("a")
+                       ^^^^^^^^
+
+    There are multiple overloads, which all fail to check:
+ 9  * def two(x: Int) { ?shown: T => String }: String = shown(MkT())
+          ^^^
+11  |  def noOverload() = two("a")
+    |                         ^^^ Expected Int but got String.
+
+10  * def two(x: Bool) { ?shown: T => String }: String = shown(MkT())
+          ^^^
+11  |  def noOverload() = two("a")
+    |                         ^^^ Expected Bool but got String.
