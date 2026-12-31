@@ -55,14 +55,6 @@ object UnboxInference extends Phase[NameResolved, NameResolved] {
       case sym: (ValueSymbol | symbols.RefBinder) => v
       case sym: BlockSymbol =>
         C.error(pretty"Expected a value, but ${sym.name} is a computation.") {
-          sym match {
-            case c: symbols.Constructor if c.fields.isEmpty =>
-              help(pretty"Use `${v.id}()` to call the constructor.") { insertAfter(v.span, "()") }
-            case c: symbols.Constructor =>
-              help(pretty"Use `${v.id}(...)` to call the constructor.")
-            case _ =>
-              help(pretty"Use `box ${v.id}` to pass it as a value.") { insertBefore(v.span, "box ") }
-          }
           // Heuristic for a specific misunderstanding: Scala sometimes allows calling nullary fns without args, we do not
           sym match {
             case UserFunction(_, _, Nil, Nil, _, _, _, _)
@@ -71,6 +63,14 @@ object UnboxInference extends Phase[NameResolved, NameResolved] {
             case ResumeParam(_) // NOTE: we don't know the type of `resume` here, so this is not _great_ advice...
               => help(pretty"Use `resume(...)` to resume.")
             case _ => ()
+          }
+          sym match {
+            case c: symbols.Constructor if c.fields.isEmpty =>
+              help(pretty"Use `${v.id}()` to call the constructor.") { insertAfter(v.span, "()") }
+            case c: symbols.Constructor =>
+              help(pretty"Use `${v.id}(...)` to call the constructor.")
+            case _ =>
+              help(pretty"Use `box ${v.id}` to pass it as a value.") { insertBefore(v.span, "box ") }
           }
         }
         v
