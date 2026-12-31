@@ -57,19 +57,19 @@ object UnboxInference extends Phase[NameResolved, NameResolved] {
         C.error(pretty"Expected a value, but ${sym.name} is a computation.") {
           sym match {
             case c: symbols.Constructor if c.fields.isEmpty =>
-              help(pretty"Did you mean to call the constructor using `${c.name}()`?") { insertAfter(v.span, "()") }
+              help(pretty"Use `${v.id}()` to call the constructor.") { insertAfter(v.span, "()") }
             case c: symbols.Constructor =>
-              help(pretty"Did you mean to call the constructor using `${c.name}(...)`?")
+              help(pretty"Use `${v.id}(...)` to call the constructor.")
             case _ =>
-              help(pretty"Use `box ${sym.name}` to pass it as a value.") { insertBefore(v.span, "box ") }
+              help(pretty"Use `box ${v.id}` to pass it as a value.") { insertBefore(v.span, "box ") }
           }
           // Heuristic for a specific misunderstanding: Scala sometimes allows calling nullary fns without args, we do not
           sym match {
             case UserFunction(_, _, Nil, Nil, _, _, _, _)
                | TrackedParam.BlockParam(_, Some(BlockType.FunctionType(_, Nil, Nil, _, _)),_, _,  _)
-              => help(pretty"Did you mean to call the function using `${sym.name}()`?") { insertAfter(v.span, "()") }
+              => help(pretty"Use `${v.id}()` to call the function.") { insertAfter(v.span, "()") }
             case ResumeParam(_) // NOTE: we don't know the type of `resume` here, so this is not _great_ advice...
-              => help(pretty"Did you mean to resume using `resume(...)`?")
+              => help(pretty"Use `resume(...)` to resume.")
             case _ => ()
           }
         }
