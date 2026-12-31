@@ -32,7 +32,7 @@ import scala.annotation.tailrec
  * All trees will be annotated with intermediate types (and effects). This is useful for
  * IDE support.
  * Also, after type checking, all definitions of the file will be annotated with their type.
- * On errors, only the annotations produced before the failure are guaranteed to be available.
+ * If a toplevel definition fails, only its annotations produced before the failure are guaranteed to be available.
  *
  * Invariants:
  * -----------
@@ -70,14 +70,16 @@ object Typer extends Phase[NameResolved, Typechecked] {
               flowingInto(builtins.toplevelCaptures) {
                 // We split the type-checking of definitions into "pre-check" and "check"
                 // to allow mutually recursive defs
-                tree.toplevel.foreach { d => precheckDef(d) }
+                tree.toplevel.foreach { d => Context.recovering(d) { precheckDef(d) } }
                 tree.toplevel.foreach { d =>
-                  val Result(_, effs) = synthDef(d)
-                  val unhandled = effs.toEffects
-                  if (unhandled.nonEmpty)
-                    Context.at(d) {
-                      Context.error(pretty"Unhandled effects ${unhandled}")
-                    }
+                  Context.recovering(d) {
+                    val Result(_, effs) = synthDef(d)
+                    val unhandled = effs.toEffects
+                    if (unhandled.nonEmpty)
+                      Context.at(d) {
+                        Context.error(pretty"Unhandled effects ${unhandled}")
+                      }
+                  }
                 }
               }
             }
@@ -1363,7 +1365,7 @@ object Typer extends Phase[NameResolved, Typechecked] {
   )(check: TermSymbol => Result[ValueType])(using Context): Result[ValueType] = {
 
     def candidate(sym: TermSymbol, failure: Option[Failure]) =
-      Candidate(sym, candidateType(sym), failure, Context.definitionTreeOption(sym))
+      Candidate(sym, Try { candidateType(sym) }.toOption, failure, Context.definitionTreeOption(sym))
 
     resolveOverloaded(scopes.iterator.map(inReportedOrder))(sym => tryCandidate(check(sym))) match {
       case Outcome.Resolved(sym, (tpe, st)) =>
@@ -1865,6 +1867,44 @@ trait TyperOps extends ContextOps { self: Context =>
    */
   private [typer] var annotations: Annotations = Annotations.empty
 
+  //<editor-fold desc="(0) Recovery">
+
+  // the toplevel definitions that failed so far
+  private var failed: Set[Symbol] = Set.empty
+
+  /**
+   * Checks a toplevel definition on its own, so that the others can still be checked if it fails.
+   *
+   * What was inferred before the failure is only kept for the IDE: the others start from the typer state before.
+   */
+  private[typer] def recovering(d: source.Def)(check: => Unit): Unit = {
+    val before = backupTyperstate()
+    try { check } catch {
+      case FatalPhaseError(msg) =>
+        if (!msg.reason.isCascade) report(msg)
+        commitTypeAnnotations()
+        restoreTyperstate(before)
+        symbolOption(d.id).foreach { sym =>
+          failed += sym
+          solveCapture(sym)
+        }
+    }
+  }
+
+  // usually solved when leaving the scope of the definition, but checking a failed one does not get there
+  private def solveCapture(s: Symbol): Unit = s match {
+    case s: BlockSymbol => annotations.get(Annotations.Captures, s) match {
+      case Some(capt: CaptUnificationVar) => forceSolve(List(capt))
+      case _ => ()
+    }
+    case _ => ()
+  }
+
+  private def noTypeFor(s: Symbol)(otherwise: => Nothing): Nothing =
+    if (failed contains s) abort(UnavailableType(s)) else otherwise
+
+  //</editor-fold>
+
   //<editor-fold desc="(1) Unification">
 
   /**
@@ -1962,7 +2002,9 @@ trait TyperOps extends ContextOps { self: Context =>
   // first tries to find the type in the local typing context
   // if not found, it tries the global DB, since it might be a symbol of an already checked dependency
   private[typer] def lookup(s: ValueSymbol) =
-    annotations.getOrElse(Annotations.ValueType, s, valueTypeOf(s))
+    annotations.get(Annotations.ValueType, s).orElse(valueTypeOption(s)).getOrElse {
+      noTypeFor(s) { panic(pretty"Cannot find value type for ${s}") }
+    }
 
   private[typer] def lookup(s: BlockSymbol) = (lookupBlockType(s), lookupCapture(s))
 
@@ -1978,18 +2020,21 @@ trait TyperOps extends ContextOps { self: Context =>
         abort(pretty"Cannot find `resume`.") {
           help(pretty"Maybe you are trying to resume inside of an object literal and not as part of `try { ... } with ...`?")
         }
-       else
+       else noTypeFor(s) {
         abort(pretty"Cannot find type for ${s.name} -- forward uses and recursive functions need annotated return types.")
+       }
      }
 
   private[typer] def lookupBlockType(s: BlockSymbol): BlockType =
-    annotations.get(Annotations.BlockType, s).orElse(blockTypeOption(s)).getOrElse(abort(pretty"Cannot find type for ${s.name}."))
+    annotations.get(Annotations.BlockType, s).orElse(blockTypeOption(s)).getOrElse {
+      noTypeFor(s) { abort(pretty"Cannot find type for ${s.name}.") }
+    }
 
   private[typer] def lookupCapture(s: BlockSymbol) =
     annotations.get(Annotations.Captures, s).orElse(captureOfOption(s)).getOrElse {
       s match {
         case b: TrackedParam => CaptureSet(b.capture)
-        case _ => panic(pretty"Shouldn't happen: we do not have a capture for ${s}, yet.")
+        case _ => noTypeFor(s) { panic(pretty"Shouldn't happen: we do not have a capture for ${s}, yet.") }
       }
     }
 
@@ -2072,6 +2117,7 @@ trait TyperOps extends ContextOps { self: Context =>
   private[typer] def initTyperstate(): Unit = {
     annotations = Annotations.empty
     capabilityScope = GlobalCapabilityScope
+    failed = Set.empty
     this.init()
   }
 

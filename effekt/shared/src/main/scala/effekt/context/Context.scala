@@ -167,7 +167,7 @@ def Try[T](block: => T)(using C: Context): Either[util.messages.Failure, T] = {
   result match {
     case Left(cause) if cause.reason.undecided && msgs.forall { m => (m eq cause) || m.severity != Severity.Error } =>
       Left(Failure.Undecided(cause, msgs.filterNot { m => m eq cause }))
-    case Left(_) => Left(Failure.Rejected(msgs))
+    case Left(_) => Left(Failure.Rejected(msgs.filterNot { m => m.reason.isCascade }))
     case Right(r) if msgs.exists { m => m.severity == Severity.Error } => Left(Failure.Rejected(msgs))
     case Right(r) => Right(r)
   }

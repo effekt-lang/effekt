@@ -66,6 +66,9 @@ object messages {
 
     def undecided: Boolean = undecidedBy.nonEmpty
 
+    // only undecided by definitions that failed, and whose own errors are already reported
+    def isCascade: Boolean = undecided && undecidedBy.forall { case _: UnavailableType => true; case _ => false }
+
     // how the claim reads in an output with lines
     def show: List[StructuredMessage] = List(claim) // claim only by default
 
@@ -252,12 +255,21 @@ object messages {
     def errors: EffektMessages = failure.map(_.diagnostics).getOrElse(Vector.empty)
   }
   object Candidate {
-    def apply(symbol: symbols.TermSymbol, tpe: symbols.Type, failure: Option[Failure], definitionTree: Option[source.IdDef]): Candidate =
-      Candidate(pretty"${Piece.Code(fullname(symbol.name))} of type ${tpe}", definitionTree.map(_.span), failure)
+    def apply(symbol: symbols.TermSymbol, tpe: Option[symbols.Type], failure: Option[Failure], definitionTree: Option[source.IdDef]): Candidate =
+      val name = Piece.Code(fullname(symbol.name))
+      val show = tpe.map { tpe => pretty"${name} of type ${tpe}" }.getOrElse(pretty"${name}")
+      Candidate(show, definitionTree.map(_.span), failure)
   }
 
   case class ImplicitMaxRecursion(text: String) extends Reason {
     def claim = pretty"${text}"
+
+    override def undecidedBy = List(this)
+  }
+
+  /** The type of a definition that failed before its type was known. */
+  case class UnavailableType(definition: symbols.Symbol) extends Reason {
+    def claim = pretty"The type of ${definition.name} is not available, since its definition has an error."
 
     override def undecidedBy = List(this)
   }
