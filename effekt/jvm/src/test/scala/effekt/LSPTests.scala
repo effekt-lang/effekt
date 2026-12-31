@@ -445,6 +445,42 @@ class LSPTests extends FunSuite {
     }
   }
 
+  test("a type error in one definition retains the types of all others and an error-free prefix") {
+    withClientAndServer { (client, server) =>
+      val (textDoc, positions) = raw"""
+        |def one(x: Int): Int = x
+        |def broken() = {
+        |  val before = 1
+        |      ↑
+        |  one(1, 2)
+        |}
+        |def usesBroken() = {
+        |  val beforeUse = 2
+        |      ↑
+        |  broken()
+        |}
+        |namespace inner {
+        |  def later() = {
+        |    val unrelated = 3
+        |        ↑
+        |    unrelated
+        |  }
+        |}
+        |def main() = ()
+        |""".textDocumentAndPositions
+      server.didOpen(new DidOpenTextDocumentParams(textDoc))
+
+      val errors = client.receivedDiagnostics().flatMap(_.getDiagnostics.asScala)
+      assertEquals(errors.count(_.getSeverity == DiagnosticSeverity.Error), 1)
+      assert(errors.exists(_.getMessage.getLeft.contains("Wrong number of arguments to one")))
+
+      for ((position, expected) <- positions.zip(List("before: Int", "beforeUse: Int", "unrelated: Int"))) {
+        val hover = server.hover(new HoverParams(textDoc.versionedTextDocumentIdentifier, position)).get()
+        assert(hover.getContents.getRight.getValue.contains(expected))
+      }
+    }
+  }
+
   test("main function return type") {
     withClientAndServer { (client, server) =>
       val (textDoc, range) = raw"""

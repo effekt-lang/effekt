@@ -1,0 +1,12 @@
+[error] examples/neg/typer/recovery/per_definition.effekt:5:16: Wrong number of arguments to one: expected 1 value argument, but got 2 value arguments [typer]
+5  def broken() = one(1, 2)
+                  ^^^^^^^^^
+[error] examples/neg/typer/recovery/per_definition.effekt:13:16: Expected Int but got String. [typer]
+13    val x: Int = "before"
+                   ^^^^^^^^
+[error] examples/neg/typer/recovery/per_definition.effekt:18:23: Wrong number of arguments to one: expected 1 value argument, but got 2 value arguments [typer]
+18  def declared(): Int = one(3, 4)
+                          ^^^^^^^^^
+[error] examples/neg/typer/recovery/per_definition.effekt:19:30: Expected String but got Int. [typer]
+19  def usesDeclared(): String = declared()
+                                 ^^^^^^^^^^

@@ -4,3 +4,6 @@
 [error] examples/neg/existentials.effekt:10:41: Expected C but got Bool. [typer]
 10      def get[C](c: Bool) = { resume((42, c)) }
                                             ^
+[error] examples/neg/existentials.effekt:19:5: Operation get requires additional parameters: [B] [typer]
+19      def get(c: Bool) = { resume((42, c)) }
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

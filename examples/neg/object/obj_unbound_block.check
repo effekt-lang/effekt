@@ -1,3 +1,6 @@
 [error] examples/neg/object/obj_unbound_block.effekt:3:21: Number of block parameters (0) does not match declaration of 'Eff', which expects 2. [typer]
 3  def impl: Eff = new Eff { (a: Int) =>
                        ^
+[error] examples/neg/object/obj_unbound_block.effekt:7:1: Main must return Unit, please use `exit(n)` to return an error code. [typer]
+7  def main() = impl.Eff(1) {x => x} {x => x}
+   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
