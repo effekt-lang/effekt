@@ -1915,6 +1915,37 @@ class LSPTests extends FunSuite {
     }
   }
 
+  test("codeAction is only offered for the text that was compiled") {
+    withClientAndServer(compileOnChange = false) { (client, server) =>
+      def codeActions(textDoc: TextDocumentItem, position: Position): List[String] = {
+        val params = new CodeActionParams()
+        params.setTextDocument(textDoc.versionedTextDocumentIdentifier)
+        params.setRange(new Range(position, position))
+        server.codeAction(params).get().asScala.toList.map { action => action.getRight.getTitle }
+      }
+
+      val (before, position) =
+        """
+          |def foo(x: Int): Int = <" ${ x } ">
+          |                       ↑
+          |""".textDocumentAndPosition
+      server.didOpen(new DidOpenTextDocumentParams(before))
+      assertEquals(codeActions(before, position), List("Close hole"))
+
+      val (after, change) = before.changeTo(
+        """
+          |def bar(x: Int): Int = x + 1000
+          |def foo(x: Int): Int = <" ${ x } ">
+          |""")
+      server.didChange(new DidChangeTextDocumentParams(after.versionedTextDocumentIdentifier, util.List.of(change)))
+      assertEquals(codeActions(after, position), Nil)
+
+      server.didSave(new DidSaveTextDocumentParams(after.versionedTextDocumentIdentifier, after.getText))
+      assertEquals(codeActions(after, position), Nil)
+      assertEquals(codeActions(after, new Position(position.getLine + 1, position.getCharacter)), List("Close hole"))
+    }
+  }
+
   test("codeAction can close hole with statements") {
     withClientAndServer { (client, server) =>
       val (textDoc, range) =

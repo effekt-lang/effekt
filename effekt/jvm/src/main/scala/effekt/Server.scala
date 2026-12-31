@@ -60,6 +60,12 @@ class Server(config: EffektConfig, compileOnChange: Boolean=false) extends Drive
   // Whether the client follows definition links, otherwise a definition is the location of its name.
   private var linkSupport: Boolean = false
 
+  private type DocumentUri = String
+
+  // The client's version of a document, and whether we compiled that version
+  private case class OpenDocument(version: Int, isCompiled: Boolean)
+  private var openDocuments: Map[DocumentUri, OpenDocument] = Map.empty
+
   // LSP Lifecycle
   //
   //
@@ -294,37 +300,40 @@ class Server(config: EffektConfig, compileOnChange: Boolean=false) extends Drive
   //
   //
 
+  private def compile(uri: DocumentUri, text: String): Unit = {
+    openDocuments = openDocuments.updatedWith(uri) { document => document.map(_.copy(isCompiled = true)) }
+    clearDiagnostics(uri)
+    getDriver.compileString(uri, text, getConfig)
+  }
+
+  // Otherwise positions in the tree are not positions in the client's text
+  private def isUpToDate(uri: DocumentUri): Boolean =
+    openDocuments.get(uri).exists(_.isCompiled)
+
   @JsonNotification("textDocument/didChange")
   def didChange(params: DidChangeTextDocumentParams): Unit = {
-    if (!compileOnChange) return
     val document = params.getTextDocument
-    clearDiagnostics(document.getUri)
-    getDriver.compileString(document.getUri, params.getContentChanges.get(0).getText, getConfig)
+    openDocuments += document.getUri -> OpenDocument(document.getVersion, isCompiled = false)
+    if (compileOnChange) compile(document.getUri, params.getContentChanges.get(0).getText)
   }
 
   @JsonNotification("textDocument/didClose")
   def didClose(params: DidCloseTextDocumentParams): Unit = {
-    clearDiagnostics(params.getTextDocument.getUri)
+    val uri = params.getTextDocument.getUri
+    openDocuments -= uri
+    clearDiagnostics(uri)
   }
 
   @JsonNotification("textDocument/didOpen")
   def didOpen(params: DidOpenTextDocumentParams): Unit = {
     val document = params.getTextDocument
-    clearDiagnostics(document.getUri)
-    getDriver.compileString(document.getUri, document.getText, getConfig)
+    openDocuments += document.getUri -> OpenDocument(document.getVersion, isCompiled = false)
+    compile(document.getUri, document.getText)
   }
 
   @JsonNotification("textDocument/didSave")
-  def didSave(params: DidSaveTextDocumentParams): Unit = {
-    val document = params.getTextDocument
-    val text = Option(params.getText) match {
-      case Some(t) => t
-      case None =>
-        return
-    }
-    clearDiagnostics(document.getUri)
-    getDriver.compileString(document.getUri, text, getConfig)
-  }
+  def didSave(params: DidSaveTextDocumentParams): Unit =
+    Option(params.getText).foreach { text => compile(params.getTextDocument.getUri, text) }
 
   // LSP Hover
   //
@@ -526,10 +535,11 @@ class Server(config: EffektConfig, compileOnChange: Boolean=false) extends Drive
   @JsonRequest("textDocument/codeAction")
   @ResponseJsonAdapter(classOf[CodeActionResponseAdapter])
   def codeAction(params: CodeActionParams): CompletableFuture[util.List[messages.Either[Command, CodeAction]]] = {
+    val uri = params.getTextDocument.getUri
     val codeActions = for {
-      position <- sources.get(params.getTextDocument.getUri).map { source =>
-        fromLSPPosition(params.getRange.getStart, source)
-      };
+      source <- sources.get(uri)
+      if isUpToDate(uri)
+      position = fromLSPPosition(params.getRange.getStart, source)
       codeActions = for {
         trees <- getTreesAt(position)(using context).toVector
         actions <- trees.flatMap { t => action(t)(using context) }
