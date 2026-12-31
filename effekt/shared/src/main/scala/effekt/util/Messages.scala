@@ -1,7 +1,7 @@
 package effekt
 package util
 
-import effekt.source.{Span, Tree}
+import effekt.source.{Origin, Span, Tree}
 import effekt.symbols.{Capture, Captures, Effects, ErrorMessageInterpolator, Name, QualifiedName, TypePrinter}
 import kiama.util.Range
 
@@ -36,8 +36,8 @@ object messages {
   enum Subdiagnostic {
     /** A fact about the diagnostic, possibly at its own place. */
     case Note(text: StructuredMessage, at: Option[Span])
-    /** A way to fix the diagnostic. */
-    case Help(text: StructuredMessage)
+    /** A way to fix the diagnostic. Its edits, if any, are applied together and make the diagnostic disappear. */
+    case Help(text: StructuredMessage, edits: List[Edit])
 
     def text: StructuredMessage
   }
@@ -54,7 +54,29 @@ object messages {
     }
   }
 
-  def help(text: StructuredMessage)(using S: Subdiagnostics): Unit = S.collected += Subdiagnostic.Help(text)
+  /** Replaces the code at a span by [[text]]. */
+  case class Edit(at: Span, text: String)
+
+  final class Edits private () {
+    private[messages] val collected = scala.collection.mutable.ListBuffer.empty[Edit]
+  }
+  object Edits {
+    /** Handler for Edits. */
+    def apply(block: Edits ?=> Unit): List[Edit] = {
+      val E = new Edits()
+      block(using E)
+      val edits = E.collected.toList
+      // only code that the user wrote can be edited
+      if (edits.forall { e => e.at.origin == Origin.Real }) edits else Nil
+    }
+  }
+
+  def replace(at: Span, text: String)(using E: Edits): Unit = E.collected += Edit(at, text)
+  def insertBefore(at: Span, text: String)(using Edits): Unit = replace(at.copy(to = at.from), text)
+  def insertAfter(at: Span, text: String)(using Edits): Unit = replace(at.copy(from = at.to), text)
+
+  def help(text: StructuredMessage)(using S: Subdiagnostics): Unit = S.collected += Subdiagnostic.Help(text, Nil)
+  def help(text: StructuredMessage)(edits: Edits ?=> Unit)(using S: Subdiagnostics): Unit = S.collected += Subdiagnostic.Help(text, Edits(edits))
   def note(text: StructuredMessage, at: Option[Span] = None)(using S: Subdiagnostics): Unit = S.collected += Subdiagnostic.Note(text, at)
 
   /** The exact (open) kind of an issue of a diagnostic. */

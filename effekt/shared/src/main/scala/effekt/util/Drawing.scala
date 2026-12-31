@@ -51,7 +51,7 @@ object Drawing {
 
   private def block(s: Subdiagnostic): Block = s match {
     case Subdiagnostic.Note(text, at) => Block.Item(ItemKind.Note, text, at.toList.flatMap(excerpt), Body.empty)
-    case Subdiagnostic.Help(text)     => Block.Item(ItemKind.Help, text, Nil, Body.empty)
+    case Subdiagnostic.Help(text, _)  => Block.Item(ItemKind.Help, text, Nil, Body.empty)
   }
 
   // the code at a span with markings
