@@ -324,7 +324,7 @@ trait Compiler[Executable] {
     case CoreTransformed(source, tree, mod, core) =>
       val main = Context.ensureMainExists(mod)
       val anfed = BindSubexpressions.transform(core)
-      val program = machine.Transformer.transform(main, anfed)
+      val program = machine.ReferenceCounting.transform(machine.Transformer.transform(main, anfed))
       (mod, main, program)
   }
 

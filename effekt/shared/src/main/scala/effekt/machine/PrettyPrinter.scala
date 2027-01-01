@@ -126,6 +126,12 @@ object PrettyPrinter extends ParenPrettyPrinter {
       "let" <+> name <+> ":" <+> toDoc(name.tpe) <+> "=" <+> "coerce" <+> value <+> ":" <+> toDoc(value.tpe) <> ";" <> line <> toDocStmts(rest)
 
     case Hole(span) => "<>" <+> s"// @ ${span.range.from.format}"
+
+    case Share(value, rest) =>
+      "share" <+> toDoc(value) <> ";" <> line <> toDocStmts(rest)
+
+    case Erase(value, rest) =>
+      "erase" <+> toDoc(value) <> ";" <> line <> toDocStmts(rest)
   }
 
   def nested(content: Doc): Doc = group(nest(line <> content))

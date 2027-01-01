@@ -63,4 +63,9 @@ def freeVariables(statement: Statement): ListSet[Variable] =
     case Coerce(name, value, rest) =>
       ListSet(value) ++ (freeVariables(rest) - name)
     case Hole(_) => ListSet.empty
+    // the uses in the rest determine the order
+    case Share(value, rest) =>
+      freeVariables(rest) + value
+    case Erase(value, rest) =>
+      freeVariables(rest) + value
   }
