@@ -2,19 +2,28 @@
 #define EFFEKT_IO_C
 
 #include <uv.h>
+#include <signal.h>
 #include <string.h> // to compare flag names
 
 // Println and Readln and Random
 // -----------------------------
 
+// Printing has no error channel, so once the reader of standard output is gone, the program ends as by `SIGPIPE` (which `main` ignores)
+static void c_io_print_failed() {
+    if (errno == EPIPE) {
+        signal(SIGPIPE, SIG_DFL);
+        raise(SIGPIPE);
+    }
+}
+
 void c_io_print(String text) {
-    fwrite(c_bytearray_data(text), 1, text.tag, stdout);
+    if (fwrite(c_bytearray_data(text), 1, text.tag, stdout) < text.tag) c_io_print_failed();
     erasePositive(text);
 }
 
 void c_io_println(String text) {
     c_io_print(text);
-    putchar('\n');
+    if (putchar('\n') == EOF) c_io_print_failed();
 }
 
 String c_io_readln() {
