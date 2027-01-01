@@ -208,6 +208,11 @@ enum Statement {
   case LiteralBool(name: Variable, value: Boolean, rest: Statement)
 
   /**
+   * let x = (); s
+   */
+  case LiteralUnit(name: Variable, rest: Statement)
+
+  /**
    * let x = "hello"; s
    */
   case LiteralUTF8String(name: Variable, utf8: Array[Byte], rest: Statement)
@@ -246,6 +251,7 @@ enum Type {
   case Int()
   case Byte()
   case Bool()
+  case Unit()
   case Double()
   case Reference(tpe: Type)
   case CTpe(tpe: CType)
@@ -258,8 +264,6 @@ object builtins {
    * Blocks types are interfaces with a single operation.
    */
   val Apply: Tag = 0
-
-  val Unit: Tag = 0
 
   val True: Tag = 1
   val False: Tag = 0

@@ -96,6 +96,7 @@
 %Double = type double
 %Byte = type i8
 %Bool = type i1
+%Unit = type {}
 %Char = type i64
 
 ; Foreign imports
@@ -943,7 +944,7 @@ define private void @freeStack(%StackPointer %stackPointer) alwaysinline {
 
 ; RTS initialization
 
-define private tailcc void @topLevel(%Stack %stack, %StackPointer %stackPointer, %Pos %val) "no_callee_saved_registers"
+define private tailcc void @topLevel(%Stack %stack, %StackPointer %stackPointer, %Unit %val) "no_callee_saved_registers"
     prefix [2 x i64] [i64 sub (i64 ptrtoint (ptr @topLevelSharer to i64), i64 ptrtoint (ptr @topLevel to i64)),
                       i64 sub (i64 ptrtoint (ptr @topLevelEraser to i64), i64 ptrtoint (ptr @topLevel to i64))] {
     call %Stack @finishStack(%Stack %stack)
@@ -1102,6 +1103,14 @@ define ccc %Pos @coerceBoolPos(%Bool %input) {
     %boxed1 = insertvalue %Pos zeroinitializer, i64 %extended, 0
     %boxed2 = insertvalue %Pos %boxed1, %Object null, 1
     ret %Pos %boxed2
+}
+
+define ccc %Pos @coerceUnitPos(%Unit %input) {
+    ret %Pos zeroinitializer
+}
+
+define ccc %Unit @coercePosUnit(%Pos %input) {
+    ret %Unit zeroinitializer
 }
 
 define ccc %Bool @coercePosBool(%Pos %input) {
