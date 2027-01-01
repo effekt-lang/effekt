@@ -17,6 +17,9 @@ trait TypeUnifier {
   def requireUpperBound(x: UnificationVar, tpe: ValueType, ctx: ErrorContext): Unit
   def requireEqual(x: UnificationVar, tpe: ValueType, ctx: ErrorContext): Unit
 
+  /** Whether `tpe` is a larger type that contains [[x]], so that the two can never be equal */
+  def occurs(x: UnificationVar, tpe: ValueType): Boolean
+
   def requireSubregion(lower: Captures, upper: Captures, ctx: ErrorContext): Unit
 
   def requireConcrete(eff: InterfaceType, ctx: ErrorContext): Unit
@@ -36,6 +39,9 @@ trait TypeUnifier {
 
   def unifyValueTypes(tpe1: ValueType, tpe2: ValueType, ctx: ErrorContext): Unit = (tpe1, tpe2, ctx.polarity, ctx.coercible) match {
     case (t, s, _, _) if t == s => ()
+
+    case (ValueTypeRef(s: UnificationVar), t, _, _) if occurs(s, t) => error(tpe1, tpe2, ctx)
+    case (s, ValueTypeRef(t: UnificationVar), _, _) if occurs(t, s) => error(tpe1, tpe2, ctx)
 
     case (ValueTypeRef(s: UnificationVar), t: ValueType, Covariant, _) => requireUpperBound(s, t, ctx)
     case (s: ValueType, ValueTypeRef(t: UnificationVar), Covariant, _) => requireLowerBound(t, s, ctx)

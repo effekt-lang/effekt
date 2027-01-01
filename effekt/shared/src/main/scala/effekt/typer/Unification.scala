@@ -241,6 +241,16 @@ trait Unification extends TypeUnifier, TypeMerger, TypeInstantiator, ErrorReport
     }
   }
 
+  def occurs(x: UnificationVar, tpe: ValueType): Boolean =
+    def mentions(tpe: ValueType): Boolean = unknowns(tpe).exists {
+      case y: UnificationVar => constraints.isEqual(x, y) || constraints.typeOf(y).exists(mentions)
+      case _ => false
+    }
+    tpe match {
+      case ValueTypeRef(y: UnificationVar) => constraints.typeOf(y).exists(mentions)
+      case _ => mentions(tpe)
+    }
+
   def requireEqual(x: UnificationVar, tpe: ValueType, ctx: ErrorContext): Unit =
     requireLowerBound(x, tpe, ctx)
     requireUpperBound(x, tpe, ctx)

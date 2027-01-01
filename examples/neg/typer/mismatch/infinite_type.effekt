@@ -1,0 +1,9 @@
+// no type is equal to a box of itself
+type Box[A] { Empty(); MkBox(value: A) }
+
+def same[A](x: A, y: A): Unit = ()
+
+def main() = {
+  val empty = Empty()
+  same(empty, MkBox(empty))
+}
