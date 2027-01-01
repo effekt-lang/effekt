@@ -1,0 +1,30 @@
+record Entry[A, B](key: A, value: B)
+
+// the signature mentions an instance of a generic data type
+extern def same(entry: Entry[Int, Option[String]]) at io: Entry[Int, Option[String]] =
+  js "${entry}"
+  chez "${entry}"
+  llvm """
+    ret %Pos ${entry}
+  """
+
+// the signature mentions one instance per type argument
+extern def samePoly[A](entry: Entry[A, List[A]], other: Option[Int]) at io: Entry[A, List[A]] =
+  js "${entry}"
+  chez "${entry}"
+  llvm """
+    call void @erasePositive(%Pos ${other})
+    ret %Pos ${entry}
+  """
+
+def twice[A](x: A) = samePoly(Entry(x, [x, x]), Some(0))
+
+def main() = {
+  val entry = same(Entry(1, Some("one")))
+  println(entry.key)
+  println(entry.value.getOrElse { "none" })
+
+  println(samePoly(Entry("a", ["b"]), None()).key)
+  println(twice(true).value.size)
+  println(twice(Some(42)).key.getOrElse { 0 })
+}
