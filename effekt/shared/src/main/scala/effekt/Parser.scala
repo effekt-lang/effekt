@@ -1052,7 +1052,7 @@ class Parser(tokens: Seq[Token], source: Source) {
 
   def implicitResume: IdDef =
     nonterminal:
-      IdDef("resume", span())
+      IdDef("resume", span().synthesized)
 
   def matchClause(): MatchClause =
     nonterminal:
@@ -1430,7 +1430,7 @@ class Parser(tokens: Seq[Token], source: Source) {
       many(() => spanned(expr()), `[`, `,`, `]`).unspan.foldRight(NilTree) { ConsTree }
 
   private def NilTree: Term =
-    Call(IdTarget(IdRef(List(), "Nil", span())), Nil, Many.empty(span().emptyAfter), Many.empty(span().emptyAfter), span())
+    Call(IdTarget(IdRef(List(), "Nil", span().synthesized)), Nil, Many.empty(span().emptyAfter), Many.empty(span().emptyAfter), span())
 
   private def ConsTree(el: Spanned[Term], rest: Term): Term =
     Call(
