@@ -174,16 +174,18 @@ object Transformer {
 
         val stack = getStack()
         val stackPointer = getStackPointer()
+        val objects = BC.objects
         def labelClause(clause: machine.Clause, isDefault: Boolean): String = {
           implicit val BC = BlockContext()
           BC.stack = stack
           BC.stackPointer = stackPointer
+          BC.objects = objects
 
+          // the fields stay owned by the scrutinee
           fields match {
             case Some(fields) =>
-              // the fields stay owned by the scrutinee (see `machine.Consume`)
               loadObject(fields, clause.parameters)
-              FC.objects = FC.objects.updated(value.name, fields)
+              if (!isDefault) BC.objects = objects.updated(value, (fields, clause.parameters))
             case None => assert(clause.parameters.isEmpty, "A `Bool` has no fields")
           }
 
@@ -473,22 +475,19 @@ object Transformer {
         }
         transform(rest)
 
-      case machine.Share(value, rest) =>
-        shareValue(value)
-        transform(rest)
-
-      case machine.Erase(value, rest) =>
-        eraseValue(value)
-        transform(rest)
-
-      case machine.Consume(value, fields, rest) =>
-        if (fields.nonEmpty) {
-          val `object` = FC.objects.getOrElse(value.name, {
-            val extracted = LocalReference(objectType, freshName("fields"))
-            emit(ExtractValue(extracted.name, transform(value), 1))
-            extracted
-          })
-          emit(Call("_", Ccc(), VoidType(), getConsumer(fields, freeVariables(rest)), List(`object`)))
+      case machine.Share(_, _) | machine.Erase(_, _) =>
+        val (shared, erased, rest) = sharesAndErases(statement)
+        // where the fields of an erased value are known, they move out of it instead of being shared
+        // (`machine.ReferenceCounting` erases a value at most once here, so they move out only once)
+        val moved = erased.flatMap { value => BC.objects.get(value) }.flatMap { case (_, fields) => fields.filter(shared.contains) }
+        shared.diff(moved).foreach(shareValue)
+        erased.foreach { value =>
+          BC.objects.get(value) match {
+            case Some((_, Nil)) => ()
+            case Some((fields, environment)) =>
+              emit(Call("_", Ccc(), VoidType(), getConsumer(environment, moved.toSet), List(fields)))
+            case None => eraseValue(value)
+          }
         }
         transform(rest)
 
@@ -691,6 +690,14 @@ object Transformer {
       storeEnvironmentAt(environmentPointer, environment, alias);
     }
   }
+
+  /** The values that `statement` first shares and erases, and what follows. Sharing can always happen before erasing. */
+  def sharesAndErases(statement: machine.Statement): (List[machine.Variable], List[machine.Variable], machine.Statement) =
+    statement match {
+      case machine.Share(value, rest) => val (shared, erased, next) = sharesAndErases(rest); (value :: shared, erased, next)
+      case machine.Erase(value, rest) => val (shared, erased, next) = sharesAndErases(rest); (shared, value :: erased, next)
+      case _ => (Nil, Nil, statement)
+    }
 
   def getConsumer(environment: machine.Environment, freeInBody: Set[machine.Variable])(using C: ModuleContext): ConstantGlobal = {
     val types = environment.map { _.tpe }
@@ -1051,8 +1058,6 @@ object Transformer {
 
   class FunctionContext() {
     var basicBlocks: List[BasicBlock] = List();
-    // the objects of the scrutinees of the switches around the current statement
-    var objects: Map[String, Operand] = Map.empty;
   }
 
   def emit(basicBlock: BasicBlock)(using C: FunctionContext) =
@@ -1061,6 +1066,8 @@ object Transformer {
   class BlockContext() {
     var stack: Operand = LocalReference(stackType, "stack");
     var stackPointer: Operand = LocalReference(stackPointerType, "stackPointer");
+    // the values whose fields are known in this block, with their object
+    var objects: Map[machine.Variable, (Operand, machine.Environment)] = Map.empty;
     var instructions: List[Instruction] = List();
   }
 

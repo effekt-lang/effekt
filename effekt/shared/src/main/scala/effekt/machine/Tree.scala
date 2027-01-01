@@ -107,7 +107,6 @@ case class Definition(label: Label, body: Statement)
  *     │─ [[ Hole ]]
  *     │─ [[ Share ]]
  *     │─ [[ Erase ]]
- *     │─ [[ Consume ]]
  *
  * --------------------------------------------------
  */
@@ -126,8 +125,8 @@ enum Statement {
   /**
    * e.g. switch v { (x1, ...) => s1; ... }
    *
-   * The switch inspects `v` without consuming it: the clauses bind its fields, which stay owned by `v`
-   * (see [[Consume]]).
+   * The switch inspects `v` without consuming it: the clauses bind its fields, which stay owned by `v`.
+   * A clause that needs a field after erasing `v` shares it before.
    */
   case Switch(scrutinee: Variable, clauses: List[(Int, Clause)], default: Option[Clause])
 
@@ -246,15 +245,6 @@ enum Statement {
    * e.g. erase v; s
    */
   case Erase(value: Variable, rest: Statement)
-
-  /**
-   * e.g. consume v (x1, ...); s
-   *
-   * In a clause of a switch on `v` that binds the fields `x1, ...`: consumes `v`, after which the
-   * fields that `s` uses are values of their own (the others are erased). Means the same as sharing
-   * the fields that `s` uses and erasing `v`.
-   */
-  case Consume(value: Variable, fields: Environment, rest: Statement)
 }
 export Statement.*
 

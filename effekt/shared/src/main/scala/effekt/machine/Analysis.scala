@@ -5,8 +5,8 @@ package analysis
 import scala.collection.immutable.ListSet
 
 // Free variables in order of first occurrence for stability (used by codegen to determine param/arg/env order).
-// The variables that only `share`, `erase` and `consume` use come last, so that making reference counting
-// explicit keeps the order.
+// The variables that only `share` and `erase` use come last, so that making reference counting explicit keeps
+// the order.
 def freeVariables(clauses: List[Clause]): ListSet[Variable] = free(clauses, false) ++ free(clauses, true)
 
 def freeVariables(clause: Clause): ListSet[Variable] = free(clause, false) ++ free(clause, true)
@@ -75,6 +75,4 @@ private def free(statement: Statement, rc: Boolean): ListSet[Variable] =
       if rc then ListSet(value) ++ free(rest, rc) else free(rest, rc)
     case Erase(value, rest) =>
       if rc then ListSet(value) ++ free(rest, rc) else free(rest, rc)
-    case Consume(value, fields, rest) =>
-      if rc then ListSet(value) ++ ListSet.from(fields) ++ free(rest, rc) else free(rest, rc)
   }

@@ -132,9 +132,6 @@ object PrettyPrinter extends ParenPrettyPrinter {
 
     case Erase(value, rest) =>
       "erase" <+> toDoc(value) <> ";" <> line <> toDocStmts(rest)
-
-    case Consume(value, fields, rest) =>
-      "consume" <+> toDoc(value) <+> parens(fields map toDoc) <> ";" <> line <> toDocStmts(rest)
   }
 
   def nested(content: Doc): Doc = group(nest(line <> content))

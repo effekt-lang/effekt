@@ -7,7 +7,7 @@ import scala.collection.immutable.ListSet
 import scala.collection.mutable
 
 /**
- * Makes reference counting explicit, by inserting [[Share]], [[Erase]] and [[Consume]].
+ * Makes reference counting explicit, by inserting [[Share]] and [[Erase]].
  *
  * A value of a counted type (see [[isCounted]]) is either owned or borrowed at each point of a statement.
  * An owned value is consumed exactly once. These statements consume the values they are given:
@@ -16,7 +16,7 @@ import scala.collection.mutable
  *   - `make` and `new` (the values they store), `var` and `storeVar` (the value they store),
  *   - `push` and `reset` (the free variables of their frame), `resume` (the resumption),
  *   - `let!` (its arguments), and `coerce` between counted types,
- *   - `erase`, and `consume` (the scrutinee of a switch).
+ *   - `erase`.
  *
  * An owned value is shared before each such use but its last one, and erased right after it is bound if
  * it is not used at all. A borrowed value is never consumed: it is shared before each such use.
@@ -30,9 +30,9 @@ import scala.collection.mutable
  * A borrowed value stays alive as long as the frames below are not captured, so `shift` shares the
  * borrowed values that its rest uses, which then owns them.
  *
- * A switch on an owned value inspects it without consuming it: each of its clauses consumes it with
- * `consume` (or `erase`, in a default clause), after which the fields are owned. Each clause erases the
- * owned values that other clauses use and it does not.
+ * A switch only inspects its scrutinee. If the scrutinee is owned, each clause first shares the fields it
+ * uses, which makes them owned. Then it erases the owned values it does not use itself: the scrutinee, and
+ * those that other clauses use.
  *
  * A parameter of a label is borrowed, unless the label consumes it or a caller passes it a value the
  * caller owns (a caller could not erase it after the `jump`, which is its last statement). Parameters of
@@ -105,24 +105,16 @@ object ReferenceCounting {
     case Construct(name, tag, arguments, rest) =>
       consume(arguments, freeVariables(rest), Construct(name, tag, arguments, eraseUnused(List(name), transform(rest))))
 
-    case Switch(scrutinee, clauses, default) if C.isBorrowed(scrutinee) =>
-      val freeInClauses = ListSet.from(clauses.flatMap(freeVariables)) ++ default.map(freeVariables).getOrElse(ListSet.empty)
+    case Switch(scrutinee, clauses, default) =>
+      val free = ListSet(scrutinee) ++ clauses.flatMap(freeVariables) ++ default.map(freeVariables).getOrElse(ListSet.empty)
       def clause(c: Clause): Clause = c match {
+        case Clause(fields, body) if C.isBorrowed(scrutinee) =>
+          Clause(fields, eraseOthers(free, c, transform(body)(using C.borrowing(fields))))
         case Clause(fields, body) =>
-          Clause(fields, eraseOthers(freeInClauses, c, transform(body)(using C.borrowing(fields))))
+          val rest = eraseOthers(free, c, transform(body))
+          Clause(fields, share(fields.filter(freeVariables(rest).contains), rest))
       }
       Switch(scrutinee, clauses.map { case (tag, c) => (tag, clause(c)) }, default.map(clause))
-
-    case Switch(scrutinee, clauses, default) =>
-      val freeInClauses = ListSet.from(clauses.flatMap(freeVariables)) ++ default.map(freeVariables).getOrElse(ListSet.empty)
-      def clause(c: Clause, isDefault: Boolean): Clause = c match {
-        case Clause(fields, body) =>
-          val rest = eraseOthers(freeInClauses, c, transform(body))
-          Clause(fields, if (isDefault) erase(List(scrutinee), rest) else Consume(scrutinee, fields, rest))
-      }
-      consume(List(scrutinee), freeInClauses, Switch(scrutinee,
-        clauses.map { case (tag, c) => (tag, clause(c, isDefault = false)) },
-        default.map(clause(_, isDefault = true))))
 
     case New(name, operations, rest) =>
       consume(freeVariables(operations).toList, freeVariables(rest),
@@ -179,7 +171,7 @@ object ReferenceCounting {
 
     case Hole(span) => Hole(span)
 
-    case Share(_, _) | Erase(_, _) | Consume(_, _, _) =>
+    case Share(_, _) | Erase(_, _) =>
       sys.error("Reference counting is already explicit")
   }
 
@@ -216,9 +208,9 @@ object ReferenceCounting {
     erase(values.filterNot(used.contains), statement)
   }
 
-  /** In a clause of a switch, erases the owned values that other clauses use and it does not. */
-  def eraseOthers(freeInClauses: ListSet[Variable], clause: Clause, statement: Statement)(using C: Context): Statement = {
+  /** In a clause of a switch, erases the owned values among the free variables of the switch that it does not use. */
+  def eraseOthers(free: ListSet[Variable], clause: Clause, statement: Statement)(using C: Context): Statement = {
     val used = freeVariables(clause)
-    erase(freeInClauses.toList.filterNot(used.contains), statement)
+    erase(free.toList.filterNot(used.contains), statement)
   }
 }
