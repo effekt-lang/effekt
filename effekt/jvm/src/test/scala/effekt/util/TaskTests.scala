@@ -12,6 +12,7 @@ class TaskTests extends munit.FunSuite {
     given Context = driver.context
 
     var timestamps: Map[String, Long] = Map.empty.withDefaultValue(0)
+    var whileRunning: String => Unit = _ => ()
 
     private val dependencies = Map(
       "a" -> Nil,
@@ -20,7 +21,10 @@ class TaskTests extends munit.FunSuite {
 
     private object check extends Task[String, Result] {
       val taskName = "check"
-      def run(input: String)(implicit C: Context) = Some(Result(dependencies(input).flatMap { name => this(name) }))
+      def run(input: String)(implicit C: Context) = {
+        whileRunning(input)
+        Some(Result(dependencies(input).flatMap { name => this(name) }))
+      }
       def fingerprint(key: String) = timestamps(key)
     }
 
@@ -52,5 +56,12 @@ class TaskTests extends munit.FunSuite {
 
     val List(a, b) = results("main").dependencies: @unchecked
     assert(b.dependencies.head eq a)
+  }
+
+  test("results are recomputed if a dependency changed while it was computed") {
+    val results = Results()
+    results.whileRunning = name => if (name == "a") results.timestamps += "a" -> 1
+    val main = results("main")
+    assert(results("main") ne main)
   }
 }

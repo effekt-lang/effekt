@@ -125,6 +125,9 @@ object Task { build =>
   def compute[K, V](target: Target[K, V])(using C: Context): Option[V] = {
     // log(s"computing for ${target}")
 
+    // it can change while the task is running, and the result is then already out of date
+    val info = new Info(target, target.fingerprint)
+
     // capture the messages, so they can be replayed later
     val (depends, (msgs, res)) = C.withTrace {
       C.withMessages {
@@ -133,7 +136,7 @@ object Task { build =>
     }
     C.messaging.append(msgs)
 
-    val tr = Trace(new Info(target, target.fingerprint), depends, res, msgs)
+    val tr = Trace(info, depends, res, msgs)
     build.update(target, tr)
 
     // for the potential parent task, we append our trace to the existing one
