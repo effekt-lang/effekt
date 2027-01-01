@@ -391,7 +391,7 @@ class Server(config: EffektConfig, compileOnChange: Boolean=false) extends Drive
       decl <- getSourceTreeFor(sym)
       kind <- getSymbolKind(sym)
       detail <- getInfoOf(sym)(using context)
-      if !decl.span.isMissing
+      if isWritten(id) && !decl.span.isMissing
       declRange = convertRange(decl.span.range)
       idRange = convertRange(id.span.range)
     } yield new DocumentSymbol(sym.name.name, kind, declRange, idRange, detail.header)

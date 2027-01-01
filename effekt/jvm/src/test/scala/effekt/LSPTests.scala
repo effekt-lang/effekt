@@ -945,6 +945,31 @@ class LSPTests extends FunSuite {
     }
   }
 
+  test("Code generated for a declaration is not visible in the editor") {
+    // `repr` is derived for `R` and `Void`, at the position of their declarations
+    val content = """record R(foo: Int)
+                    |         ↑
+                    |type Void {}
+                    |def a(r: R) = r.foo
+                    |"""
+    withClientAndServer { (client, server) =>
+      val (textDoc, position) = content.textDocumentAndPosition
+      val id = textDoc.versionedTextDocumentIdentifier
+      server.didOpen(new DidOpenTextDocumentParams(textDoc))
+
+      val hover = server.hover(new HoverParams(id, position)).get()
+      assert(hover.getContents.getRight.getValue.contains("foo: Int"))
+
+      val symbols = server.documentSymbol(new DocumentSymbolParams(id)).get().asScala.map(_.getRight.getName).toSet
+      assertEquals(symbols, Set("foo", "a", "r"))
+
+      val hints = server.inlayHint(new InlayHintParams(id, new Range(new Position(0, 0), new Position(2, 0)))).get()
+      assertEquals(hints.asScala.toList, Nil)
+
+      assertEquals(codeActionsAt(server, textDoc, new Position(1, 5)), Nil)
+    }
+  }
+
   test("Hovering over documented symbol shows doc comment") {
     withClientAndServer { (client, server) =>
       val (textDoc, cursor) = raw"""
