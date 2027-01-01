@@ -1,0 +1,13 @@
+import io
+import io/error
+import io/network
+
+// A program that leaves a connection open ends normally
+def main(): Unit = {
+  with on[IOError].panic
+  val server = bind("127.0.0.1", 0)
+  spawn(box { on[IOError].panic { listen(server, box { peer => () }) } })
+  val client = connect("127.0.0.1", port(server))
+  shutdown(server)
+  println("done")
+}
