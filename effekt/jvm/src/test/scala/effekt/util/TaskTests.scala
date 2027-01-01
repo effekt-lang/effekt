@@ -1,0 +1,67 @@
+package effekt
+package util
+
+import effekt.context.Context
+
+class TaskTests extends munit.FunSuite {
+  // like modules, which have fresh symbols each time we check them
+  class Result(val dependencies: List[Result])
+
+  class Results {
+    private val driver = new Driver {}
+    given Context = driver.context
+
+    var timestamps: Map[String, Long] = Map.empty.withDefaultValue(0)
+    var whileRunning: String => Unit = _ => ()
+
+    private val dependencies = Map(
+      "a" -> Nil,
+      "b" -> List("a"),
+      "main" -> List("a", "b"))
+
+    private object check extends Task[String, Result] {
+      val taskName = "check"
+      def run(input: String)(implicit C: Context) = {
+        whileRunning(input)
+        Some(Result(dependencies(input).flatMap { name => this(name) }))
+      }
+      def fingerprint(key: String) = timestamps(key)
+    }
+
+    def apply(name: String): Result = check(name).get
+  }
+
+  test("results are reused if nothing changed") {
+    val results = Results()
+    val main = results("main")
+    results("a")
+    assert(results("main") eq main)
+  }
+
+  test("results are recomputed if a dependency changed") {
+    val results = Results()
+    val main = results("main")
+    results.timestamps += "a" -> 1
+    assert(results("main") ne main)
+  }
+
+  test("results are not reused with another result of a dependency") {
+    val results = Results()
+    results("b")
+
+    // `a` changes, is needed, and then changes back
+    results.timestamps += "a" -> 1
+    results("a")
+    results.timestamps += "a" -> 0
+
+    val List(a, b) = results("main").dependencies: @unchecked
+    assert(b.dependencies.head eq a)
+  }
+
+  test("results are recomputed if a dependency changed while it was computed") {
+    val results = Results()
+    results.whileRunning = name => if (name == "a") results.timestamps += "a" -> 1
+    val main = results("main")
+    assert(results("main") ne main)
+  }
+}
