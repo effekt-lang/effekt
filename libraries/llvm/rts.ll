@@ -147,14 +147,103 @@ define private noalias %Object @newObject(%Eraser %eraser, i64 %environmentSize)
     %headerSize = ptrtoint ptr getelementptr (%Header, ptr null, i64 1) to i64
     %size = add i64 %environmentSize, %headerSize
     %object = call ptr @malloc(i64 %size)
+    call void @initializeObject(%Object %object, %Eraser %eraser)
+    ret %Object %object
+}
+
+; An object in a slot of the given size (see below)
+define private noalias %Object @newSlotObject(%Eraser %eraser, i64 %slotSize) alwaysinline {
+    %object = call ptr @acquireSlot(i64 %slotSize)
+    call void @initializeObject(%Object %object, %Eraser %eraser)
+    ret %Object %object
+}
+
+define private void @initializeObject(%Object %object, %Eraser %eraser) alwaysinline {
     %objectReferenceCount = getelementptr %Header, ptr %object, i64 0, i32 0
     %objectEraser = getelementptr %Header, ptr %object, i64 0, i32 1
-    ; if malloc happens to give us memory that was used for storing an eraser before,
+    ; if we happen to get memory that was used for storing an eraser before,
     ; we need to make sure that it is no longer considered invariant by llvm
     %objectEraser_laundered = call ptr @llvm.launder.invariant.group(ptr %objectEraser)
     store %ReferenceCount 0, ptr %objectReferenceCount, !alias.scope !14, !noalias !24
     store %Eraser %eraser, ptr %objectEraser_laundered, !alias.scope !14, !noalias !24, !invariant.group !60
-    ret %Object %object
+    ret void
+}
+
+; Small object allocator
+;
+; Objects of at most 128 bytes that the generator allocates live in slots, whose sizes are multiples of 16 bytes.
+; When an object dies, its slot goes onto the free list for its size, linked through the first word, and the next
+; object of that size reuses it. If there is none, a new slot is cut off the current chunk of memory, and when that
+; is used up, off the next one. Slots are never returned to the system allocator. All other objects, such as those
+; that C allocates with `effekt_alloc`, use the system allocator.
+
+; Indexed by size / 16
+@freeSlots = private global [9 x ptr] zeroinitializer
+
+; The unused rest of the current chunk
+@chunk = private global ptr null
+@chunkEnd = private global ptr null
+
+define private ptr @freeSlotList(i64 %size) alwaysinline {
+    %index = lshr exact i64 %size, 4
+    %list = getelementptr [9 x ptr], ptr @freeSlots, i64 0, i64 %index
+    ret ptr %list
+}
+
+define private ptr @acquireSlot(i64 %size) alwaysinline {
+entry:
+    %list = call ptr @freeSlotList(i64 %size)
+    %head = load ptr, ptr %list
+    %isEmpty = icmp eq ptr %head, null
+    br i1 %isEmpty, label %cut, label %reuse
+
+reuse:
+    %next = load ptr, ptr %head, !alias.scope !14, !noalias !24
+    store ptr %next, ptr %list
+    ret ptr %head
+
+cut:
+    %slot = load ptr, ptr @chunk
+    %rest = getelementptr i8, ptr %slot, i64 %size
+    %end = load ptr, ptr @chunkEnd
+    %fits = icmp ule ptr %rest, %end
+    br i1 %fits, label %take, label %fetch
+
+take:
+    store ptr %rest, ptr @chunk
+    ret ptr %slot
+
+fetch:
+    call void @fetchChunk()
+    %first = load ptr, ptr @chunk
+    %firstRest = getelementptr i8, ptr %first, i64 %size
+    store ptr %firstRest, ptr @chunk
+    ret ptr %first
+}
+
+define private void @releaseSlot(%Object %object, i64 %size) alwaysinline {
+    %list = call ptr @freeSlotList(i64 %size)
+    %head = load ptr, ptr %list
+    store ptr %head, ptr %object, !alias.scope !14, !noalias !24
+    store ptr %object, ptr %list
+    ret void
+}
+
+define private void @fetchChunk() noinline cold {
+entry:
+    %chunk = call ptr @malloc(i64 1048576) ; 1 MiB
+    %isNull = icmp eq ptr %chunk, null
+    br i1 %isNull, label %fail, label %use
+
+use:
+    %end = getelementptr i8, ptr %chunk, i64 1048576
+    store ptr %chunk, ptr @chunk
+    store ptr %end, ptr @chunkEnd
+    ret void
+
+fail:
+    call void @out_of_memory()
+    unreachable
 }
 
 define private %Environment @objectEnvironment(%Object %object) alwaysinline {

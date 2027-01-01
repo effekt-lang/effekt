@@ -1,0 +1,42 @@
+// Objects of different sizes: with up to 128 bytes, they come from the small object allocator,
+// and the last one is larger. Half of them are freed before others are allocated.
+
+type Shape {
+  One(a: Int)
+  Two(a: Int, b: Int)
+  Four(a: Int, b: Int, c: Int, d: Int)
+  Fourteen(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int, i: Int, j: Int, k: Int, l: Int, m: Int, n: Int)
+  Fifteen(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int, i: Int, j: Int, k: Int, l: Int, m: Int, n: Int, o: Int)
+}
+
+def shape(n: Int): Shape = mod(n, 5) match {
+  case 0 => One(n)
+  case 1 => Two(n, 1)
+  case 2 => Four(n, 1, 2, 3)
+  case 3 => Fourteen(n, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
+  case _ => Fifteen(n, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)
+}
+
+def sum(s: Shape): Int = s match {
+  case One(a) => a
+  case Two(a, b) => a + b
+  case Four(a, b, c, d) => a + b + c + d
+  case Fourteen(a, b, c, d, e, f, g, h, i, j, k, l, m, n) => a + b + c + d + e + f + g + h + i + j + k + l + m + n
+  case Fifteen(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o) => a + b + c + d + e + f + g + h + i + j + k + l + m + n + o
+}
+
+def shapes(from: Int, to: Int): List[Shape] = {
+  var result = Nil()
+  each(from, to) { n => result = Cons(shape(n), result) }
+  result
+}
+
+def total(list: List[Shape]): Int = list.foldLeft(0) { (acc, s) => acc + sum(s) }
+
+def main() = {
+  val kept = shapes(0, 50000)
+  println(total(shapes(0, 50000)))
+  val reused = shapes(50000, 100000)
+  println(total(kept))
+  println(total(reused))
+}

@@ -10,6 +10,7 @@ declare %Double @c_io_random()
 
 declare void @hole(i8*) cold noreturn
 declare void @duplicated_prompt() cold noreturn
+declare void @out_of_memory() cold noreturn
 declare void @unmatched_tag() cold noreturn
 
 declare %Pos @c_bytearray_new(%Int signext)

@@ -19,6 +19,12 @@ void duplicated_prompt() {
     exit(1);
 }
 
+__attribute__((cold, noreturn))
+void out_of_memory() {
+    printf("PANIC: Out of memory\n");
+    exit(1);
+}
+
 // Only emitted in debug builds: the backend otherwise assumes this is unreachable
 __attribute__((cold, noreturn))
 void unmatched_tag() {
