@@ -1,17 +1,12 @@
-extern include "spurious_default_externs.effekt"
-extern include default "spurious_default_externs.effekt" // no warning, `default` is an opt-in
+extern include "spurious_default_externs.effekt" // WARN has no feature flag, so every backend uses it.
 
-extern """ weird """
-extern default """ more weird """ // no warning
+extern """ weird """ // WARN Extern string has no feature flag, so every backend uses it.
 
-extern def foo(): Unit = default " wont work " // no warning
-
-extern def bar(): Unit = " wont work either "
+extern def bar(): Unit = " wont work either " // WARN Extern `bar` has a body without a feature flag, so backends without their own body use it.
 extern def baz(): Unit =
-  " wont work either "
-extern def tight(): Unit =" wont work either "
+  " wont work either " // WARN Extern `baz` has a body without a feature flag
+extern def tight(): Unit =" wont work either " // WARN Extern `tight` has a body without a feature flag
 
-extern type T = "no flag"
-extern type U = default "no warning"
+extern type T = "no flag" // WARN Extern `T` has a body without a feature flag
 
 def main() = { () }
