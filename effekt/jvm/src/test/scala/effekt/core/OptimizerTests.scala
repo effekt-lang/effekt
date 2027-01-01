@@ -501,6 +501,14 @@ class OptimizerTests extends CoreTests {
     removeControl(input, expected)
   }
 
+  test("a call may resume a continuation that contains the prompt, so the shift is emitted before it") {
+    val input =
+      """ def main = { (){later: () => Int}{unknown: (() => Int at {}) => Int} => reset { (){p: Prompt[Int]} => val r = reset { (){q: Prompt[Int]} => (unknown : (() => Int at {}) => Int @ {unknown})(box {p, q, later} { () => shift (p : Prompt[Int] @ {p}) { {k: (Int) ~> Int} => resume (k : (Int) ~> Int @ {k}) { val x = (later : () => Int @ {later})(); shift (q : Prompt[Int] @ {q}) { {i: (Int) ~> Int} => resume (k : (Int) ~> Int @ {k}) { return x:Int } } } } }) }; shift (p : Prompt[Int] @ {p}) { {j: (Int) ~> Int} => val y = (later : () => Int @ {later})(); return y:Int } } }
+        |""".stripMargin
+
+    removeControl(input, input)
+  }
+
   test("a prompt with a different name for its capture") {
     val input =
       """ def main = { () => reset { (){p @ pc: Prompt[Int]} => def f = { () => shift (p : Prompt[Int] @ {pc}) { {i: (Int) ~> Int} => return 0 } } val x = shift (p : Prompt[Int] @ {pc}) { {k: (Int) ~> Int} => val a = resume (k : (Int) ~> Int @ {k}) { (f : () => Int @ {pc})() }; return 7 }; return x:Int } }

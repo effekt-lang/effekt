@@ -22,6 +22,12 @@ import scala.collection.mutable
  *
  * A call to something unknown emits the known frames as `val`s.
  *
+ * As long as a shift is not emitted, its prompt is still on the stack at runtime, and the machine does not allow a prompt
+ * twice on the stack (#1510). So other code can only run before the shift if it does not resume a continuation that contains
+ * the prompt. We therefore keep track of prompts that are not on the stack: in the body of a shift to `p`, these are `p` and
+ * those that were not on the stack at its `reset`. If all continuations up to `p` are resumed where we still know this, then
+ * its shifts can wait. Otherwise its continuations escape, and its shifts are emitted before other code runs.
+ *
  * A `reset` or `shift` either disappears, or stays where the program has it: as soon as the result mentions its prompt or
  * continuation, we keep it and start again. So both are bound around everything that uses them.
  *
@@ -32,97 +38,11 @@ import scala.collection.mutable
 object ControlNormalizer {
 
   def transform(m: ModuleDecl): ModuleDecl = {
-    val blocked = this.blocked(m)
-    m.copy(definitions = m.definitions.map {
+    def normalize(allEscape: Boolean): ModuleDecl = m.copy(definitions = m.definitions.map {
       case d if !usesControl(d) => d
-      case d => new Normalizer(blocked).toplevel(d)
+      case d => Normalizer(allEscape).toplevel(d)
     })
-  }
-
-  /**
-   * The prompts whose shifts are emitted before other code runs, since that code could resume a continuation that contains
-   * the prompt, and the machine does not allow a prompt twice on the stack (#1510):
-   *   - some shift to it lets its continuation escape, also through a block that closes over it, or
-   *   - it occurs other than as the prompt of a shift, or as the argument of a known function.
-   *
-   * It is also blocked if one of these is:
-   *   - the parameter of a known function that it is passed to, and the other way around,
-   *   - the prompt of a `reset` that its continuation is used in. Code that captures up to that `reset` then also captures the use,
-   *   - a prompt that its shifts may capture although it does not know about them, since the continuation is resumed with a
-   *     computation that shifts: `shift(q) { k => reset { p => resume(k) { shift(p) { ... } } } }`. If the continuation is resumed
-   *     in an unknown function that takes blocks, then that can be a shift to any prompt.
-   *
-   * Continuations that do not escape are checked where we emit code, see [[Normalizer.resumes]].
-   */
-  private def blocked(m: ModuleDecl): Set[Id] = {
-    val functions = mutable.Map.empty[Id, BlockLit]
-    m.definitions.foreach { case Toplevel.Def(id, b: BlockLit) => functions(id) = b; case _ => () }
-    def go(s: Any): Unit = Tree.visit(s) { case Stmt.Def(id, b: BlockLit, rest) => functions(id) = b; go(b.body); go(rest) }
-    go(m)
-
-    // if the first is blocked, then also the second
-    val implied = mutable.ListBuffer.empty[(Id, Id)]
-    val any = Id("any")
-    def prompts(bparams: List[BlockParam]): Set[Id] = bparams.collect { case BlockParam(id, BlockType.Prompt(_), _) => id }.toSet
-
-    // what continuations from outside are resumed with, also in the known functions that are used
-    def resumed(block: BlockLit): List[Stmt] = {
-      val seen = mutable.Set.empty[Id]
-      val result = mutable.ListBuffer.empty[Stmt]
-      def go(block: BlockLit): Unit = {
-        def visit(tree: Any): Unit = Tree.visit(tree) {
-          case Stmt.Resume(BlockVar(k, _, _), body) => if block.free.contains(k) then result += body; visit(body)
-          case BlockVar(id, _, _) => if seen.add(id) then functions.get(id).foreach(go)
-        }
-        visit(block.body)
-      }
-      go(block)
-      result.toList
-    }
-    def mayShift(stmt: Stmt): Boolean = stmt match {
-      case Stmt.Return(_) => false
-      case _ => true
-    }
-
-    // the context has the prompts of the shifts around
-    object blocking extends Tree.Query[Set[Id], Set[Id]] {
-      def empty = Set.empty
-      def combine = _ ++ _
-      def unknown(block: BlockLit)(using shifts: Set[Id]): Set[Id] = {
-        if block.bparams.nonEmpty && resumed(block).exists(mayShift) then implied ++= shifts.map(_ -> any)
-        prompts(block.bparams)
-      }
-      override def toplevel(using Set[Id]) = { case Toplevel.Def(_, b: BlockLit) => query(b.body) }
-      override def stmt(using shifts: Set[Id]) = {
-        case shift @ Stmt.Shift(Block.BlockVar(prompt, _, _), BlockParam(k, BlockType.Resume(result, _), _), body) =>
-          (if StaticResumptions.Shift(shift, k, result).resumesOnly && !StaticResumptions.escapes(k, body) then Set.empty else Set(prompt)) ++ query(body)(using shifts + prompt)
-        case Stmt.Reset(block @ BlockLit(_, _, _, List(p), body)) =>
-          val computations = resumed(block)
-          if computations.nonEmpty then implied ++= shifts.map(p.id -> _)
-          if computations.exists(mayShift) then implied ++= shifts.map(_ -> p.id)
-          implied += (any -> p.id)
-          query(body)
-        case Stmt.Def(_, BlockLit(_, _, _, _, body), rest) => query(body) ++ query(rest)
-        case Stmt.App(Block.BlockVar(f, _, _), _, vargs, bargs) if functions.contains(f) =>
-          all(vargs, query) ++ all(functions(f).bparams zip bargs, {
-            case (p, Block.BlockVar(id, BlockType.Prompt(_), _)) => implied ++= List(p.id -> id, id -> p.id); Set.empty[Id]
-            case (_, b) => query(b)
-          })
-      }
-      override def block(using Set[Id]) = {
-        case Block.BlockVar(id, BlockType.Prompt(_), _) => Set(id)
-        case Block.BlockVar(id, _, _) => functions.get(id).map(unknown).getOrElse(Set.empty)
-        case block: BlockLit => unknown(block) ++ query(block.body)
-        case Block.New(Implementation(_, operations)) => all(operations, { case Operation(_, tparams, cparams, vparams, bparams, body) => query(BlockLit(tparams, cparams, vparams, bparams, body): Block) })
-      }
-    }
-    var result = blocking.query(m)(using Set.empty)
-    var size = -1
-    while result.size != size do {
-      size = result.size
-      result ++= implied.collect { case (a, b) if result(a) => b }
-    }
-    result
+    try normalize(allEscape = false) catch { case AllEscape => normalize(allEscape = true) }
   }
 
   private def usesControl(d: Toplevel): Boolean = {
@@ -136,7 +56,8 @@ object ControlNormalizer {
   // What names stand for
   // --------------------
 
-  private case class Env(values: Map[Id, Expr], blocks: Map[Id, Entry]) {
+  /** @param away prompts that are not on the stack */
+  private case class Env(values: Map[Id, Expr], blocks: Map[Id, Entry], away: Set[Id]) {
     def bindValue(id: Id, value: Expr): Env = copy(values = values.updated(id, value))
     def bindBlock(id: Id, entry: Entry): Env = copy(blocks = blocks.updated(id, entry))
   }
@@ -144,13 +65,26 @@ object ControlNormalizer {
   private enum Entry {
     /** A block of the resulting program. */
     case Variable(id: Id, capt: Option[Captures])
+    /** A block parameter, of which we know nothing. */
+    case Parameter(id: Id)
     case Function(definition: Definition)
-    /** The prompt [[source]] of the source program, called [[name]] in the resulting program. */
-    case Prompt(source: Id, name: BlockVar)
-    /** The captured part of the stack is known. */
-    case Known(captured: List[Pushed])
-    /** The continuation of a shift to a delimiter that only exists at runtime. */
+    /**
+     * The prompt [[source]] of the source program, called [[name]] in the resulting program.
+     *
+     * @param needs the prompts that are not on the stack when a continuation up to this one is resumed: itself, and those that were
+     *              not on the stack at its `reset`. Empty if its continuations escape, since then they can be resumed anywhere.
+     */
+    case Prompt(source: Id, name: BlockVar, needs: Set[Id])
+    /**
+     * The captured part of the stack is known.
+     *
+     * @param env the environment at the shift
+     */
+    case Known(captured: List[Pushed], prompt: Prompt, env: Env)
+    /** The continuation of a shift to a delimiter that only exists at runtime. We emit the shift, and call its continuation [[name]]. */
     case Runtime(shift: Captured, name: Id)
+    /** The continuation of such a shift that is not emitted. */
+    case Pending(shift: Captured)
   }
 
   // Stacks
@@ -184,9 +118,9 @@ object ControlNormalizer {
    * The stack below [[prompt]], after a shift that is not emitted: at runtime, the stack is still [[inner]].
    *
    * @param captured the known part of the continuation, on top of what the shift captures at runtime
-   * @param inPlace whether code may run without emitting the shift, see [[blocked]]
+   * @param env the environment at the shift
    */
-  private case class Captured(uid: Int, prompt: Entry.Prompt, captured: List[Pushed], inner: Base, tpe: List[ValueType], inPlace: Boolean) extends Base
+  private case class Captured(uid: Int, prompt: Entry.Prompt, captured: List[Pushed], inner: Base, tpe: List[ValueType], env: Env) extends Base
 
   private def push(entries: List[Pushed], stack: Stack): Stack = entries.foldRight(stack) { (entry, rest) => entry.on(rest) }
 
@@ -251,17 +185,25 @@ object ControlNormalizer {
    *
    * @param key identifies it across repetitions
    * @param stack where it is defined
+   * @param away prompts that are not on the stack there
    */
-  private class Definition(val key: AnyRef, val name: Id, val function: BlockLit, val stack: Stack)
+  private class Definition(val key: AnyRef, val name: Id, val function: BlockLit, val stack: Stack, val away: Set[Id])
 
   private case class Unsupported(msg: String) extends Exception(msg)
+  /** The program resumes an escaping continuation with a block that can shift to any prompt, see [[Normalizer.recapture]]. */
+  private object AllEscape extends scala.util.control.ControlThrowable
 
-  private class Normalizer(blocked: Set[Id]) {
+  private class Normalizer(allEscape: Boolean) {
 
     // the prompts and continuations that the result mentions, so it has to bind them
     private val bound = mutable.Set.empty[Id]
-    // the other things we have learned, given what is bound
+    // the prompts with continuations that escape
+    private val escaping = mutable.Set.empty[Id]
+    // the other things we have learned, given what is bound and what escapes:
+    // what functions know about the stacks of their calls
     private val known = java.util.IdentityHashMap[AnyRef, Shape]()
+    // the prompts that may be on the stack when a function is called, or when a continuation up to a prompt is resumed
+    private val present = java.util.IdentityHashMap[AnyRef, Set[Id]]()
     // the functions that may resume a continuation, by themselves or through a function they call
     private val resuming = java.util.Collections.newSetFromMap(java.util.IdentityHashMap[AnyRef, java.lang.Boolean]())
     private var changed = false
@@ -281,8 +223,38 @@ object ControlNormalizer {
     /** Binding a prompt or continuation changes the stacks, so that we have to learn about them again. */
     private def mention(id: Id): Unit = if bound.add(id) then { changed = true; stale = true }
 
+    /** The same holds for the prompts with continuations that escape. */
+    private def escape(p: Entry.Prompt): Unit = if p.needs.nonEmpty && escaping.add(p.source) then { changed = true; stale = true }
+
+    /** Those of the prompts in [[away]] that are also not on the stack whenever the function or continuation is used. */
+    private def awayFor(key: AnyRef, away: Set[Id]): Set[Id] = away -- present.getOrDefault(key, Set.empty)
+    /** The function or continuation is used where only the prompts in [[away]] are not on the stack, but it relies on [[needs]]. */
+    private def use(key: AnyRef, needs: Set[Id], away: Set[Id]): Unit = {
+      val missing = needs -- away
+      if missing.nonEmpty then { present.put(key, present.getOrDefault(key, Set.empty) ++ missing); changed = true }
+    }
+    /** Resumes a continuation up to [[p]], which was captured in the environment [[captured]], with [[body]]. */
+    private def resume(p: Entry.Prompt, captured: Env, env: Env, body: Stmt): Unit = {
+      if env.away.contains(p.source) then use(p.source, p.needs, env.away) else escape(p)
+      if p.needs.isEmpty then recapture(env.blocks -- captured.blocks.keys, body)
+    }
+    /**
+     * An escaping continuation is resumed with [[body]], which can use the blocks [[local]] that did not exist at its shift.
+     *
+     * If [[body]] shifts to one of these prompts, then this captures the escaping continuation, and so escapes as well.
+     * We do not know what a parameter shifts to.
+     */
+    private def recapture(local: Map[Id, Entry], body: Stmt): Unit = body match {
+      case Stmt.Return(_) => ()
+      case _ => local.values.foreach {
+        case p: Entry.Prompt => escape(p)
+        case Entry.Parameter(_) if !allEscape => throw AllEscape
+        case _ => ()
+      }
+    }
+
     def toplevel(d: Toplevel): Toplevel = {
-      val empty = Env(Map.empty, Map.empty)
+      val empty = Env(Map.empty, Map.empty, Set.empty)
       def once(): Toplevel = d match {
         case Toplevel.Def(id, block) => Toplevel.Def(id, this.block(block, empty))
         case Toplevel.Val(id, binding) => Toplevel.Val(id, eval(binding, empty, Physical(None, binding.tpe)))
@@ -290,7 +262,7 @@ object ControlNormalizer {
       try {
         var result = once()
         while changed do {
-          if stale then { known.clear(); resuming.clear() }
+          if stale then { known.clear(); present.clear(); resuming.clear() }
           changed = false
           stale = false
           result = once()
@@ -319,38 +291,26 @@ object ControlNormalizer {
         }
     }
 
-    /**
-     * Whether [[stmt]] may run while a shift is not emitted. It could resume a continuation that contains the prompt, and the
-     * machine does not allow a prompt twice on the stack (#1510).
-     */
+    /** Whether [[stmt]] can run while a shift is not emitted. */
     private def canWait(base: Base, stmt: Stmt): Boolean = base match {
-      case Physical(_, _) => !stmt.free.blocks.keySet.exists { id =>
-        stmt.free.blocks(id)._1.isInstanceOf[BlockType.Resume] || keys.get(id).exists(resuming.contains)
-      }
-      case shift: Captured => shift.inPlace && canWait(shift.inner, stmt)
+      case Physical(_, _) => !mayResume(stmt)
+      case shift: Captured => shift.prompt.needs.nonEmpty && canWait(shift.inner, stmt)
+    }
+    private def mayResume(stmt: Stmt): Boolean = stmt.free.blocks.keySet.exists { id =>
+      stmt.free.blocks(id)._1.isInstanceOf[BlockType.Resume] || keys.get(id).exists(resuming.contains)
     }
 
     /**
      * Emits a shift that does not use its continuation.
      *
-     *   shift(p) { _ => shift(q) { _ => s } }  =  shift(q) { _ => s }
-     *   reset { p => shift(p) { _ => s } }     =  reset { p => s }        if `s` only returns, so that no tail call runs below `p`
+     *   shift(p) { _ => shift(q) { _ => s } }      =  shift(q) { _ => s }
+     *   reset { p => shift(p) { _ => return v } }  =  reset { p => return v }
      */
-    private def emitShift(shift: Captured, body: Stmt): Stmt = {
-      val Physical(next, tpe) = runtime(shift)
-      if next.contains(shift.prompt.source) && onlyReturns(body) && canWait(shift, body) then body
-      else {
+    private def emitShift(shift: Captured, body: Stmt): Stmt = (runtime(shift), body) match {
+      case (Physical(Some(next), _), Stmt.Return(_)) if next == shift.prompt.source => body
+      case (Physical(_, tpe), _) =>
         val k = Id("k")
         Stmt.Shift(prompt(shift.prompt), BlockParam(k, BlockType.Resume(tpe, shift.tpe), Set(k)), body)
-      }
-    }
-
-    private def onlyReturns(stmt: Stmt): Boolean = stmt match {
-      case Stmt.Return(_) => true
-      case Stmt.Hole(_, _) => true
-      case _: (Stmt.Var | Stmt.Region) => false
-      case Stmt.Def(_, _, rest) => onlyReturns(rest)
-      case other => StaticResumptions.tailPositions(other).exists(_.forall(onlyReturns))
     }
 
     // Operands
@@ -366,11 +326,13 @@ object ControlNormalizer {
 
     private def variable(b: BlockVar, env: Env): BlockVar = env.blocks.get(b.id) match {
       case Some(Entry.Variable(id, capt)) => BlockVar(id, b.annotatedTpe, capt.getOrElse(b.annotatedCapt))
+      case Some(Entry.Parameter(id)) => BlockVar(id, b.annotatedTpe, b.annotatedCapt)
       case None => b
       case Some(_) => throw Unsupported(s"${util.show(b.id)} is not a variable")
     }
     private def renamed(id: Id, env: Env): Id = env.blocks.get(id) match {
       case Some(Entry.Variable(x, _)) => x
+      case Some(Entry.Parameter(x)) => x
       case _ => id
     }
     private def prompt(p: Entry.Prompt): BlockVar = { mention(p.source); p.name }
@@ -378,7 +340,7 @@ object ControlNormalizer {
     private def block(b: Block, env: Env): Block = b match {
       case v: BlockVar => env.blocks.get(v.id) match {
         case Some(Entry.Function(d)) => closure(d)
-        case Some(p: Entry.Prompt) => prompt(p)
+        case Some(p: Entry.Prompt) => escape(p); prompt(p)
         case _ => variable(v, env)
       }
       case b: BlockLit => literal(b, env)
@@ -394,12 +356,13 @@ object ControlNormalizer {
     /** A block that may run on any stack. */
     private def literal(b: BlockLit, env: Env): BlockLit = {
       bound ++= b.bparams.map(_.id)
-      withParameters(b, env) { env => eval(b.body, env, Physical(None, b.body.tpe)) }
+      withParameters(b, env.copy(away = Set.empty)) { env => eval(b.body, env, Physical(None, b.body.tpe)) }
     }
 
     /** A local function used as a value: it may run on any stack. */
     private def closure(d: Definition): Block = {
       lower(d, Shape(0, None))
+      use(d.key, awayFor(d.key, d.away), Set.empty)
       d.function.bparams.foreach { p => mention(p.id) }
       reference(d)
     }
@@ -414,8 +377,8 @@ object ControlNormalizer {
       val bps = b.bparams.map { p => BlockParam(Id(p.id), p.tpe, p.capt) }
       val withValues = (b.vparams zip vps).foldLeft(env) { case (env, (p, x)) => env.bindValue(p.id, ValueVar(x.id, x.tpe)) }
       val withBlocks = (b.bparams zip bps).foldLeft(withValues) {
-        case (env, (BlockParam(id, tpe: BlockType.Prompt, capt), x)) => env.bindBlock(id, Entry.Prompt(id, BlockVar(x.id, tpe, capt)))
-        case (env, (p, x)) => env.bindBlock(p.id, Entry.Variable(x.id, None))
+        case (env, (BlockParam(id, tpe: BlockType.Prompt, capt), x)) => env.bindBlock(id, Entry.Prompt(id, BlockVar(x.id, tpe, capt), Set.empty))
+        case (env, (p, x)) => env.bindBlock(p.id, Entry.Parameter(x.id))
       }
       val stmt = body(withBlocks)
       val taken = b.bparams.map(isTaken)
@@ -439,14 +402,14 @@ object ControlNormalizer {
 
     /** Defines a function, after we know what its calls in [[rest]] have in common. */
     private def define(key: AnyRef, self: Option[Id], name: Id, function: BlockLit, env: Env, stack: Stack)(rest: Definition => Stmt): Stmt = {
-      val d = Definition(key, Id(name), function, stack)
+      val d = Definition(key, Id(name), function, stack, env.away)
       keys(d.name) = key
       val stmt = rest(d)
       if !stmt.free.contains(d.name) then stmt
       else {
         val recursive = self.foldLeft(env) { (env, id) => env.bindBlock(id, Entry.Function(d)) }
-        val block = withParameters(function, recursive) { env => eval(function.body, env, stackIn(d)) }
-        if !canWait(Physical(None, Nil), block.body) && resuming.add(key) then changed = true
+        val block = withParameters(function, recursive.copy(away = awayFor(key, env.away))) { env => eval(function.body, env, stackIn(d)) }
+        if mayResume(block.body) && resuming.add(key) then changed = true
         Stmt.Def(d.name, block, stmt)
       }
     }
@@ -460,7 +423,7 @@ object ControlNormalizer {
         define(source, None, Id("j"), BlockLit(Nil, Nil, (ids zip tpe).map(ValueParam.apply), Nil, body), env, rest) { d =>
           val jump = Id("jump")
           val callee = BlockVar(jump, BlockType.Function(Nil, Nil, tpe, Nil, Nil), Set.empty)
-          code(Frame(uid, source, ids, tpe, Stmt.App(callee, Nil, (ids zip tpe).map(ValueVar.apply), Nil), Env(Map.empty, Map(jump -> Entry.Function(d))), rest))
+          code(Frame(uid, source, ids, tpe, Stmt.App(callee, Nil, (ids zip tpe).map(ValueVar.apply), Nil), Env(Map.empty, Map(jump -> Entry.Function(d)), env.away), rest))
         }
       }
     }
@@ -479,6 +442,7 @@ object ControlNormalizer {
         case Exact => Shape(Exact, None)
         case n => Shape(n, nextPrompt(drop(stack, n)))
       })
+      use(d.key, awayFor(d.key, d.away), env.away)
       val blocks = (d.function.bparams zip bargs).collect { case (p, b) if isTaken(p) => block(b, env) }
       val jump = Stmt.App(reference(d), targs, vargs.map(expr(_, env)), blocks)
       shapeOf(d).entries match {
@@ -494,6 +458,7 @@ object ControlNormalizer {
       case Stmt.Def(id, alias: BlockVar, rest) =>
         env.blocks.getOrElse(alias.id, Entry.Variable(alias.id, Some(alias.annotatedCapt))) match {
           case Entry.Variable(x, None) => eval(rest, env.bindBlock(id, Entry.Variable(x, Some(alias.annotatedCapt))), stack)
+          case Entry.Parameter(x) => eval(rest, env.bindBlock(id, Entry.Variable(x, Some(alias.annotatedCapt))), stack)
           case entry => eval(rest, env.bindBlock(id, entry), stack)
         }
 
@@ -565,7 +530,8 @@ object ControlNormalizer {
 
       case Stmt.Reset(BlockLit(_, cparams, _, List(BlockParam(prompt, tpe @ BlockType.Prompt(answer), capt)), body)) =>
         val p = Id(prompt)
-        val inner = env.bindBlock(prompt, Entry.Prompt(prompt, BlockVar(p, tpe, capt)))
+        val needs = if allEscape || escaping.contains(prompt) then Set.empty else awayFor(prompt, env.away) + prompt
+        val inner = env.copy(away = needs - prompt).bindBlock(prompt, Entry.Prompt(prompt, BlockVar(p, tpe, capt), needs))
         if bound.contains(prompt) then
           emit(Stmt.Reset(BlockLit(Nil, cparams, Nil, List(BlockParam(p, tpe, capt)), eval(body, inner, Physical(Some(prompt), answer)))), stack)
         else eval(body, inner, Delimiter(fresh(), prompt, answer, stack))
@@ -576,20 +542,32 @@ object ControlNormalizer {
         case _ => throw Unsupported("a shift to something other than a prompt")
       }
 
-      case Stmt.Resume(k @ BlockVar(id, tpe, _), body) => env.blocks.get(id) match {
-        case Some(Entry.Known(captured)) => eval(body, env, restore(captured, stack))
-        case Some(Entry.Runtime(shift, name)) => stack match {
-          case base: Captured if base.uid == shift.uid && !body.free.contains(id) => eval(body, env, restore(shift.captured, shift.inner))
-          case _ =>
-            mention(id)
-            emit(Stmt.Resume(BlockVar(name, BlockType.Resume(shift.inner.tpe, shift.tpe), Set(name)),
-              eval(body, env, restore(shift.captured, Physical(nextPrompt(shift.inner), shift.inner.tpe)))), stack)
+      case Stmt.Resume(k @ BlockVar(id, tpe, _), body) =>
+        def emitted(shift: Captured, name: Id): Stmt =
+          emit(Stmt.Resume(BlockVar(name, BlockType.Resume(shift.inner.tpe, shift.tpe), Set(name)),
+            eval(body, env.copy(away = shift.env.away), restore(shift.captured, Physical(nextPrompt(shift.inner), shift.inner.tpe)))), stack)
+
+        env.blocks.get(id) match {
+          case Some(Entry.Known(captured, prompt, shift)) =>
+            resume(prompt, shift, env, body)
+            eval(body, env.copy(away = shift.away), restore(captured, stack))
+          case Some(Entry.Runtime(shift, name)) =>
+            resume(shift.prompt, shift.env, env, body)
+            emitted(shift, name)
+          case Some(Entry.Pending(shift)) => stack match {
+            case base: Captured if base.uid == shift.uid && !body.free.contains(id) =>
+              eval(body, env.copy(away = shift.env.away), restore(shift.captured, shift.inner))
+            case _ =>
+              mention(id)
+              emitted(shift, id)
+          }
+          case _ => tpe match {
+            case BlockType.Resume(result, _) =>
+              recapture(env.blocks, body)
+              emit(Stmt.Resume(variable(k, env), eval(body, env.copy(away = Set.empty), Physical(None, result))), stack)
+            case _ => throw Unsupported("resume without a continuation")
+          }
         }
-        case _ => tpe match {
-          case BlockType.Resume(result, _) => emit(Stmt.Resume(variable(k, env), eval(body, env, Physical(None, result))), stack)
-          case _ => throw Unsupported("resume without a continuation")
-        }
-      }
 
       case Stmt.Hole(_, span) => Stmt.Hole(runtime(stack).tpe, span)
     }
@@ -620,19 +598,21 @@ object ControlNormalizer {
       val BlockType.Resume(_, answer) = k.tpe: @unchecked
       val (resumes, others) = occurrences(k.id, body)
       val x = Id(k.id)
+      // in the body of the shift, neither the prompt nor what its continuation needs is on the stack
+      val inside = env.copy(away = env.away ++ prompt.needs)
       def emitted(stack: Stack, entry: Entry): Stmt =
-        val stmt = Stmt.Shift(this.prompt(prompt), BlockParam(x, BlockType.Resume(stack.tpe, answer), Set(x)), eval(body, env.bindBlock(k.id, entry), Physical(None, answer)))
+        val stmt = Stmt.Shift(this.prompt(prompt), BlockParam(x, BlockType.Resume(stack.tpe, answer), Set(x)), eval(body, inside.bindBlock(k.id, entry), Physical(None, answer)))
         emit(stmt, stack)
 
       // the continuation is used as a value, so everything it captures has to exist
-      if others > 0 then emitted(stack, Entry.Variable(x, Some(Set(x))))
+      if others > 0 then { escape(prompt); emitted(stack, Entry.Variable(x, Some(Set(x)))) }
       else (if resumes > 1 then share(stack) else (code: Stack => Stmt) => code(stack)) { stack =>
         splitAt(stack, prompt.source) match {
-          case (above, delimiter: Delimiter) => eval(body, env.bindBlock(k.id, Entry.Known(above :+ delimiter)), delimiter.rest)
+          case (above, delimiter: Delimiter) => eval(body, inside.bindBlock(k.id, Entry.Known(above :+ delimiter, prompt, env)), delimiter.rest)
           case (captured, base: Base) =>
-            val shift = Captured(fresh(), prompt, captured, base, answer, !blocked(prompt.source))
+            val shift = Captured(fresh(), prompt, captured, base, answer, env)
             if bound.contains(k.id) then emitted(base, Entry.Runtime(shift, x))
-            else eval(body, env.bindBlock(k.id, Entry.Runtime(shift, x)), shift)
+            else eval(body, env.bindBlock(k.id, Entry.Pending(shift)), shift)
           case _ => throw Unsupported("unreachable")
         }
       }
