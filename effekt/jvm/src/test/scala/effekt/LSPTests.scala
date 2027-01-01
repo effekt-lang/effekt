@@ -1915,6 +1915,19 @@ class LSPTests extends FunSuite {
     }
   }
 
+  test("a fix is offered from the start of the error up to the cursor right after it") {
+    withClientAndServer { (client, server) =>
+      val (textDoc, positions) =
+        """
+          |def answer(x: Int): Int = x
+          |def main() = { val x = answer; () }
+          |                      ↑↑     ↑↑
+          |""".textDocumentAndPositions
+      server.didOpen(new DidOpenTextDocumentParams(textDoc))
+      assertEquals(positions.map { position => codeActionsAt(server, textDoc, position).size }, Seq(0, 1, 1, 0))
+    }
+  }
+
   test("a fix in a literate file is at the position in the file") {
     withClientAndServer { (client, server) =>
       val (textDoc, position) =

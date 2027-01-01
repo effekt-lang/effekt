@@ -5,7 +5,7 @@ import effekt.Intelligence.CaptureInfo
 import effekt.context.Context
 import effekt.source.Def.FunDef
 import effekt.source.Term.Hole
-import effekt.source.{Span, Tree}
+import effekt.source.{Span, Spans, Tree}
 import effekt.symbols.Binder.{ValBinder, VarBinder}
 import effekt.symbols.BlockTypeConstructor.{ExternInterface, Interface}
 import effekt.symbols.TypeConstructor.{DataType, ExternType}
@@ -554,9 +554,11 @@ class Server(config: EffektConfig, compileOnChange: Boolean=false) extends Drive
   def codeAction(params: CodeActionParams): CompletableFuture[util.List[messages.Either[Command, CodeAction]]] = {
     val uri = params.getTextDocument.getUri
     val quickFixes = for {
+      source <- sources.get(uri).toList
       document <- compiledDocuments.get(uri).toList
+      range = fromLSPRange(params.getRange, source)
       fix <- document.fixes
-      if fix.getDiagnostics.asScala.exists { d => overlap(d.getRange, params.getRange) }
+      if fix.getDiagnostics.asScala.exists { d => Spans.overlap(fromLSPRange(d.getRange, source), range) }
     } yield fix
 
     val codeActions = for {
@@ -571,12 +573,6 @@ class Server(config: EffektConfig, compileOnChange: Boolean=false) extends Drive
 
     val result = (quickFixes ++ codeActions.getOrElse(List[CodeAction]())).map(messages.Either.forRight[Command, CodeAction])
     CompletableFuture.completedFuture(Collections.seqToJavaList(result))
-  }
-
-  // also if they only touch, like a cursor at the end of a word
-  private def overlap(a: LSPRange, b: LSPRange): Boolean = {
-    def before(p: LSPPosition, q: LSPPosition) = p.getLine < q.getLine || (p.getLine == q.getLine && p.getCharacter <= q.getCharacter)
-    before(a.getStart, b.getEnd) && before(b.getStart, a.getEnd)
   }
 
   def action(tree: Tree)(using C: Context): Option[CodeAction] = tree match {
