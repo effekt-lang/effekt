@@ -3,3 +3,5 @@
                                       ^^^^^
 
    * help: Use `box block` to pass it as a value.
+3  |  - def foo { block: (Int) => Unit } = block
+3  |  + def foo { block: (Int) => Unit } = box block

@@ -2,5 +2,8 @@
 6  } with e: exc { resume }
                    ^^^^^^
 
+   * help: Use `resume(...)` to resume.
+
    * help: Use `box resume` to pass it as a value.
-   * help: Did you mean to resume using `resume(...)`?
+6  |  - } with e: exc { resume }
+6  |  + } with e: exc { box resume }

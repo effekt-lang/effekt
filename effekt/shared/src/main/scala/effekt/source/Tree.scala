@@ -204,9 +204,10 @@ enum FeatureFlag extends Tree {
     case Default(span) => matchDefault
     case _ => false
   }
-  def isDefault: Boolean = this match {
-    case Default(_) => true
-    case _          => false
+  // neither a flag nor an explicit `default`
+  def isOmitted: Boolean = this match {
+    case Default(span) => span.from == span.to
+    case _             => false
   }
 
   def matches(names: List[String]): Boolean = this match {
@@ -253,6 +254,8 @@ object ExternBody {
 
 /** An extern without a matching body for the current backend, being defined only for `definedFor`. */
 case class MissingExternBody(name: String, definedFor: List[FeatureFlag], span: Span) {
+  import MissingExternBody.listed
+
   def explanation(supported: List[String]): String = definedFor match {
     case Nil => s"Extern `${name}` has no body."
     case List(flag) => s"Extern `${name}` has no body for feature flag ${listed(supported, "or")}. It has a body only for `${flag}`."
@@ -263,8 +266,9 @@ case class MissingExternBody(name: String, definedFor: List[FeatureFlag], span: 
     val text = s"${explanation(supported)} A call to `${name}` stops the program."
     E.report(E.diagnostic(util.messages.Message(text), util.messages.Severity.Warning, Some(span)))
   }
-
-  private def listed(items: List[String], conjunction: String): String = items.map(i => s"`${i}`") match {
+}
+object MissingExternBody {
+  private[source] def listed(items: List[String], conjunction: String): String = items.map(i => s"`${i}`") match {
     case init :+ last if init.nonEmpty => s"${init.mkString(", ")} ${conjunction} ${last}"
     case items => items.mkString
   }

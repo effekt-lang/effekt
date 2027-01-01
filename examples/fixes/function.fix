@@ -1,0 +1,11 @@
+def answer(): Int = 42
+def main() = { val x = answer; () }
+                       ↑    ↑
+
+/// FIX(0, 1): Use `answer()` to call the function.
+def answer(): Int = 42
+def main() = { val x = answer(); () }
+
+/// FIX(0, 1): Use `box answer` to pass it as a value.
+def answer(): Int = 42
+def main() = { val x = box answer; () }

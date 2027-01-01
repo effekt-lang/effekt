@@ -1,6 +1,7 @@
 package effekt
 package util
 
+import effekt.source.Span
 import effekt.util.messages.*
 import kiama.util.Position
 
@@ -16,9 +17,12 @@ object Drawing {
     case Candidate(text: StructuredMessage, declaration: List[Excerpt], errors: List[Block.Nested])
     case Item(kind: ItemKind, text: StructuredMessage, excerpts: List[Excerpt], body: Body)
     case Nested(claim: StructuredMessage, excerpts: List[Excerpt], body: Body)
+    case Fix(changes: List[Change])
   }
 
   case class Excerpt(at: Position, labels: List[Label])
+
+  case class Change(before: List[Excerpt], after: List[Excerpt])
 
   enum ItemKind {
     case Note, Help
@@ -50,12 +54,29 @@ object Drawing {
     Block.Nested(d.reason.claim, places(d), body(d))
 
   private def block(s: Subdiagnostic): Block = s match {
-    case Subdiagnostic.Note(text, at) => Block.Item(ItemKind.Note, text, at.toList.flatMap(excerpt), Body.empty)
-    case Subdiagnostic.Help(text)     => Block.Item(ItemKind.Help, text, Nil, Body.empty)
+    case Subdiagnostic.Note(text, at)    => Block.Item(ItemKind.Note, text, at.toList.flatMap(excerpt), Body.empty)
+    case Subdiagnostic.Help(text, Nil)   => Block.Item(ItemKind.Help, text, Nil, Body.empty)
+    case Subdiagnostic.Help(text, edits) => Block.Item(ItemKind.Help, text, Nil, Body(Nil, List(Block.Fix(changes(edits)))))
   }
 
+  private def changes(edits: List[Edit]): List[Change] =
+    // edits that share a line are one change
+    Edit.applied(edits).foldRight(List.empty[List[(Span, Span)]]) {
+      case (edit, (next :: others) :: rest) if next._1.range.from.line <= edit._1.range.to.line => (edit :: next :: others) :: rest
+      case (edit, rest) => List(edit) :: rest
+    }.map { places =>
+      val (before, after) = places.unzip
+      Change(lines(before), lines(after))
+    }
+
+  private def lines(spans: List[Span]): List[Excerpt] =
+    (spans.head.range.from.line to spans.last.range.to.line).toList.map { line =>
+      val here = spans.filter { s => s.range.from.line <= line && line <= s.range.to.line }
+      Excerpt(Position(line, 1, spans.head.source), here.map(Label(_)))
+    }
+
   // the code at a span with markings
-  private def excerpt(span: source.Span): Option[Excerpt] = {
+  private def excerpt(span: Span): Option[Excerpt] = {
     val at = span.range.from
     if span.isMissing then None
     else at.source.optLineContents(at.line).map { _ => Excerpt(at, List(Label(span))) }
@@ -79,6 +100,8 @@ def contentWithSubdiagnostics(drawing: Drawing, style: Style): String = {
     case Drawing.Block.Nested(claim, _, nested) =>
       lines += "  " * depth + style.message(claim)
       body(nested, depth + 1)
+    // an editor shows the fix itself
+    case Drawing.Block.Fix(_) => ()
   }
   drawing.header.text.foreach { m => lines += style.message(m) }
   body(drawing.body, 1)

@@ -3,7 +3,7 @@ package effekt
 import com.google.gson.{Gson, GsonBuilder, JsonElement, JsonParser}
 import effekt.Intelligence.{BindingInfo, BindingKind, BindingOrigin, Code, LSPLocation, HoleItemKind, LSPPosition, LSPRange, NaturalLanguage, ScopeInfo, ScopeKind, TermBinding, TypeBinding}
 import munit.FunSuite
-import org.eclipse.lsp4j.{ClientCapabilities, CodeAction, DefinitionCapabilities, LocationLink, CodeActionKind, CodeActionParams, Command, DefinitionParams, Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, DidChangeConfigurationParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams, DocumentSymbol, DocumentSymbolParams, Hover, HoverParams, InitializeParams, InitializeResult, InlayHint, InlayHintKind, InlayHintParams, Location, MarkupContent, MessageActionItem, MessageParams, Position, PublishDiagnosticsCapabilities, PublishDiagnosticsParams, Range, ReferenceContext, ReferenceParams, SaveOptions, ServerCapabilities, SetTraceParams, ShowMessageRequestParams, SymbolInformation, SymbolKind, TextDocumentClientCapabilities, TextDocumentContentChangeEvent, TextDocumentItem, TextDocumentSyncKind, TextDocumentSyncOptions, TextEdit, VersionedTextDocumentIdentifier, WorkspaceEdit}
+import org.eclipse.lsp4j.{ClientCapabilities, CodeAction, DefinitionCapabilities, LocationLink, CodeActionContext, CodeActionKind, CodeActionParams, Command, DefinitionParams, Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, DidChangeConfigurationParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams, DocumentSymbol, DocumentSymbolParams, Hover, HoverParams, InitializeParams, InitializeResult, InlayHint, InlayHintKind, InlayHintParams, Location, MarkupContent, MessageActionItem, MessageParams, Position, PublishDiagnosticsCapabilities, PublishDiagnosticsParams, Range, ReferenceContext, ReferenceParams, SaveOptions, ServerCapabilities, SetTraceParams, ShowMessageRequestParams, SymbolInformation, SymbolKind, TextDocumentClientCapabilities, TextDocumentContentChangeEvent, TextDocumentItem, TextDocumentSyncKind, TextDocumentSyncOptions, TextEdit, VersionedTextDocumentIdentifier, WorkspaceEdit}
 import org.eclipse.lsp4j.jsonrpc.messages
 import org.eclipse.lsp4j.jsonrpc.services.ServiceEndpoints
 
@@ -49,6 +49,26 @@ class LSPTests extends FunSuite {
   def withClientAndServer(testBlock: (MockLanguageClient, Server) => Unit): Unit = {
     withClientAndServer(true)(testBlock)
   }
+
+  def codeActionsAt(server: Server, textDoc: TextDocumentItem, position: Position): List[CodeAction] = {
+    val params = new CodeActionParams(textDoc.versionedTextDocumentIdentifier, new Range(position, position), new CodeActionContext(util.List.of()))
+    server.codeAction(params).get().asScala.toList.map { action => action.getRight }
+  }
+
+  /** The code action `title` is offered at the `↑` in `before`, and gives `after`. */
+  def assertCodeAction(title: String, kind: String)(before: String, after: String)(using munit.Location): Unit =
+    withClientAndServer { (client, server) =>
+      val (textDoc, position) = before.textDocumentAndPosition
+      server.didOpen(new DidOpenTextDocumentParams(textDoc))
+
+      codeActionsAt(server, textDoc, position).filter { action => action.getTitle == title } match {
+        case List(action) =>
+          assertEquals(action.getKind, kind)
+          assertNoDiff(textDoc.applyEdits(action.getEdit.getChanges.get(textDoc.getUri).asScala.toSeq), after.stripMargin)
+        case actions =>
+          fail(s"Should be offered once: '${title}', but is offered ${actions.size} times")
+      }
+    }
 
   /** Normalize the output of the IR by replacing the generated identifiers and stripping all whitespace
    */
@@ -1682,97 +1702,27 @@ class LSPTests extends FunSuite {
   //
 
   test("codeAction infers return type and effects") {
-    withClientAndServer { (client, server) =>
-      val (textDoc, positions) =
-        raw"""
-             |effect bar(): Unit
-             |def foo(x: Int) = { do bar(); x }
-             |    ↑          ↑
-             |""".textDocumentAndPositions
-
-      val didOpenParams = new DidOpenTextDocumentParams()
-      didOpenParams.setTextDocument(textDoc)
-      server.didOpen(didOpenParams)
-
-      val codeActionParams = new CodeActionParams()
-      codeActionParams.setTextDocument(textDoc.versionedTextDocumentIdentifier)
-      codeActionParams.setRange(new Range(positions(0), positions(0)))
-
-      val expected: Seq[messages.Either[Command, CodeAction]] = Seq(
-        messages.Either.forRight[Command, CodeAction]({
-          val action = new CodeAction()
-          action.setTitle("Update return type with inferred effects")
-          action.setKind(CodeActionKind.Refactor)
-
-          val edit = new WorkspaceEdit()
-
-          val textEdit = new TextEdit()
-          textEdit.setRange(Range(positions(1), positions(1)))
-          textEdit.setNewText(": Int / { bar }")
-
-          val changes = new util.HashMap[String, util.List[TextEdit]]()
-          val textEdits = new util.ArrayList[TextEdit]()
-          textEdits.add(textEdit)
-          changes.put("file://test.effekt", textEdits)
-
-          edit.setChanges(changes)
-
-          action.setEdit(edit)
-
-          action
-        })
-      )
-
-      val response = server.codeAction(codeActionParams).get()
-      assertEquals(response, expected.asJava)
-    }
+    assertCodeAction("Update return type with inferred effects", CodeActionKind.Refactor)(
+      """
+        |effect bar(): Unit
+        |def foo(x: Int) = { do bar(); x }
+        |    ↑
+        |""",
+      """
+        |effect bar(): Unit
+        |def foo(x: Int): Int / { bar } = { do bar(); x }
+        |""")
   }
 
   test("codeAction doesn't show empty effects list") {
-    withClientAndServer { (client, server) =>
-      val (textDoc, positions) =
-        raw"""
-             |def foo(x: Int) = x
-             |    ↑          ↑
-             |""".textDocumentAndPositions
-
-      val didOpenParams = new DidOpenTextDocumentParams()
-      didOpenParams.setTextDocument(textDoc)
-      server.didOpen(didOpenParams)
-
-      val codeActionParams = new CodeActionParams()
-      codeActionParams.setTextDocument(textDoc.versionedTextDocumentIdentifier)
-      codeActionParams.setRange(new Range(positions(0), positions(0)))
-
-      val expected: Seq[messages.Either[Command, CodeAction]] = Seq(
-        messages.Either.forRight[Command, CodeAction]({
-          val action = new CodeAction()
-          action.setTitle("Update return type with inferred effects")
-          action.setKind(CodeActionKind.Refactor)
-
-          val edit = new WorkspaceEdit()
-
-          val textEdit = new TextEdit()
-          textEdit.setRange(Range(positions(1), positions(1)))
-          // Rather than `: Int / {}`, we just show `: Int`
-          textEdit.setNewText(": Int")
-
-          val changes = new util.HashMap[String, util.List[TextEdit]]()
-          val textEdits = new util.ArrayList[TextEdit]()
-          textEdits.add(textEdit)
-          changes.put("file://test.effekt", textEdits)
-
-          edit.setChanges(changes)
-
-          action.setEdit(edit)
-
-          action
-        })
-      )
-
-      val response = server.codeAction(codeActionParams).get()
-      assertEquals(response, expected.asJava)
-    }
+    assertCodeAction("Update return type with inferred effects", CodeActionKind.Refactor)(
+      """
+        |def foo(x: Int) = x
+        |    ↑
+        |""",
+      """
+        |def foo(x: Int): Int = x
+        |""")
   }
 
   // Regression test: we had codeActions targeting the wrong file
@@ -1870,100 +1820,131 @@ class LSPTests extends FunSuite {
   }
 
   test("codeAction can close hole with an expression") {
-    withClientAndServer { (client, server) =>
-      val (textDoc, range) =
+    assertCodeAction("Close hole", CodeActionKind.Refactor)(
+      """
+        |def foo(x: Int): Int = <" ${ x } ">
+        |                       ↑
+        |""",
+      """
+        |def foo(x: Int): Int = x
+        |""")
+  }
+
+  test("codeAction is only offered for the text that was compiled") {
+    withClientAndServer(compileOnChange = false) { (client, server) =>
+      def codeActions(textDoc: TextDocumentItem, position: Position): List[String] =
+        codeActionsAt(server, textDoc, position).map { action => action.getTitle }
+
+      val (before, position) =
         """
-             |def foo(x: Int): Int = <" ${ x } ">
-             |                       ↑          ↑
-             |""".textDocumentAndRange
+          |def foo(x: Int): Int = <" ${ x } ">
+          |                       ↑
+          |""".textDocumentAndPosition
+      server.didOpen(new DidOpenTextDocumentParams(before))
+      assertEquals(codeActions(before, position), List("Close hole"))
 
-      val didOpenParams = new DidOpenTextDocumentParams()
-      didOpenParams.setTextDocument(textDoc)
-      server.didOpen(didOpenParams)
+      val (after, change) = before.changeTo(
+        """
+          |def bar(x: Int): Int = x + 1000
+          |def foo(x: Int): Int = <" ${ x } ">
+          |""")
+      server.didChange(new DidChangeTextDocumentParams(after.versionedTextDocumentIdentifier, util.List.of(change)))
+      assertEquals(codeActions(after, position), Nil)
 
-      val codeActionParams = new CodeActionParams()
-      codeActionParams.setTextDocument(textDoc.versionedTextDocumentIdentifier)
-      codeActionParams.setRange(range)
-
-      val expected: Seq[messages.Either[Command, CodeAction]] = Seq(
-        messages.Either.forRight[Command, CodeAction]({
-          val action = new CodeAction()
-          action.setTitle("Close hole")
-          action.setKind(CodeActionKind.Refactor)
-
-          val edit = new WorkspaceEdit()
-
-          val textEdit = new TextEdit()
-          textEdit.setRange(range)
-          textEdit.setNewText("x")
-
-          val changes = new util.HashMap[String, util.List[TextEdit]]()
-          val textEdits = new util.ArrayList[TextEdit]()
-          textEdits.add(textEdit)
-          changes.put("file://test.effekt", textEdits)
-
-          edit.setChanges(changes)
-
-          action.setEdit(edit)
-
-          action
-        })
-      )
-
-      val response = server.codeAction(codeActionParams).get()
-      assertEquals(response, expected.asJava)
+      server.didSave(new DidSaveTextDocumentParams(after.versionedTextDocumentIdentifier, after.getText))
+      assertEquals(codeActions(after, position), Nil)
+      assertEquals(codeActions(after, new Position(position.getLine + 1, position.getCharacter)), List("Close hole"))
     }
   }
 
   test("codeAction can close hole with statements") {
-    withClientAndServer { (client, server) =>
-      val (textDoc, range) =
-           """
-             |def foo[T](x: T): Unit = <" ${ println("1"); println("2") } ">
-             |                         ↑                                   ↑
-             |""".textDocumentAndRange
-
-      val didOpenParams = new DidOpenTextDocumentParams()
-      didOpenParams.setTextDocument(textDoc)
-      server.didOpen(didOpenParams)
-
-      val codeActionParams = new CodeActionParams()
-      codeActionParams.setTextDocument(textDoc.versionedTextDocumentIdentifier)
-      codeActionParams.setRange(range)
-
-      val expected: Seq[messages.Either[Command, CodeAction]] = Seq(
-        messages.Either.forRight[Command, CodeAction]({
-          val action = new CodeAction()
-          action.setTitle("Close hole")
-          action.setKind(CodeActionKind.Refactor)
-
-          val edit = new WorkspaceEdit()
-
-          val textEdit = new TextEdit()
-          textEdit.setRange(range)
-          textEdit.setNewText("locally { println(\"1\"); println(\"2\") }")
-
-          val changes = new util.HashMap[String, util.List[TextEdit]]()
-          val textEdits = new util.ArrayList[TextEdit]()
-          textEdits.add(textEdit)
-          changes.put("file://test.effekt", textEdits)
-
-          edit.setChanges(changes)
-
-          action.setEdit(edit)
-
-          action
-        })
-      )
-
-      val response = server.codeAction(codeActionParams).get()
-      assertEquals(response, expected.asJava)
-    }
+    assertCodeAction("Close hole", CodeActionKind.Refactor)(
+      """
+        |def foo[T](x: T): Unit = <" ${ println("1"); println("2") } ">
+        |                         ↑
+        |""",
+      """
+        |def foo[T](x: T): Unit = locally { println("1"); println("2") }
+        |""")
   }
 
   // Effekt: Publish IR
   //
   //
+
+  test("a fix of a diagnostic is a codeAction") {
+    val before =
+      """
+        |def answer(): Int = 42
+        |def main() = { val x = answer; () }
+        |                         ↑
+        |"""
+    assertCodeAction("Use `box answer` to pass it as a value.", CodeActionKind.QuickFix)(before,
+      """
+        |def answer(): Int = 42
+        |def main() = { val x = box answer; () }
+        |""")
+    assertCodeAction("Use `answer()` to call the function.", CodeActionKind.QuickFix)(before,
+      """
+        |def answer(): Int = 42
+        |def main() = { val x = answer(); () }
+        |""")
+  }
+
+  test("fixes belong to the text and the diagnostics that the client has") {
+    withClientAndServer { (client, server) =>
+      val (textDoc, position) =
+        """
+          |def answer(): Int = 42
+          |def main(): Unit = { val x = answer; () }
+          |                             ↑
+          |""".textDocumentAndPosition
+      def fixes(textDoc: TextDocumentItem) = codeActionsAt(server, textDoc, position)
+
+      server.didOpen(new DidOpenTextDocumentParams(textDoc))
+      assertEquals(fixes(textDoc).size, 2)
+      assertEquals(fixes(textDoc).head.getDiagnostics, client.receivedDiagnostics().last.getDiagnostics)
+
+      val (moved, change) = textDoc.changeTo("\n" + textDoc.getText)
+      server.didChange(new DidChangeTextDocumentParams(moved.versionedTextDocumentIdentifier, util.List.of(change)))
+      assertEquals(fixes(moved), Nil)
+
+      val (fixed, change2) = moved.changeTo(textDoc.getText.replace("= answer;", "= answer();"))
+      server.didChange(new DidChangeTextDocumentParams(fixed.versionedTextDocumentIdentifier, util.List.of(change2)))
+      assertEquals(fixes(fixed), Nil)
+    }
+  }
+
+  test("a fix is offered from the start of the error up to the cursor right after it") {
+    withClientAndServer { (client, server) =>
+      val (textDoc, positions) =
+        """
+          |def answer(x: Int): Int = x
+          |def main() = { val x = answer; () }
+          |                      ↑↑     ↑↑
+          |""".textDocumentAndPositions
+      server.didOpen(new DidOpenTextDocumentParams(textDoc))
+      assertEquals(positions.map { position => codeActionsAt(server, textDoc, position).size }, Seq(0, 1, 1, 0))
+    }
+  }
+
+  test("a fix in a literate file is at the position in the file") {
+    withClientAndServer { (client, server) =>
+      val (textDoc, position) =
+        """
+          |# An answer
+          |```effekt
+          |def answer(x: Int): Int = 42
+          |def main() = { val x = answer; () }
+          |                       ↑
+          |```
+          |""".textDocumentAndPosition
+      textDoc.setUri("file://test.effekt.md")
+      server.didOpen(new DidOpenTextDocumentParams(textDoc))
+      val edits = codeActionsAt(server, textDoc, position).head.getEdit.getChanges.get(textDoc.getUri)
+      assertEquals(edits.asScala.toList, List(new TextEdit(new Range(position, position), "box ")))
+    }
+  }
 
   test("When showIR=source, server should provide source AST") {
     withClientAndServer { (client, server) =>
@@ -3143,6 +3124,15 @@ object TextDocumentSyntax {
       val newDoc = new TextDocumentItem(textDocument.getUri, textDocument.getLanguageId, textDocument.getVersion + 1, newContent.stripMargin)
       val changeEvent = new TextDocumentContentChangeEvent(newDoc.getText)
       (newDoc, changeEvent)
+    }
+
+    /** Applies edits like a client does. */
+    def applyEdits(edits: Seq[TextEdit]): String = {
+      val text = textDocument.getText
+      def offset(p: Position) = text.linesWithSeparators.take(p.getLine).map(_.length).sum + p.getCharacter
+      edits.sortBy { e => offset(e.getRange.getStart) }.foldRight(text) { (e, text) =>
+        text.patch(offset(e.getRange.getStart), e.getNewText, offset(e.getRange.getEnd) - offset(e.getRange.getStart))
+      }
     }
 
     def versionedTextDocumentIdentifier: VersionedTextDocumentIdentifier =

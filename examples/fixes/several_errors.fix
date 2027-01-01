@@ -1,0 +1,54 @@
+def answer(): Int = 42
+def increment(x: Int): Int = x + 1
+def main() = {
+  val x = answer
+          ↑    ↑
+  val f = increment; val y = answer
+          ↑       ↑          ↑    ↑
+  ()
+}
+
+/// FIX(0, 1): Use `answer()` to call the function.
+def answer(): Int = 42
+def increment(x: Int): Int = x + 1
+def main() = {
+  val x = answer()
+  val f = increment; val y = answer
+  ()
+}
+
+/// FIX(0, 1): Use `box answer` to pass it as a value.
+def answer(): Int = 42
+def increment(x: Int): Int = x + 1
+def main() = {
+  val x = box answer
+  val f = increment; val y = answer
+  ()
+}
+
+/// FIX(2, 3): Use `box increment` to pass it as a value.
+def answer(): Int = 42
+def increment(x: Int): Int = x + 1
+def main() = {
+  val x = answer
+  val f = box increment; val y = answer
+  ()
+}
+
+/// FIX(4, 5): Use `answer()` to call the function.
+def answer(): Int = 42
+def increment(x: Int): Int = x + 1
+def main() = {
+  val x = answer
+  val f = increment; val y = answer()
+  ()
+}
+
+/// FIX(4, 5): Use `box answer` to pass it as a value.
+def answer(): Int = 42
+def increment(x: Int): Int = x + 1
+def main() = {
+  val x = answer
+  val f = increment; val y = box answer
+  ()
+}
