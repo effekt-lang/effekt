@@ -360,8 +360,8 @@ class Parser(tokens: Seq[Token], source: Source) {
       // Simple case: all patterns are just variable names (or ignored), no guards, no fallback
       // Desugar to: call { (x, y, _, ...) => body }
       val vparams: List[ValueParam] = patterns.unspan.map {
-        case AnyPattern(id, span) => ValueParam(id, None, isImplicit = false, isBorrowed = false, span)
-        case IgnorePattern(span) => ValueParam(IdDef(s"__ignored", span.synthesized), None, isImplicit = false, isBorrowed = false, span)
+        case AnyPattern(id, span) => ValueParam(id, None, isImplicit = false, span)
+        case IgnorePattern(span) => ValueParam(IdDef(s"__ignored", span.synthesized), None, isImplicit = false, span)
         case _ => sys.error("impossible: checked above")
       }
       BlockLiteral(Nil, vparams, Nil, body, body.span.synthesized)
@@ -374,7 +374,7 @@ class Parser(tokens: Seq[Token], source: Source) {
       val argSpans = patternList.map(_.span)
 
       val vparams: List[ValueParam] = names.zip(argSpans).map { (name, span) =>
-        ValueParam(IdDef(name, span.synthesized), None, isImplicit = false, isBorrowed = false, span.synthesized)
+        ValueParam(IdDef(name, span.synthesized), None, isImplicit = false, span.synthesized)
       }
       val scrutinees = names.zip(argSpans).map { (name, span) =>
         Var(IdRef(Nil, name, span.synthesized), span.synthesized)
@@ -767,13 +767,18 @@ class Parser(tokens: Seq[Token], source: Source) {
     }
 
   def externFun(info: Info): Def =
-    (`def` ~> idDef() ~ params() ~ maybeCaptureSet() ~ returnAnnotation()) match {
-      case id ~ (tps, vps, bps) ~ cpt ~ ret =>
+    (`def` ~> idDef() ~ params() ~ maybeCaptureSet() ~ returnAnnotation() ~ maybeBorrows()) match {
+      case id ~ (tps, vps, bps) ~ cpt ~ ret ~ borrows =>
         val typeParams = tps.unspan.map(_.name).toSet
         val bodies = maybeExternBodies{ externSplice(typeParams) }{ stmts(inBraces = true) }
         val captures = cpt.getOrElse(defaultCapture(cpt.span.synthesized))
-        ExternDef(id, tps, vps, bps, captures, ret, bodies, info, span())
+        ExternDef(id, tps, vps, bps, captures, ret, borrows, bodies, info, span())
     }
+
+  /** `borrows {x, y}`: the parameters that an extern definition does not own, see [[effekt.machine.ReferenceCounting]] */
+  def maybeBorrows(): List[IdRef] =
+    nonterminal:
+      if peek(Ident("borrows")) then { next(); many(idRef, `{`, `,`, `}`).unspan } else Nil
 
   /** `${T}` for a type parameter `T` of the extern definition is a type splice, anything else a term. */
   def externSplice(typeParams: Set[String]): ExternSplice =
@@ -1349,7 +1354,7 @@ class Parser(tokens: Seq[Token], source: Source) {
               val names = List.tabulate(argSpans.length){ n => s"__arg${n}" }
               BlockLiteral(
                 Nil,
-                names.zip(argSpans).map { (name, span) => ValueParam(IdDef(name, span.synthesized), None, isImplicit = false, isBorrowed = false, span.synthesized) },
+                names.zip(argSpans).map { (name, span) => ValueParam(IdDef(name, span.synthesized), None, isImplicit = false, span.synthesized) },
                 Nil,
                 Return(
                   Match(
@@ -1734,7 +1739,7 @@ class Parser(tokens: Seq[Token], source: Source) {
 
   def lambdaParams(): (List[Id], List[ValueParam], List[BlockParam]) =
     nonterminal:
-      if isVariable then (Nil, List(ValueParam(idDef(), None, isImplicit=false, isBorrowed = false, span())), Nil)  else paramsOpt()
+      if isVariable then (Nil, List(ValueParam(idDef(), None, isImplicit=false, span())), Nil)  else paramsOpt()
 
   def params(): (Many[Id], Many[ValueParam], Many[BlockParam]) =
     nonterminal:
@@ -1769,14 +1774,12 @@ class Parser(tokens: Seq[Token], source: Source) {
   def valueParam(): ValueParam =
     nonterminal:
       val isImplicit = skipIf(`?`)
-      // only has an effect on the parameters of extern definitions
-      val isBorrowed = peek.kind == Ident("borrow") && peek(1).kind.isInstanceOf[Ident] && { next(); true }
-      ValueParam(idDef(), Some(valueTypeAnnotation()), isImplicit, isBorrowed, span())
+      ValueParam(idDef(), Some(valueTypeAnnotation()), isImplicit, span())
 
   def valueParamOpt(): ValueParam =
     nonterminal:
       val isImplicit = skipIf(`?`)
-      ValueParam(idDef(), maybeValueTypeAnnotation(), isImplicit, isBorrowed = false, span())
+      ValueParam(idDef(), maybeValueTypeAnnotation(), isImplicit, span())
 
   def maybeBlockParams(): Many[BlockParam] =
     nonterminal:

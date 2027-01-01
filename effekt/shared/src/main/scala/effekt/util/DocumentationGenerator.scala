@@ -97,7 +97,7 @@ trait DocumentationGenerator {
     arr(list.map(generate))
 
   def generateVparams(list: List[ValueParam])(using C: Context): DocValue = arr(list.map {
-    case ValueParam(id, tpe, isImplicit, _, span) =>
+    case ValueParam(id, tpe, isImplicit, span) =>
       obj(HashMap(
         "kind" -> str("ValueParam"),
         "id" -> generate(id),
@@ -258,7 +258,7 @@ trait DocumentationGenerator {
       "span" -> generate(span),
     ))
 
-    case Def.ExternDef(id, tparams, vparams, bparams, captures, ret, bodies, info, span) => obj(HashMap(
+    case Def.ExternDef(id, tparams, vparams, bparams, captures, ret, _, bodies, info, span) => obj(HashMap(
       "kind" -> str("ExternDef"),
       "id" -> generate(id),
       "tparams" -> generateTparams(tparams.unspan),

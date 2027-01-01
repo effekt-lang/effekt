@@ -336,7 +336,7 @@ case class Include(path: String, span: Span) extends Tree
  * Parameters and arguments
  */
 enum Param extends Definition {
-  case ValueParam(id: IdDef, tpe: Option[ValueType], isImplicit: Boolean, isBorrowed: Boolean, span: Span)
+  case ValueParam(id: IdDef, tpe: Option[ValueType], isImplicit: Boolean, span: Span)
   case BlockParam(id: IdDef, tpe: Option[BlockType], isImplicit: Boolean, span: Span)
 }
 export Param.*
@@ -469,7 +469,7 @@ enum Def extends Definition {
   case ExternType(id: IdDef, tparams: Many[Id], body: Many[ExternBody[Nothing, Nothing]], info: Info, span: Span)
 
   case ExternDef(id: IdDef,
-                 tparams: Many[Id], vparams: Many[ValueParam], bparams: Many[BlockParam], captures: CaptureSet, ret: Effectful,
+                 tparams: Many[Id], vparams: Many[ValueParam], bparams: Many[BlockParam], captures: CaptureSet, ret: Effectful, borrows: List[IdRef],
                  bodies: Many[ExternBody[ExternSplice, Stmt]], info: Info, span: Span) extends Def
 
   case ExternResource(id: IdDef, tpe: BlockType, info: Info, span: Span)

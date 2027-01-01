@@ -186,7 +186,7 @@ class TestRenamer(names: Names = Names(Map.empty), prefix: String = "$", preserv
   }
 
   override def rewrite(e: Extern): Extern = e match {
-    case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, bparams, ret, annotatedCapture, body) => {
+    case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, bparams, ret, annotatedCapture, borrows, body) => {
       // We don't use withBinding(id) here, because top-level ids are pre-collected.
       withBindings(tparams ++ cparams ++ vparams.map(_.id) ++ bparams.map(_.id)) {
           Extern.Def(
@@ -194,10 +194,11 @@ class TestRenamer(names: Names = Names(Map.empty), prefix: String = "$", preserv
             qualifiedSignature,
             tparams map rewrite,
             cparams map rewrite,
-            vparams.map(p => p.copy(rewrite(p.id), rewrite(p.tpe))),
+            vparams map rewrite,
             bparams map rewrite,
             rewrite(ret),
             rewrite(annotatedCapture),
+            borrows map rewrite,
             rewrite(body)
           )
         }
@@ -297,7 +298,7 @@ class TestRenamer(names: Names = Names(Map.empty), prefix: String = "$", preserv
         case Declaration.Data(id, tparams, constructors) => constructors.map(_.id) :+ id
         case Interface(id, tparams, properties) => properties.map(_.id) :+ id
       } ++ definitions.map(_.id) ++ externs.flatMap {
-        case Extern.Def(id, _, _, _, _, _, _, _, _) => Some(id)
+        case Extern.Def(id, _, _, _, _, _, _, _, _, _) => Some(id)
         case Extern.Include(_, _) => None
         case Extern.Data(id, _, _) => Some(id)
         case Extern.Interface(id, _, _) => Some(id)

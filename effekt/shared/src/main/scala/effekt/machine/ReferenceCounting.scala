@@ -28,7 +28,7 @@ import scala.collection.mutable
  *   - the fields that a switch on a borrowed value binds,
  *   - string literals, which the program owns.
  *
- * An extern definition marks the parameters it borrows (`borrow`): the caller keeps such an argument alive
+ * An extern definition lists the parameters it borrows (`borrows`): the caller keeps such an argument alive
  * during the call, and erases it afterwards if it owns it and does not use it any more. An async extern
  * holds the stack until it returns to it, which keeps the values borrowed here alive; the owned ones
  * go into a frame pushed before `jump!`, which erases them when the extern returns to it.

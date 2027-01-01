@@ -261,7 +261,7 @@ object Namer extends Phase[Parsed, NameResolved] {
         ExternInterface(name, tps, decl)
       })
 
-    case d @ source.ExternDef(id, tparams, vparams, bparams, captures, ret, bodies, doc, span) =>
+    case d @ source.ExternDef(id, tparams, vparams, bparams, captures, ret, borrows, bodies, doc, span) =>
       Context.requireToplevel("Extern definition")
       val name = Context.nameFor(id)
       val capt = resolve(captures)
@@ -407,13 +407,18 @@ object Namer extends Phase[Parsed, NameResolved] {
         resolve(body)
       }
 
-    case f @ source.ExternDef(id, tparams, vparams, bparams, captures, ret, bodies, doc, span) =>
+    case f @ source.ExternDef(id, tparams, vparams, bparams, captures, ret, borrows, bodies, doc, span) =>
       checkImplicitParams(vparams.unspan); checkImplicitParams(bparams.unspan)
       val sym = f.symbol
       Context.scopedWithName(id.name) {
         sym.tparams.foreach { p => Context.bind(p) }
         Context.bindValues(sym.vparams)
         Context.bindBlocks(sym.bparams)
+        borrows.foreach { id =>
+          if (!sym.vparams.contains(Context.resolveVar(id))) Context.at(id) {
+            Context.error(pretty"Only value parameters can be borrowed, but ${id} is not a value parameter of ${sym.name}.")
+          }
+        }
         bodies.foreach {
           case source.ExternBody.StringExternBody(ff, body, span) => body.args.foreach {
             case source.ExternSplice.Value(arg) => resolve(arg)
@@ -520,15 +525,15 @@ object Namer extends Phase[Parsed, NameResolved] {
    */
   @tailrec
   def checkImplicitParams(l: List[source.Param], implicitsAllowed: RequirementLevel = RequirementLevel.Optional)(using Context): Unit = (l, implicitsAllowed) match {
-    case ((p@(source.ValueParam(_, _, true, _, _) | source.BlockParam(_, _, true, _))) :: tl, RequirementLevel.Forbidden) =>
+    case ((p@(source.ValueParam(_, _, true, _) | source.BlockParam(_, _, true, _))) :: tl, RequirementLevel.Forbidden) =>
       Context.at(p) {
         Context.error(pretty"Implicit parameter ${l.head.span.text.getOrElse(l.head.id.name)} can never be passed implicitly to here.")
       }
-    case ((p@(source.ValueParam(_, _, false, _, _) | source.BlockParam(_, _, false, _))) :: tl, RequirementLevel.Required) =>
+    case ((p@(source.ValueParam(_, _, false, _) | source.BlockParam(_, _, false, _))) :: tl, RequirementLevel.Required) =>
       Context.at(p) {
         Context.error(pretty"Parameter ${l.head.span.text.getOrElse(l.head.id.name)} needs to be implicit so earlier implicit parameters can be passed implicitly.")
       }
-    case ((source.ValueParam(_, _, true, _, _) | source.BlockParam(_, _, true, _)) :: tl, RequirementLevel.Optional) =>
+    case ((source.ValueParam(_, _, true, _) | source.BlockParam(_, _, true, _)) :: tl, RequirementLevel.Optional) =>
       checkImplicitParams(tl, RequirementLevel.Required) // require all arguments after an implicit one to be implicit
     case (_ :: tl, _) =>
       checkImplicitParams(tl, implicitsAllowed)

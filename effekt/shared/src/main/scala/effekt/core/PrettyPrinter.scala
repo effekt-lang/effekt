@@ -75,8 +75,9 @@ class PrettyPrinter(printDetails: Boolean, printInternalIds: Boolean = true) ext
     vsep(definitions map toDoc)
 
   def toDoc(e: Extern): Doc = e match {
-    case Extern.Def(id, qualifiedSignature, tps, cps, vps, bps, ret, capt, bodies) =>
-      "extern" <+> toDoc(capt) <+> "def" <+> toDoc(id) <> typeParamsDoc(tps) <> parens(vps.map(toDoc)) <> hsep(cps.zip(bps).map(toDoc(_, _))) <> ":" <+> toDoc(ret) <+> "=" <+> (bodies match {
+    case Extern.Def(id, qualifiedSignature, tps, cps, vps, bps, ret, capt, borrows, bodies) =>
+      val borrowsDoc = if borrows.isEmpty then emptyDoc else space <> "borrows" <+> braces(hsep(borrows.map(toDoc), comma))
+      "extern" <+> toDoc(capt) <+> "def" <+> toDoc(id) <> paramsToDoc(tps, cps, vps, bps) <> ":" <+> toDoc(ret) <> borrowsDoc <+> "=" <+> (bodies match {
         case ExternBody.StringExternBody(ff, body) => toDoc(ff) <+> toDoc(body)
         // The unsupported case is not currently supported by the core parser
         case ExternBody.Unsupported(_) => ???
@@ -121,7 +122,6 @@ class PrettyPrinter(printDetails: Boolean, printInternalIds: Boolean = true) ext
   }
 
   def toDoc(p: ValueParam): Doc = toDoc(p.id) <> ":" <+> toDoc(p.tpe)
-  def toDoc(p: ExternParam): Doc = (if p.isBorrowed then "borrow" <> space else emptyDoc) <> toDoc(ValueParam(p.id, p.tpe))
   def toDoc(p: BlockParam): Doc = braces(toDoc(p.id) <> ":" <+> toDoc(p.tpe))
   def toDoc(cparam: Id, bparam: BlockParam): Doc = {
     if printDetails then

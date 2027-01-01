@@ -147,7 +147,7 @@ def fromList[T](list: List[T]): Array[T] = {
 }
 
 /// Gets the length of the array in constant time.
-extern def size[T](borrow arr: Array[T]) at {}: Int =
+extern def size[T](arr: Array[T]) at {}: Int borrows {arr} =
   js "${arr}.length"
   chez "(array-size ${T} ${arr})"
   llvm """
@@ -178,7 +178,7 @@ extern js """
 
 /// Gets the element of the `arr` at given `index` in constant time.
 /// Aborts the program when the index is out of bounds.
-extern def get[T](borrow arr: Array[T], index: Int) at global: T =
+extern def get[T](arr: Array[T], index: Int) at global: T borrows {arr} =
   js "array$get(${arr}, ${index})"
   chez "(array-ref ${T} ${arr} ${index})"
   llvm """
@@ -203,7 +203,7 @@ extern js """
 
 /// Sets the element of the `arr` at given `index` to `value` in constant time.
 /// Aborts the program when the index is out of bounds.
-extern def set[T](borrow arr: Array[T], index: Int, value: T) at global: Unit =
+extern def set[T](arr: Array[T], index: Int, value: T) at global: Unit borrows {arr} =
   js "array$set(${arr}, ${index}, ${value})"
   chez "(begin (array-set ${T} ${arr} ${index} ${value}) #f)"
   llvm """

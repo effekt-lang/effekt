@@ -88,13 +88,12 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
       List(core.Interface(interface, interface.tparams,
         interface.operations.map { op => core.Property(op, operationAtDeclaration(interface.tparams, op)) }))
 
-    case f @ source.ExternDef(id, _, vps, bps, _, _, bodies, doc, span) =>
+    case f @ source.ExternDef(id, _, vps, bps, _, _, borrows, bodies, doc, span) =>
       val sym@ExternFunction(name, tps, _, _, ret, effects, capt, _, _) = f.symbol
       util.assert(effects.isEmpty)
       val moduleName = Context.module.name
       val qualifiedSignature = QualifiedSignature(moduleName, sym)
       val cps = bps.map(b => b.symbol.capture)
-      val vparams = vps.unspan.map { p => val param = transform(p); ExternParam(param.id, param.tpe, p.isBorrowed) }
       val tBody = bodies.unspan match {
         case source.ExternBody.StringExternBody(ff, body, span) :: Nil =>
           ExternBody.StringExternBody(ff, Template(body.strings, body.args.map {
@@ -106,7 +105,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
         case _ =>
           Context.abort("Externs should be resolved and desugared before core.Transformer")
       }
-      List(Extern.Def(sym, qualifiedSignature, tps, cps.unspan, vparams, bps.unspan map transform, transform(ret), transform(capt), tBody))
+      List(Extern.Def(sym, qualifiedSignature, tps, cps.unspan, vps.unspan map transform, bps.unspan map transform, transform(ret), transform(capt), borrows.map(_.symbol), tBody))
 
     case e @ source.ExternInclude(ff, path, contents, _, doc, span) =>
       List(Extern.Include(ff, contents.get))
