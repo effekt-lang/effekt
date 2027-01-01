@@ -8,9 +8,7 @@
 // -----------------------------
 
 void c_io_print(String text) {
-    for (uint64_t j = 0; j < text.tag; ++j) {
-        putchar(c_bytearray_data(text)[j]);
-    };
+    fwrite(c_bytearray_data(text), 1, text.tag, stdout);
     erasePositive(text);
 }
 
