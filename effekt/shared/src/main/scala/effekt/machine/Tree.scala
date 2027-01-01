@@ -38,8 +38,8 @@ case class Program(declarations: List[Declaration], program: List[Definition], e
  * Toplevel declarations for FFI
  */
 enum Declaration {
-  /** `borrowed`: for each parameter, whether the caller keeps its argument alive during the call (see [[ReferenceCounting]]) */
-  case Extern(name: String, parameters: Environment, borrowed: List[Boolean], returnType: Type, async: Boolean, body: ExternBody[ExternSplice])
+  /** `borrows`: the parameters whose arguments the caller keeps alive during the call (see [[ReferenceCounting]]) */
+  case Extern(name: String, parameters: Environment, returnType: Type, borrows: Environment, async: Boolean, body: ExternBody[ExternSplice])
   case ExternType(name: String, tparams: List[String], body: ExternBody[Nothing])
   case ExternInterface(name: String, tparams: List[String], body: ExternBody[Nothing])
   case Include(featureFlag: FeatureFlag, contents: String)
