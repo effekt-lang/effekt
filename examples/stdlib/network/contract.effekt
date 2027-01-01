@@ -162,6 +162,24 @@ def main() = {
   println("connected before listen, then received: " ++ greeting.resize(n9).toString)
   close(c9)
 
+  // writing to a connection whose peer has closed it raises, once the system knows (the first writes may succeed)
+  val gone = serveOnce(box { connection => () })
+  val c11 = connect("127.0.0.1", gone)
+  val eof = bytearray::allocate(1)
+  val _ = read(c11, eof, 0, 1)
+  def writeUntilRaised(attempts: Int): Unit =
+    if (attempts == 0) { println("writing to a closed peer never raised") }
+    else try {
+      val _ = send(c11, "x")
+      sleep(10)
+      writeUntilRaised(attempts - 1)
+    } with throw[IOError] { e =>
+      val known = e match { case EPIPE() => true case ECONNRESET() => true case _ => false }
+      println("writing to a closed peer raised EPIPE or ECONNRESET: " ++ known.show)
+    }
+  writeUntilRaised(100)
+  close(c11)
+
   // a refused connection raises
   val closedPort = port(bound)
   shutdown(bound)

@@ -155,8 +155,12 @@ namespace internal {
       });
     }
 
-    // Error results are negative libuv codes, as Node reports them in `err.errno` (see `io/error`).
-    function network$errno(err) { return (typeof err.errno === 'number' && err.errno < 0) ? err.errno : error$code.UNKNOWN; }
+    // Error results are negative libuv codes, as Node reports them in `err.errno` (see `io/error`),
+    // or only by name in `err.code`, as for a write to a closed peer.
+    function network$errno(err) {
+      if (typeof err.errno === 'number' && err.errno < 0) return err.errno;
+      return error$code[err.code] ?? error$code.UNKNOWN;
+    }
 
     // A connection records errors and end of file as they happen, and wakes the one which is pending a read.
     // Its listeners stay attached for its whole life, so an error with no read pending is kept

@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -34,6 +35,8 @@ uint64_t c_get_argc() {
 int main(int argc, char *argv[]) {
     program_argc = argc;
     program_argv = argv;
+    // A write to a closed pipe or connection returns `EPIPE` instead of ending the program (standard output: `c_io_print`)
+    signal(SIGPIPE, SIG_IGN);
     setvbuf(stdout, NULL, _IOLBF, BUFSIZ);
     effektMain();
     uv_loop_t *loop = uv_default_loop();
