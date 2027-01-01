@@ -174,22 +174,26 @@ object Transformer {
 
         val stack = getStack()
         val stackPointer = getStackPointer()
-        val objects = BC.objects
-        def labelClause(clause: machine.Clause, isDefault: Boolean): String = {
+        def labelClause(clause: machine.Clause): String = {
           implicit val BC = BlockContext()
           BC.stack = stack
           BC.stackPointer = stackPointer
-          BC.objects = objects
 
-          // the fields stay owned by the scrutinee
-          fields match {
+          val terminator = fields match {
             case Some(fields) =>
+              // the fields stay owned by the scrutinee
               loadObject(fields, clause.parameters)
-              if (!isDefault) BC.objects = objects.updated(value, (fields, clause.parameters))
-            case None => assert(clause.parameters.isEmpty, "A `Bool` has no fields")
+              sharesAndErases(value, clause.body) match {
+                // sharing some of the fields and erasing the scrutinee: the fields move out of it if it is not shared
+                case Some((shared, rest)) if clause.parameters.nonEmpty && shared.diff(clause.parameters).isEmpty =>
+                  emit(Call("_", Ccc(), VoidType(), getConsumer(clause.parameters, shared.toSet), List(fields)))
+                  transform(rest)
+                case _ => transform(clause.body)
+              }
+            case None =>
+              assert(clause.parameters.isEmpty, "A `Bool` has no fields")
+              transform(clause.body)
           }
-
-          val terminator = transform(clause.body);
 
           val instructions = BC.instructions;
           BC.instructions = null;
@@ -200,7 +204,7 @@ object Transformer {
         }
 
         val defaultLabel = default match {
-          case Some(clause) => labelClause(clause, isDefault = true)
+          case Some(clause) => labelClause(clause)
           // No default ~> clauses cover every tag the scrutinee can have ~> unreachable
           // In debug mode, we call [[unmatchedTag]] first, so that a compiler bug panics
           case None =>
@@ -211,7 +215,7 @@ object Transformer {
         }
 
         val labels = clauses.map {
-          case (tag, clause) => (tag, labelClause(clause, isDefault = false))
+          case (tag, clause) => (tag, labelClause(clause))
         }
 
         // a `Bool` branches with `br`, as LLVM does on an `i1`
@@ -475,20 +479,12 @@ object Transformer {
         }
         transform(rest)
 
-      case machine.Share(_, _) | machine.Erase(_, _) =>
-        val (shared, erased, rest) = sharesAndErases(statement)
-        // where the fields of an erased value are known, they move out of it instead of being shared
-        // (`machine.ReferenceCounting` erases a value at most once here, so they move out only once)
-        val moved = erased.flatMap { value => BC.objects.get(value) }.flatMap { case (_, fields) => fields.filter(shared.contains) }
-        shared.diff(moved).foreach(shareValue)
-        erased.foreach { value =>
-          BC.objects.get(value) match {
-            case Some((_, Nil)) => ()
-            case Some((fields, environment)) =>
-              emit(Call("_", Ccc(), VoidType(), getConsumer(environment, moved.toSet), List(fields)))
-            case None => eraseValue(value)
-          }
-        }
+      case machine.Share(value, rest) =>
+        shareValue(value)
+        transform(rest)
+
+      case machine.Erase(value, rest) =>
+        eraseValue(value)
         transform(rest)
 
      case machine.Statement.Hole(span) =>
@@ -691,12 +687,12 @@ object Transformer {
     }
   }
 
-  /** The values that `statement` first shares and erases, and what follows. Sharing can always happen before erasing. */
-  def sharesAndErases(statement: machine.Statement): (List[machine.Variable], List[machine.Variable], machine.Statement) =
+  /** If `statement` shares some values and then erases `value`: these values, and what follows. */
+  def sharesAndErases(value: machine.Variable, statement: machine.Statement): Option[(List[machine.Variable], machine.Statement)] =
     statement match {
-      case machine.Share(value, rest) => val (shared, erased, next) = sharesAndErases(rest); (value :: shared, erased, next)
-      case machine.Erase(value, rest) => val (shared, erased, next) = sharesAndErases(rest); (shared, value :: erased, next)
-      case _ => (Nil, Nil, statement)
+      case machine.Share(shared, rest) => sharesAndErases(value, rest).map { case (values, rest) => (shared :: values, rest) }
+      case machine.Erase(`value`, rest) => Some((Nil, rest))
+      case _ => None
     }
 
   def getConsumer(environment: machine.Environment, freeInBody: Set[machine.Variable])(using C: ModuleContext): ConstantGlobal = {
@@ -1066,8 +1062,6 @@ object Transformer {
   class BlockContext() {
     var stack: Operand = LocalReference(stackType, "stack");
     var stackPointer: Operand = LocalReference(stackPointerType, "stackPointer");
-    // the values whose fields are known in this block, with their object
-    var objects: Map[machine.Variable, (Operand, machine.Environment)] = Map.empty;
     var instructions: List[Instruction] = List();
   }
 
