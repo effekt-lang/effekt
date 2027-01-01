@@ -172,7 +172,7 @@ object Transformer {
 
         val stack = getStack()
         val stackPointer = getStackPointer()
-        def labelClause(clause: machine.Clause): String = {
+        def labelClause(clause: machine.Clause, isDefault: Boolean): String = {
           implicit val BC = BlockContext()
           BC.stack = stack
           BC.stackPointer = stackPointer
@@ -181,7 +181,8 @@ object Transformer {
             case Some(fields) =>
               sharesAndErases(value, clause.body) match {
                 // sharing some of the fields and erasing the scrutinee: the fields move out of it if it is not shared
-                case Some((shared, rest)) if clause.parameters.nonEmpty && shared.diff(clause.parameters).isEmpty =>
+                // (without fields there is no object to erase)
+                case Some((shared, rest)) if !isDefault && shared.diff(clause.parameters).isEmpty =>
                   consumeObject(fields, clause.parameters, shared.toSet)
                   transform(rest)
                 case _ =>
@@ -202,7 +203,7 @@ object Transformer {
         }
 
         val defaultLabel = default match {
-          case Some(clause) => labelClause(clause)
+          case Some(clause) => labelClause(clause, isDefault = true)
           // No default ~> clauses cover every tag the scrutinee can have ~> unreachable
           // In debug mode, we call [[unmatchedTag]] first, so that a compiler bug panics
           case None =>
@@ -213,7 +214,7 @@ object Transformer {
         }
 
         val labels = clauses.map {
-          case (tag, clause) => (tag, labelClause(clause))
+          case (tag, clause) => (tag, labelClause(clause, isDefault = false))
         }
 
         // a `Bool` branches with `br`, as LLVM does on an `i1`
