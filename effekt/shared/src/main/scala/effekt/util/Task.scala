@@ -87,17 +87,22 @@ object Task { build =>
     def fingerprint: Long = task.fingerprint(key)
   }
 
-  case class Info(target: Target[?, ?], hash: Long) {
-    def isValid: Boolean = target.fingerprint == hash
+  /**
+   * A single run of a given `target`.
+   * Running it again gives different results (e.g. fresh symbols),
+   * even if its hash is the same, so it's compared by _reference_!
+   */
+  class Info(val target: Target[?, ?], val hash: Long) {
+    def isValid(using Context): Boolean = target.fingerprint == hash && get(target).exists { _.current eq this }
     override def toString =
-      if (isValid) target.toString else s"${target}#${Console.RED_B}${Console.WHITE}${hash}${Console.RESET}"
+      if (target.fingerprint == hash) target.toString else s"${target}#${Console.RED_B}${Console.WHITE}${hash}${Console.RESET}"
   }
 
   // The datatype Trace is adapted from the paper "Build systems a la carte" (Mokhov et al. 2018)
   // currently the invariant that Info.target.V =:= V is not enforced
   case class Trace[V](current: Info, depends: List[Info], value: Option[V], msgs: EffektMessages) {
     def trace = current :: depends
-    def isValid: Boolean = current.isValid && depends.forall { _.isValid }
+    def isValid(using Context): Boolean = current.isValid && depends.forall { _.isValid }
     override def toString = {
       s"Trace($current) { ${depends.mkString("; ")} }"
     }
@@ -128,7 +133,7 @@ object Task { build =>
     }
     C.messaging.append(msgs)
 
-    val tr = Trace(Info(target, target.fingerprint), depends, res, msgs)
+    val tr = Trace(new Info(target, target.fingerprint), depends, res, msgs)
     build.update(target, tr)
 
     // for the potential parent task, we append our trace to the existing one
