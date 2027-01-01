@@ -1301,9 +1301,9 @@ class VMTests extends munit.FunSuite {
       pushedFrames = 715543,
       poppedFrames = 715541,
       allocations = 77124,
-      closures = 94738,
+      closures = 189468,
       variableReads = 94732,
-      variableWrites = 94734,
+      variableWrites = 189464,
       resets = 2,
       shifts = 94732,
       resumes = 94730

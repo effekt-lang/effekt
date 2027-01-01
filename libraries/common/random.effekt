@@ -60,7 +60,8 @@ def minstd(seed: Int) { randomnessReader: () => Unit / random }: Unit = {
       minstd(seed)
       <> // safe: randomness generator cannot run out of numbers...
     } with emit[Byte] { v =>
-      next = box { resume(()) }
+      // `next` lets go of the continuation before resuming it, so that resuming does not copy it
+      next = box { next = box { 0xFF }; resume(()) }
       v
     }
   }
