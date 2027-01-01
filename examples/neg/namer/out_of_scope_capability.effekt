@@ -1,0 +1,6 @@
+interface Cell { def get(): Int }
+
+def main() = {
+  val x = try { c.get() } with c: Cell { def get() = resume(1) }
+  val leaked = box c
+}

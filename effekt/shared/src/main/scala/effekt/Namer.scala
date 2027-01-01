@@ -565,17 +565,14 @@ object Namer extends Phase[Parsed, NameResolved] {
       Context scoped { default foreach resolve }
 
     case tree @ source.TryHandle(body, handlers, _) =>
+      val capabilities = handlers.flatMap(_.capability).map { p => resolve(p) }
+
+      // a clause cannot use the capabilities, but gets a note if it does
+      Context scoped { Context.bindBlocks(capabilities) }
       handlers.foreach(resolve)
 
       Context scoped {
-
-        // bind all annotated capabilities
-        handlers.foreach { handler =>
-          handler.capability.foreach { p =>
-            Context.bindBlock(resolve(p))
-          }
-        }
-
+        Context.bindBlocks(capabilities)
         resolve(body)
       }
 
@@ -677,13 +674,8 @@ object Namer extends Phase[Parsed, NameResolved] {
     }
   }
 
-  def resolve(h: source.Handler)(using Context): Unit = h match {
-    case source.Handler(capability, impl, _) =>
-      resolve(impl)
-      capability.foreach { param =>
-        Context.bind(resolve(param))
-      }
-  }
+  // the capability is only bound in the handled program
+  def resolve(h: source.Handler)(using Context): Unit = resolve(h.impl)
 
   def resolve(i: source.Implementation)(using Context): Unit = Context.focusing(i) {
     case source.Implementation(interface, clauses, _) =>

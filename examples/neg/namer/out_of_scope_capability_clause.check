@@ -1,0 +1,7 @@
+[error] examples/neg/namer/out_of_scope_capability_clause.effekt:7:40: Could not resolve term theCell [namer]
+7    with d: Other { def other() = resume(theCell.get()) }
+                                          ^^^^^^^
+
+   * note: There is a `theCell` bound here, but not in the current scope.
+6  |    with theCell: Cell { def get() = resume(1) }
+   |         ^^^^^^^

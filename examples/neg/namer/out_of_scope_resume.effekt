@@ -1,0 +1,6 @@
+interface Cell { def get(): Int }
+
+def main() = {
+  try { resume(1) } with Cell { def get() = resume(1) }
+  ()
+}

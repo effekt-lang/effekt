@@ -1,0 +1,9 @@
+interface Cell { def get(): Int }
+interface Other { def other(): Int }
+
+def main() = {
+  try { theCell.get() + d.other() }
+  with theCell: Cell { def get() = resume(1) }
+  with d: Other { def other() = resume(theCell.get()) }
+  ()
+}
