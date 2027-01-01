@@ -1,5 +1,6 @@
 // Objects of different sizes: with up to 128 bytes, they come from the small object allocator,
-// and the last one is larger. Half of them are freed before others are allocated.
+// and the last one is larger. Every second one is freed before others are allocated, so the new
+// ones lie next to objects that are still in use.
 
 type Shape {
   One(a: Int)
@@ -34,9 +35,18 @@ def shapes(from: Int, to: Int): List[Shape] = {
 def total(list: List[Shape]): Int = list.foldLeft(0) { (acc, s) => acc + sum(s) }
 
 def main() = {
-  val kept = shapes(0, 50000)
-  println(total(shapes(0, 50000)))
+  var dropped = Nil()
+  var kept = Nil()
+  each(0, 50000) { n =>
+    val first = shape(n)
+    val second = shape(n + 1)
+    dropped = Cons(first, dropped)
+    kept = Cons(second, kept)
+  }
+  println(total(dropped))
+  dropped = Nil()
   val reused = shapes(50000, 100000)
   println(total(kept))
+  kept = Nil()
   println(total(reused))
 }

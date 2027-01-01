@@ -732,7 +732,7 @@ object Transformer {
         val uniqueLabel = freshName("unique")
         {
           implicit val BC = BlockContext()
-          freeObject(`object`, environment)
+          releaseObject(`object`, environment)
           droppedValues.foreach(eraseValue)
           emit(BasicBlock(uniqueLabel, BC.instructions, RetVoid()))
         }
@@ -773,7 +773,7 @@ object Transformer {
             emit(Call(environment.name, Ccc(), environmentType, objectEnvironment, List(LocalReference(objectType, "object"))));
             // TODO avoid unnecessary loads
             loadEnvironmentAt(environment, freshEnvironment, Object);
-            freeObject(LocalReference(objectType, "object"), freshEnvironment)
+            releaseObject(LocalReference(objectType, "object"), freshEnvironment)
             // the last field that holds an object is erased by a guaranteed tail call (see erasePositive in rts.ll)
             val last = freshEnvironment.findLast { value => value.tpe == machine.Positive() || value.tpe == machine.Negative() }
             eraseValues(freshEnvironment, last.toSet)
@@ -864,7 +864,7 @@ object Transformer {
   }
 
   /** Gives back the memory of an object with these fields, which are not erased. */
-  def freeObject(`object`: Operand, environment: machine.Environment)(using ModuleContext, BlockContext): Unit =
+  def releaseObject(`object`: Operand, environment: machine.Environment)(using ModuleContext, BlockContext): Unit =
     slotSize(environment) match {
       case Some(size) => emit(Call("_", Ccc(), VoidType(), releaseSlot, List(`object`, ConstantInt(size))))
       case None => emit(Call("_", Ccc(), VoidType(), free, List(`object`)))

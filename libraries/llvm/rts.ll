@@ -153,7 +153,10 @@ define private noalias %Object @newObject(%Eraser %eraser, i64 %environmentSize)
 
 ; An object in a slot of the given size (see below)
 define private noalias %Object @newSlotObject(%Eraser %eraser, i64 %slotSize) alwaysinline {
-    %object = call ptr @acquireSlot(i64 %slotSize)
+    %slot = call ptr @acquireSlot(i64 %slotSize)
+    ; the slot may have held an object with another eraser: this object must not be
+    ; the same pointer for LLVM, which considers the eraser at a pointer invariant
+    %object = call ptr @llvm.launder.invariant.group(ptr %slot)
     call void @initializeObject(%Object %object, %Eraser %eraser)
     ret %Object %object
 }
@@ -161,11 +164,8 @@ define private noalias %Object @newSlotObject(%Eraser %eraser, i64 %slotSize) al
 define private void @initializeObject(%Object %object, %Eraser %eraser) alwaysinline {
     %objectReferenceCount = getelementptr %Header, ptr %object, i64 0, i32 0
     %objectEraser = getelementptr %Header, ptr %object, i64 0, i32 1
-    ; if we happen to get memory that was used for storing an eraser before,
-    ; we need to make sure that it is no longer considered invariant by llvm
-    %objectEraser_laundered = call ptr @llvm.launder.invariant.group(ptr %objectEraser)
     store %ReferenceCount 0, ptr %objectReferenceCount, !alias.scope !14, !noalias !24
-    store %Eraser %eraser, ptr %objectEraser_laundered, !alias.scope !14, !noalias !24, !invariant.group !60
+    store %Eraser %eraser, ptr %objectEraser, !alias.scope !14, !noalias !24, !invariant.group !60
     ret void
 }
 
