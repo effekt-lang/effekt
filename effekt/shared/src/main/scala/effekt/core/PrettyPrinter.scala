@@ -75,8 +75,10 @@ class PrettyPrinter(printDetails: Boolean, printInternalIds: Boolean = true) ext
     vsep(definitions map toDoc)
 
   def toDoc(e: Extern): Doc = e match {
-    case Extern.Def(id, qualifiedSignature, tps, cps, vps, bps, ret, capt, bodies) =>
-      "extern" <+> toDoc(capt) <+> "def" <+> toDoc(id) <> paramsToDoc(tps, cps, vps, bps) <> ":" <+> toDoc(ret) <+> "=" <+> (bodies match {
+    case Extern.Def(id, qualifiedSignature, tps, cps, vps, borrowed, bps, ret, capt, bodies) =>
+      val vpsDoc = parens(vps.zip(borrowed).map { case (p, b) => if b then "borrow" <+> toDoc(p) else toDoc(p) })
+      val bpsDoc = if bps.isEmpty then emptyDoc else hsep(cps.zip(bps).map(toDoc(_, _)))
+      "extern" <+> toDoc(capt) <+> "def" <+> toDoc(id) <> typeParamsDoc(tps) <> vpsDoc <> bpsDoc <> ":" <+> toDoc(ret) <+> "=" <+> (bodies match {
         case ExternBody.StringExternBody(ff, body) => toDoc(ff) <+> toDoc(body)
         // The unsupported case is not currently supported by the core parser
         case ExternBody.Unsupported(_) => ???

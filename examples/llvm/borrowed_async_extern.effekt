@@ -1,0 +1,20 @@
+import io
+
+
+// An async extern returns to a frame: the borrowed arguments stay in a frame until it returns.
+extern def yieldReading(borrow s: String, borrow t: String) at async: Unit =
+  llvm """
+    %n = call %Int @c_bytearray_size(%Pos ${s})
+    notail call void @c_yield(%Stack %stack)
+    ret void
+  """
+
+def main() = {
+  val s = "hello" ++ " world"
+  val t = "abc" ++ "def"
+  yieldReading(s, t) // both used again below
+  println(s)
+  yieldReading(s, s) // last use of s, passed twice
+  yieldReading(t, t) // last use of t
+  println("done")
+}

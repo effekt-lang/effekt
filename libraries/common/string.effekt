@@ -271,7 +271,7 @@ namespace internal {
 
   /// Compares the UTF-8 bytes of two strings, as `bytearray::compareByteArray` does,
   /// but in a pure way since strings are immutable.
-  extern def compareBytes(left: String, right: String) at {}: Int =
+  extern def compareBytes(borrow left: String, borrow right: String) at {}: Int =
     llvm """
       %x = call %Int @c_bytearray_compare(%Pos ${left}, %Pos ${right})
       ret %Int %x
@@ -307,7 +307,7 @@ namespace internal {
 }
 
 /// Returns the number of bytes that the given `str` would take up in a UTF-8 encoding.
-extern def utf8ByteLength(str: String) at {io, global}: Int =
+extern def utf8ByteLength(borrow str: String) at {io, global}: Int =
   jsNode "Buffer.byteLength(${str}, 'utf8')"
   llvm """
     %x = call %Int @c_bytearray_size(%Pos ${str})
@@ -341,7 +341,7 @@ def charAt(str: String, index: Int): Char / throw[OutOfBounds] =
   else
     unsafeCharAt(str, index)
 
-extern def unsafeCharAt(str: String, n: Int) at {}: Char =
+extern def unsafeCharAt(borrow str: String, n: Int) at {}: Char =
   js "${str}.codePointAt(${n})"
   chez "(char->integer (string-ref ${str} ${n}))"
   llvm """

@@ -527,7 +527,7 @@ class Interpreter(instrumentation: Instrumentation, runtime: Runtime) {
     val functions = m.definitions.collect { case Toplevel.Def(id, b: Block.BlockLit) => id -> b }.toMap
 
     val builtinFunctions = m.externs.collect {
-      case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, bparams, ret, annotatedCapture, body) =>
+      case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, _, bparams, ret, annotatedCapture, body) =>
           builtins.get(qualifiedSignature.name).map(b => id -> b)
     }.flatten.toMap
 

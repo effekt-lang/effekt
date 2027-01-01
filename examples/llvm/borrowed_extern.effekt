@@ -1,0 +1,27 @@
+// A borrowed parameter stays with the caller: the extern neither erases it nor needs it shared.
+extern def byteLength(borrow s: String): Int =
+  llvm """
+    %n = call %Int @c_bytearray_size(%Pos ${s})
+    ret %Int %n
+  """
+
+// owns `s` (and erases it), borrows `t`
+extern def lengthDifference(s: String, borrow t: String): Int =
+  llvm """
+    %m = call %Int @c_bytearray_size(%Pos ${s})
+    %n = call %Int @c_bytearray_size(%Pos ${t})
+    call void @erasePositive(%Pos ${s})
+    %d = sub %Int %m, %n
+    ret %Int %d
+  """
+
+def main() = {
+  val s = "hello" ++ " world"
+  println(byteLength(s)) // used again below: not shared for the call
+  println(byteLength(s)) // last use: erased after the call
+  val t = "abc" ++ "def"
+  println(lengthDifference(t, t)) // the same string owned and borrowed: shared once
+  val u = "abc" ++ "de"
+  println(lengthDifference(u, t))
+  println(t)
+}

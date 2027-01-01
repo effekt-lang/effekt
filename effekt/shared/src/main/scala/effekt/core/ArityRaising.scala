@@ -113,7 +113,7 @@ object ArityRaising extends Phase[CoreTransformed, CoreTransformed] {
      * may inspect their arguments and are not componentwise.
      */
     def componentwise(f: Extern.Def): Boolean = f match {
-      case Extern.Def(_, _, List(t), _, vparams, Nil, ret, _, _) =>
+      case Extern.Def(_, _, List(t), _, vparams, _, Nil, ret, _, _) =>
         val tpes = ret :: vparams.map(_.tpe)
         def underContainer(tpe: ValueType) = tpe match {
           case ValueType.Data(a, List(ValueType.Var(`t`))) => containers.contains(a)

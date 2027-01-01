@@ -15,7 +15,7 @@ import scala.collection.mutable
  *   - `jump` (the arguments for the label's owned parameters), `invoke`, `return` and `jump!`,
  *   - `make` and `new` (the values they store), `var` and `storeVar` (the value they store),
  *   - `push` and `reset` (the free variables of their frame), `resume` (the resumption),
- *   - `let!` (its arguments), and `coerce` between counted types,
+ *   - `let!` (its arguments but those for borrowed parameters of the extern), and `coerce` between counted types,
  *   - `erase`.
  *
  * An owned value is shared before each such use but its last one, and erased right after it is bound if
@@ -27,6 +27,11 @@ import scala.collection.mutable
  *   - in the rest of `push` and `reset`, the free variables of the frame, which the frame owns,
  *   - the fields that a switch on a borrowed value binds,
  *   - string literals, which the program owns.
+ *
+ * An extern definition marks the parameters it borrows (`borrow`): the caller keeps such an argument alive
+ * during the call, and erases it afterwards if it owns it and does not use it any more. An async extern
+ * holds the stack until it returns to it, which keeps the values borrowed here alive; the owned ones
+ * go into a frame pushed before `jump!`, which erases them when the extern returns to it.
  *
  * A borrowed value stays alive as long as the frames below are not captured, so `shift` shares the
  * borrowed values that its rest uses, which then owns them.
@@ -50,13 +55,15 @@ object ReferenceCounting {
 
   def transform(program: Program): Program = program match {
     case Program(declarations, definitions, entry) =>
+      val externs = declarations.collect { case extern: Extern => extern.name -> extern }.toMap
       // the other counted parameters are borrowed; parameters become owned until no use demands more
       val owned = mutable.Set.from(entry.environment.indices.map { i => (entry.name, i) })
+      for { extern <- externs.values; case (false, i) <- extern.borrowed.zipWithIndex } owned += ((extern.name, i))
       var result: List[Definition] = Nil
       var before = -1
       while (owned.size != before) {
         before = owned.size
-        result = definitions.map(transform(_, owned))
+        result = definitions.map(transform(_, owned, externs))
       }
       Program(declarations, result, entry)
   }
@@ -64,9 +71,9 @@ object ReferenceCounting {
   /**
    * @param label the current label
    * @param borrowed the values that are borrowed here
-   * @param owned the owned parameters of all labels, by position
+   * @param owned the owned parameters of all labels and externs, by position
    */
-  case class Context(label: Label, borrowed: Set[Variable], owned: mutable.Set[(String, Int)]) {
+  case class Context(label: Label, borrowed: Set[Variable], owned: mutable.Set[(String, Int)], externs: Map[String, Extern]) {
     def isBorrowed(v: Variable): Boolean = borrowed.contains(v)
     def borrowing(vs: Iterable[Variable]): Context = copy(borrowed = borrowed ++ vs.filter(v => isCounted(v.tpe)))
     def owning: Context = copy(borrowed = Set.empty)
@@ -75,16 +82,16 @@ object ReferenceCounting {
       if (isBorrowed(v) && label.environment.contains(v)) { owned += ((label.name, label.environment.indexOf(v))) }
   }
 
-  def transform(definition: Definition, owned: mutable.Set[(String, Int)]): Definition = definition match {
+  def transform(definition: Definition, owned: mutable.Set[(String, Int)], externs: Map[String, Extern]): Definition = definition match {
     case Definition(label, body) =>
       val borrowed = label.environment.zipWithIndex.collect { case (p, i) if isCounted(p.tpe) && !owned((label.name, i)) => p }
-      given Context = Context(label, borrowed.toSet, owned)
+      given Context = Context(label, borrowed.toSet, owned, externs)
       Definition(label, eraseUnused(label.environment, transform(body)))
   }
 
   def transform(statement: Statement)(using C: Context): Statement = statement match {
     case Jump(label, arguments) =>
-      val consumed = arguments.zipWithIndex.collect { case (argument, i) if isCounted(argument.tpe) && C.owned((label.name, i)) => argument }
+      val consumed = ownedArguments(label.name, arguments)
       arguments.zipWithIndex.foreach { case (argument, i) =>
         if (isCounted(argument.tpe) && !C.isBorrowed(argument)) { C.owned += ((label.name, i)) }
       }
@@ -139,10 +146,18 @@ object ReferenceCounting {
       share(borrowedInRest, Shift(name, prompt, eraseUnused(List(name), transform(rest)(using C.owning))))
 
     case ForeignCall(name, builtin, arguments, rest) =>
-      consume(arguments, freeVariables(rest), ForeignCall(name, builtin, arguments, eraseUnused(List(name), transform(rest))))
+      val consumed = ownedArguments(builtin, arguments)
+      val borrowed = arguments.diff(consumed).distinct
+      consume(consumed, freeVariables(rest) ++ borrowed, ForeignCall(name, builtin, arguments, eraseUnused(name :: borrowed, transform(rest))))
 
     case ForeignJump(builtin, arguments) =>
-      consume(arguments, Set.empty, ForeignJump(builtin, arguments))
+      val consumed = ownedArguments(builtin, arguments)
+      arguments.diff(consumed).distinct.filter { value => isCounted(value.tpe) && !C.isBorrowed(value) } match {
+        case Nil => consume(consumed, Set.empty, statement)
+        case owned =>
+          val result = Variable(Transformer.freshName("returned"), C.externs(builtin).returnType)
+          PushFrame(Clause(List(result), erase(owned, Return(List(result)))), transform(statement)(using C.borrowing(owned)))
+      }
 
     case Coerce(name, value, rest) if isCounted(value.tpe) && isCounted(name.tpe) =>
       consume(List(value), freeVariables(rest), Coerce(name, value, eraseUnused(List(name), transform(rest))))
@@ -162,6 +177,10 @@ object ReferenceCounting {
     case Share(_, _) | Erase(_, _) =>
       sys.error("Reference counting is already explicit")
   }
+
+  /** The arguments for the owned parameters of a label or extern. */
+  def ownedArguments(name: String, arguments: Environment)(using C: Context): Environment =
+    arguments.zipWithIndex.collect { case (argument, i) if C.owned((name, i)) => argument }
 
   /** A clause of a frame or method: it owns its parameters, and the values it gets from its frame or closure. */
   def owningClause(clause: Clause)(using C: Context): Clause = clause match {

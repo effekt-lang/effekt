@@ -767,7 +767,7 @@ class Parser(tokens: Seq[Token], source: Source) {
     }
 
   def externFun(info: Info): Def =
-    (`def` ~> idDef() ~ params() ~ maybeCaptureSet() ~ returnAnnotation()) match {
+    (`def` ~> idDef() ~ params(isExtern = true) ~ maybeCaptureSet() ~ returnAnnotation()) match {
       case id ~ (tps, vps, bps) ~ cpt ~ ret =>
         val typeParams = tps.unspan.map(_.name).toSet
         val bodies = maybeExternBodies{ externSplice(typeParams) }{ stmts(inBraces = true) }
@@ -1736,9 +1736,10 @@ class Parser(tokens: Seq[Token], source: Source) {
     nonterminal:
       if isVariable then (Nil, List(ValueParam(idDef(), None, isImplicit=false, span())), Nil)  else paramsOpt()
 
-  def params(): (Many[Id], Many[ValueParam], Many[BlockParam]) =
+  /** Only the value parameters of an extern definition can be marked `borrow`. */
+  def params(isExtern: Boolean = false): (Many[Id], Many[ValueParam], Many[BlockParam]) =
     nonterminal:
-      maybeTypeParams() ~ maybeValueParams() ~ maybeBlockParams() match {
+      maybeTypeParams() ~ maybeValueParams(isExtern) ~ maybeBlockParams() match {
         case tps ~ vps ~ bps => (tps, vps, bps)
       }
 
@@ -1758,18 +1759,19 @@ class Parser(tokens: Seq[Token], source: Source) {
     nonterminal:
       many(valueParamOpt, `(`, `,`, `)`).unspan
 
-  def maybeValueParams(): Many[ValueParam] =
+  def maybeValueParams(isExtern: Boolean): Many[ValueParam] =
     nonterminal:
-      if peek(`(`) then valueParams() else Many.empty(span())
+      if peek(`(`) then valueParams(isExtern) else Many.empty(span())
 
-  def valueParams(): Many[ValueParam] =
+  def valueParams(isExtern: Boolean = false): Many[ValueParam] =
     nonterminal:
-      many(valueParam, `(`, `,`, `)`)
+      many(() => valueParam(isExtern), `(`, `,`, `)`)
 
-  def valueParam(): ValueParam =
+  def valueParam(isExtern: Boolean): ValueParam =
     nonterminal:
       val isImplicit = skipIf(`?`)
-      ValueParam(idDef(), Some(valueTypeAnnotation()), isImplicit, span())
+      val isBorrowed = isExtern && peek.kind == Ident("borrow") && peek(1).kind.isInstanceOf[Ident] && { next(); true }
+      ValueParam(idDef(), Some(valueTypeAnnotation()), isImplicit, span(), isBorrowed)
 
   def valueParamOpt(): ValueParam =
     nonterminal:
