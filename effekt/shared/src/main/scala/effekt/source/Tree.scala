@@ -928,15 +928,26 @@ extension [T](positioned: T) def sourceOf: String =
 
 object Tree {
 
-  // Generic traversal of trees, applying the partial function `f` to every contained
-  // element of type Tree.
-  def visit(obj: Any)(f: PartialFunction[Tree, Unit]): Unit = obj match {
-    case t: Iterable[t] => t.foreach { t => visit(t)(f) }
-    case p: Product => p.productIterator.foreach {
-      case t: Tree => f(t)
-      case other   => ()
+  /** All trees in `tree`, starting with itself, so each one comes after those around it. */
+  def subtrees(tree: Tree): Vector[Tree] = {
+    // desugared programs can contain the same tree more than once
+    val seen = new java.util.IdentityHashMap[Tree, Unit]
+    val trees = Vector.newBuilder[Tree]
+
+    def visit(x: Any): Unit = x match {
+      case t: Tree if seen.containsKey(t) => ()
+      case t: Tree =>
+        seen.put(t, ())
+        trees += t
+        t.productIterator.foreach(visit)
+      case _: Span | _: symbols.Type => ()
+      case xs: Iterable[?] => xs.foreach(visit)
+      case p: Product => p.productIterator.foreach(visit)
+      case _ => ()
     }
-    case leaf => ()
+
+    visit(tree)
+    trees.result()
   }
 
   // This solution is between a fine-grained visitor and a untyped and unsafe traversal.

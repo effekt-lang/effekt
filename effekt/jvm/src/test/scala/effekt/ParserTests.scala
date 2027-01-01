@@ -940,7 +940,7 @@ class ParserTests extends munit.FunSuite {
         Implementation(
           TypeRef(IdRef(Nil, "Foo", Span(source, pos(0), pos(1))), Many.empty(Span(source, pos(1), pos(1))), Span(source, pos(0), pos(1), Synthesized)),
           List(OpClause(IdRef(Nil, "Foo", Span(source, pos(0), pos(1), Synthesized)), Nil, Nil, Nil, None,
-            Return(Literal(43, symbols.builtins.TInt, Span(source, pos(2), pos(3))), Span(source, pos(2), pos(3))), IdDef("resume", Span(source, pos(1), pos(1))),
+            Return(Literal(43, symbols.builtins.TInt, Span(source, pos(2), pos(3))), Span(source, pos(2), pos(3))), IdDef("resume", Span(source, pos(1), pos(1), Synthesized)),
             Span(source, pos(0), pos(3), Synthesized))
           ),
           Span(source, pos(0), pos.last)
@@ -969,6 +969,26 @@ class ParserTests extends munit.FunSuite {
       with Eff3 { def op(x, y) = { x } def op2() = { () }}
       """
     )
+  }
+
+  test("The name of an operator has the span of the operator") {
+    for (op <- List("+", "--", "..."))
+      parseExpr(s"a ${op} b") match {
+        case Term.Call(IdTarget(id), _, _, _, _) =>
+          assertEquals((id.span.from, id.span.to), (2, 2 + op.length))
+        case other =>
+          fail(s"Expected a call, got $other")
+      }
+  }
+
+  test("Names of list literals are synthesized") {
+    parseExpr("[1]") match {
+      case Term.Call(IdTarget(cons), _, Many(List(_, ValueArg(_, Term.Call(IdTarget(nil), _, _, _, _), _)), _), _, _) =>
+        assertEquals((cons.name, cons.span.origin), ("Cons", Synthesized))
+        assertEquals((nil.name, nil.span.origin), ("Nil", Synthesized))
+      case other =>
+        fail(s"Expected a list, got $other")
+    }
   }
 
   test("Try handler capability parses with correct span") {

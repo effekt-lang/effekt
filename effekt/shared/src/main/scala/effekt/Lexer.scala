@@ -48,7 +48,7 @@ enum LexerError {
  * and the kind of token. Both positions are to be understood as inclusive.
  */
 case class Token(start: Int, end: Int, kind: TokenKind) {
-  def span(source: Source): Span = Span(source, start, end)
+  def span(source: Source): Span = Span(source, start, end + 1)
   def isError: Boolean = this.kind match {
     case TokenKind.Error(_) => true
     case _ => false
