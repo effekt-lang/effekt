@@ -1,0 +1,13 @@
+// The implicit argument is not instantiated if the call has an error already, which is not an error on its own
+
+type T { MkT() }
+def shown(t: T): String = "T"
+
+def one(x: Int) { ?shown: T => String }: String = shown(MkT())
+def wrongArgument() = one("a")
+
+def two(x: Int) { ?shown: T => String }: String = shown(MkT())
+def two(x: Bool) { ?shown: T => String }: String = shown(MkT())
+def noOverload() = two("a")
+
+def main() = ()

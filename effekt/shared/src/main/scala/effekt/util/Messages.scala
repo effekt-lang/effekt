@@ -66,7 +66,7 @@ object messages {
 
     def undecided: Boolean = undecidedBy.nonEmpty
 
-    // only undecided by definitions that failed, and whose own errors are already reported
+    // a consequence of errors that are already reported, e.g., only undecided by definitions that failed
     def isCascade: Boolean = undecided && undecidedBy.forall { case _: UnavailableType => true; case _ => false }
 
     // how the claim reads in an output with lines
@@ -272,6 +272,13 @@ object messages {
     def claim = pretty"The type of ${definition.name} is not available, since its definition has an error."
 
     override def undecidedBy = List(this)
+  }
+
+  /** Implicit arguments are only instantiated for calls without errors. */
+  case class ImplicitSkipped(kind: String) extends Reason {
+    def claim = pretty"Not instantiating implicit ${kind} since there are errors."
+
+    override def isCascade = true
   }
 
   case class ImplicitInstantiation(stencil: source.GenerateImplicitArgs.Error, tpe: symbols.Type) extends Reason {
