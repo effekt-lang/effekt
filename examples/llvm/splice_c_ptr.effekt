@@ -3,9 +3,7 @@ import ref
 
 extern def isNull(p: C::Ptr) at {}: Bool = llvm """
   %null = icmp eq ptr ${p}, null
-  %result = zext i1 %null to i64
-  %bool = insertvalue %Pos zeroinitializer, i64 %result, 0
-  ret %Pos %bool
+  ret %Bool %null
 """
 
 // `Array[C::Ptr]` and `Ref[C::Ptr]` are specialized to `ptr`
