@@ -111,15 +111,15 @@ class Reachable(
         bparams.foreach(process)
         result.foreach(process)
       case BlockType.Interface(name, targs) => process(name); targs.foreach(process)
-      case BlockType.Prompt(answer) => answer.foreach(process)
-      case BlockType.Resume(result, answer) => result.foreach(process); answer.foreach(process)
+      case BlockType.Prompt(answer, capt) => answer.foreach(process)
+      case BlockType.Resume(result, resultCapt, answer, answerCapt) => result.foreach(process); answer.foreach(process)
     }
 
   def process(s: Stmt)(using defs: Definitions): Unit = s match {
     case Stmt.Def(id, block, body) =>
       // Do NOT process `block` here, since this would mean the definition is used
       process(body)(using defs + (id -> block))
-    case Stmt.Let(id, binding, body) =>
+    case Stmt.Let(id, cparams, binding, body) =>
       // We would need to process the binding if it was impure,
       // to keep it for its side effects; however, the binding is guaranteed to be pure
       process(body)(using defs + (id -> binding))
@@ -152,7 +152,7 @@ class Reachable(
       tpe.foreach(process)
       clauses.foreach { case (id, clause) => process(clause) }
       default.foreach(process)
-    case Stmt.Alloc(id, init, region, body) =>
+    case Stmt.Alloc(id, init, region, capt, body) =>
       process(init)
       process(region)
       process(body)

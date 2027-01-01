@@ -44,11 +44,11 @@ object BindSubexpressions {
         Binding(bindings, Stmt.Def(id, other, transform(body)))
     }
 
-    case Stmt.Let(id, binding, body) => transform(binding) match {
+    case Stmt.Let(id, cparams, binding, body) => transform(binding).outOf(cparams) match {
       case Bind(Expr.ValueVar(x, _), bindings) =>
         Binding(bindings, transform(body)(using alias(id, x, env)))
       case Bind(other, bindings) =>
-        Binding(bindings, Stmt.Let(id, other, transform(body)))
+        Binding(bindings, Stmt.Let(id, cparams, other, transform(body)))
     }
 
     case Stmt.ImpureApp(id, callee, targs, vargs, bargs, body) => delimit {
@@ -75,8 +75,8 @@ object BindSubexpressions {
     }
 
     case Stmt.Return(exprs) => transformExprs(exprs).run { res => Stmt.Return(res) }
-    case Stmt.Alloc(id, init, region, body) => transform(init).run { v => Stmt.Alloc(id, v, transform(region), transform(body)) }
-    case Stmt.Var(ref, init, capture, body) => transform(init).run { v => Stmt.Var(ref, v, transform(capture), transform(body)) }
+    case Stmt.Alloc(id, init, region, capt, body) => transform(init).run { v => Stmt.Alloc(id, v, transform(region), transform(capt), transform(body)) }
+    case Stmt.Var(ref, init, capture, body) => transform(init).outOf(List(capture)).run { v => Stmt.Var(ref, v, transform(capture), transform(body)) }
     case Stmt.Get(id, tpe, ref, capt, body) => Stmt.Get(id, transform(tpe), transform(ref), transform(capt), transform(body))
     case Stmt.Put(ref, capt, value, body) => transform(value).run { v => Stmt.Put(transform(ref), transform(capt), v, transform(body)) }
 
@@ -159,8 +159,9 @@ object BindSubexpressions {
       BlockType.Function(tparams, cparams, vparams.map(transform), bparams.map(transform), result.map(transform))
     case BlockType.Interface(name, targs) =>
       BlockType.Interface(name, targs.map(transform))
-    case BlockType.Prompt(answer) => BlockType.Prompt(answer.map(transform))
-    case BlockType.Resume(result, answer) => BlockType.Resume(result.map(transform), answer.map(transform))
+    case BlockType.Prompt(answer, capt) => BlockType.Prompt(answer.map(transform), transform(capt))
+    case BlockType.Resume(result, resultCapt, answer, answerCapt) =>
+      BlockType.Resume(result.map(transform), transform(resultCapt), answer.map(transform), transform(answerCapt))
   }
   def transform(captures: Captures)(using Env): Captures = captures.map(transform)
 }

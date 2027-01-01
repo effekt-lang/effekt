@@ -21,7 +21,7 @@ def f(x: Int){k: (Int) => Int} = {
     }
     val previous = (sub: (Int, Int) => Int @ {})(x: Int, 1);
     (f: (Int){k: (Int) => Int} => Int @ {})(previous: Int){
-      (k2: (Int) => Int @ {x, k})
+      (k2: (Int) => Int @ {k})
     }
   }
 }
@@ -76,8 +76,8 @@ def f(x: Int){k: (Int) => Int} = {
       (k: (Int) => Int @ {k})(result: Int)
     }
     val previous = (sub: (Int, Int) => Int @ {})(x: Int, 1);
-    (f: (Int){k: (Int) => Int} => Int @ {x})(previous: Int){
-      (k2: (Int) => Int @ {x, k})
+    (f: (Int){k: (Int) => Int} => Int @ {})(previous: Int){
+      (k2: (Int) => Int @ {k})
     }
   }
 }
@@ -86,7 +86,7 @@ def main(x: Int) = {
   def done(result: Int) = {
     return result: Int
   }
-  (f_K: (Int, K) => Int @ {x})(x: Int, make K Done())
+  (f_K: (Int, K) => Int @ {})(x: Int, make K Done())
 }
 
 def f_K(x: Int, k: K) = {
@@ -99,7 +99,7 @@ def f_K(x: Int, k: K) = {
       (apply_K: (K, Int) => Int @ {})(k: K, result: Int)
     }
     val previous = (sub: (Int, Int) => Int @ {})(x: Int, 1);
-    (f_K: (Int, K) => Int @ {x})(previous: Int,
+    (f_K: (Int, K) => Int @ {})(previous: Int,
       make K K2(x: Int, k: K))
   }
 }

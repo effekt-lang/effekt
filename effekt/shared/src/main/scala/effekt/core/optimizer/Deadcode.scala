@@ -19,19 +19,23 @@ class Deadcode(reachable: Map[Id, Usage])
     case _ => false
   }
 
+  /** The captures of the prompts that we dropped, nothing can refer to them anymore. */
+  private var dropped: Captures = Set.empty
+
+  override def rewrite(capt: Captures): Captures = if dropped.isEmpty then capt else capt -- dropped
+
   override def rewrite(stmt: Stmt): Trampoline[Stmt] = stmt match {
     // Remove local unused definitions
     case Stmt.Def(id, block, body) if unused(id) => rewrite(body)
-    case Stmt.Let(id, binding, body) if unused(id) => rewrite(body)
+    case Stmt.Let(id, cparams, binding, body) if unused(id) => rewrite(body)
 
     // Remove local unused 'val's as long as they are pure calls.
     case Stmt.Val(ids, binding, body) if ids.forall(unused) && isPureCall(binding) => rewrite(body)
 
-    case Stmt.Reset(body) =>
-      rewrite(body).map {
-        case BlockLit(tparams, cparams, vparams, List(prompt), body) if unused(prompt.id) => body
-        case b => Stmt.Reset(b)
-      }
+    // Remove prompts that nothing shifts to
+    case Stmt.Reset(BlockLit(tparams, cparams, vparams, List(prompt), body)) if unused(prompt.id) =>
+      dropped = dropped ++ cparams
+      rewrite(body)
 
     // Remove clauses for constructors that are never built
     case Stmt.Match(sc, tpe, clauses, default) =>

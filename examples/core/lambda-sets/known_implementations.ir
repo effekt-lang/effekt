@@ -18,13 +18,13 @@ def use(x: Int){service: Service}{f: (Int) => Int} = {
 
 def main() = {
   def first = new Service {
-    def run(x: Int){f @ c: (Int) => Int} = {
-      (f: (Int) => Int @ {c})(x: Int)
+    def run(x: Int){g @ c: (Int) => Int} = {
+      (g: (Int) => Int @ {c})(x: Int)
     }
   }
   def second = new Service {
-    def run(x: Int){f @ c: (Int) => Int} = {
-      (f: (Int) => Int @ {c})(x: Int)
+    def run(x: Int){h @ d: (Int) => Int} = {
+      (h: (Int) => Int @ {d})(x: Int)
     }
   }
   val result = (use: (Int){service: Service}{f: (Int) => Int} => Int @ {})(0){
@@ -69,13 +69,13 @@ def use(x: Int){service: Service}{f: (Int) => Int} = {
 
 def main() = {
   def first = new Service {
-    def run(x: Int){f @ c: (Int) => Int} = {
-      (f: (Int) => Int @ {c})(x: Int)
+    def run(x: Int){g @ c: (Int) => Int} = {
+      (g: (Int) => Int @ {c})(x: Int)
     }
   }
   def second = new Service {
-    def run(x: Int){f @ c: (Int) => Int} = {
-      (f: (Int) => Int @ {c})(x: Int)
+    def run(x: Int){h @ d: (Int) => Int} = {
+      (h: (Int) => Int @ {d})(x: Int)
     }
   }
   val result = (use_first_inc: (Int) => Int @ {})(0);

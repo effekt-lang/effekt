@@ -1,0 +1,8 @@
+def test(c: Bool): Int = {
+  // The first value is computed before the variable exists, but its type mentions the variable.
+  var get = if (c) box { 1 } else box { 2 }
+  get = box { get = box { 0 }; 3 }
+  get() + get()
+}
+
+def main() = println(test(true))

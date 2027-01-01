@@ -51,11 +51,12 @@ enum BlockType extends Type {
   case Function(tparams: List[Id], cparams: List[Id], vparams: List[ValueType], bparams: List[BlockType], result: List[ValueType])
   case Interface(name: Id, targs: List[ValueType])
 
-  // Prompt[(A₁, …, Aₙ)]: delimits computations with answer A₁ … Aₙ
-  case Prompt(answer: List[ValueType])
+  // Prompt[(A₁, …, Aₙ) @ C]: delimits computations with answer A₁ … Aₙ on a stack that provides C
+  case Prompt(answer: List[ValueType], capt: Captures)
 
-  // (R₁, …, Rₙ) ~> (A₁, …, Aₘ): resuming with values of types R₁ … Rₙ computes the answer A₁ … Aₘ
-  case Resume(result: List[ValueType], answer: List[ValueType])
+  // Resume[(R₁, …, Rₙ) @ D, (A₁, …, Aₘ) @ C]: resuming with a computation that uses D and returns values of types
+  // R₁ … Rₙ computes the answer A₁ … Aₘ on a stack that provides C
+  case Resume(result: List[ValueType], resultCapt: Captures, answer: List[ValueType], answerCapt: Captures)
 }
 
 
@@ -66,8 +67,8 @@ case class TypeError(msg: String, context: List[core.Tree]) extends Throwable(ms
 case class Typing[+T](tpe: T, capt: Captures, constraints: Type.Constraints) {
   def map[S](f: T => S): Typing[S] = Typing(f(tpe), capt, constraints)
 
-  def check()(using DeclarationContext, ErrorReporter): Unit =
-    constraints.foreach(Type.checkConstraint)
+  def check(captures: Boolean = false)(using DeclarationContext, ErrorReporter): Unit =
+    constraints.foreach(Type.checkConstraint(_, captures))
 }
 
 object Type {
@@ -120,9 +121,10 @@ object Type {
 
     case (BlockType.Interface(name1, args1), BlockType.Interface(name2, args2)) =>
       name1 == name2 && all(args1, args2, equals)
-    case (BlockType.Prompt(answer1), BlockType.Prompt(answer2)) =>
+    // here we ignore captures, too
+    case (BlockType.Prompt(answer1, _), BlockType.Prompt(answer2, _)) =>
       equals(answer1, answer2)
-    case (BlockType.Resume(result1, answer1), BlockType.Resume(result2, answer2)) =>
+    case (BlockType.Resume(result1, _, answer1, _), BlockType.Resume(result2, _, answer2, _)) =>
       equals(result1, result2) && equals(answer1, answer2)
     case _ => false
   }
@@ -130,6 +132,43 @@ object Type {
   def equals(tpes1: List[ValueType], tpes2: List[ValueType]): Boolean = all(tpes1, tpes2, equals)
 
   def equals(capt1: Captures, capt2: Captures): Boolean = capt1 == capt2
+
+  /** The captures at the same places of two types that are equal otherwise. */
+  def captures(tpe1: Type, tpe2: Type): List[(Captures, Captures)] = (tpe1, tpe2) match {
+    case (ValueType.Data(_, targs1), ValueType.Data(_, targs2)) => captures(targs1, targs2)
+    case (ValueType.Boxed(tpe1, capt1), ValueType.Boxed(tpe2, capt2)) => (capt1, capt2) :: captures(tpe1, tpe2)
+    case (BlockType.Function(_, cparams1, vparams1, bparams1, result1), BlockType.Function(_, cparams2, vparams2, bparams2, result2)) =>
+      val csubst = (cparams2 zip cparams1.map(Set(_))).toDB
+      (captures(vparams1, vparams2) ++ captures(bparams1, bparams2) ++ captures(result1, result2))
+        .map { case (capt1, capt2) => (capt1, substitute(capt2, csubst)) }
+    case (BlockType.Interface(_, targs1), BlockType.Interface(_, targs2)) => captures(targs1, targs2)
+    case (BlockType.Prompt(answer1, capt1), BlockType.Prompt(answer2, capt2)) => (capt1, capt2) :: captures(answer1, answer2)
+    case (BlockType.Resume(result1, used1, answer1, below1), BlockType.Resume(result2, used2, answer2, below2)) =>
+      (used1, used2) :: (below1, below2) :: (captures(result1, result2) ++ captures(answer1, answer2))
+    case _ => Nil
+  }
+  private def captures(tpes1: List[Type], tpes2: List[Type]): List[(Captures, Captures)] =
+    (tpes1 zip tpes2).flatMap(captures(_, _))
+
+  /** The captures that `cparams` stand for if a value of type `bound` is used with type `used`. */
+  def choose(cparams: List[Id], bound: ValueType, used: ValueType): DB[Captures] =
+    if cparams.isEmpty then DB.empty else {
+      val pairs = captures(bound, used)
+      DB.from(cparams.map { c =>
+        c -> pairs.collect { case (capt1, capt2) if capt1(c) => capt2 }.reduceOption(_ intersect _).getOrElse(Set.empty)
+      })
+    }
+
+  /** The captures that occur free in a type. */
+  def freeCaptures(tpe: Type): Captures = tpe match {
+    case ValueType.Var(_) => Set.empty
+    case ValueType.Data(_, targs) => targs.flatMap(freeCaptures).toSet
+    case ValueType.Boxed(tpe, capt) => freeCaptures(tpe) ++ capt
+    case BlockType.Function(_, cparams, vparams, bparams, result) => (vparams ++ bparams ++ result).flatMap(freeCaptures).toSet -- cparams
+    case BlockType.Interface(_, targs) => targs.flatMap(freeCaptures).toSet
+    case BlockType.Prompt(answer, capt) => answer.flatMap(freeCaptures).toSet ++ capt
+    case BlockType.Resume(result, used, answer, below) => (result ++ answer).flatMap(freeCaptures).toSet ++ used ++ below
+  }
 
   object TState {
     def apply(tpe: ValueType) = BlockType.Interface(symbols.builtins.TState.interface, List(tpe))
@@ -148,8 +187,8 @@ object Type {
       val tsubst = (tparams zip targs).toDB
       val csubst = (cparams zip cargs).toDB
       BlockType.Function(Nil, Nil,
-        vparams.map { tpe => substitute(tpe, tsubst, DB.empty) },
-        bparams.map { tpe => substitute(tpe, tsubst, DB.empty) },
+        vparams.map { tpe => substitute(tpe, tsubst, csubst) },
+        bparams.map { tpe => substitute(tpe, tsubst, csubst) },
         result.map { tpe => substitute(tpe, tsubst, csubst) })
   }
 
@@ -174,11 +213,13 @@ object Type {
     case BlockType.Interface(sym, targs) =>
       BlockType.Interface(sym, targs map { tpe => substitute(tpe, vsubst, csubst) })
 
-    case BlockType.Prompt(answer) =>
-      BlockType.Prompt(answer map { tpe => substitute(tpe, vsubst, csubst) })
+    case BlockType.Prompt(answer, capt) =>
+      BlockType.Prompt(answer map { tpe => substitute(tpe, vsubst, csubst) }, substitute(capt, csubst))
 
-    case BlockType.Resume(result, answer) =>
-      BlockType.Resume(result map { tpe => substitute(tpe, vsubst, csubst) }, answer map { tpe => substitute(tpe, vsubst, csubst) })
+    case BlockType.Resume(result, resultCapt, answer, answerCapt) =>
+      BlockType.Resume(
+        result map { tpe => substitute(tpe, vsubst, csubst) }, substitute(resultCapt, csubst),
+        answer map { tpe => substitute(tpe, vsubst, csubst) }, substitute(answerCapt, csubst))
   }
 
   def substitute(tpe: ValueType, vsubst: DB[ValueType], csubst: DB[Captures]): ValueType = tpe match {
@@ -228,29 +269,46 @@ object Type {
 
   case class MatchClause(ctor: Id, result: ValueType.Data, existentialTypeArgs: List[ValueType], arguments: List[ValueType])
 
-  type Constraint = Expr.Make | Implementation | MatchClause
+  /** Two types that are equal, if we ignore captures. */
+  case class SameCaptures(tpe1: Type, tpe2: Type)
+
+  /** A term that uses [[used]], where only [[allowed]] is available. */
+  case class AtMost(used: Captures, allowed: Captures)
+
+  type Constraint = Expr.Make | Implementation | MatchClause | SameCaptures | AtMost
 
   type Constraints = Vector[Constraint]
   object Constraints {
     val empty = Vector.empty[Constraint]
   }
 
-  def checkConstraint(c: Constraint)(using DeclarationContext, ErrorReporter): Unit = c match {
+  def checkConstraint(c: Constraint, captures: Boolean)(using DeclarationContext, ErrorReporter): Unit = c match {
     case impl: Implementation =>
-      checking(impl) { impl => checkAgainstDeclaration(impl) }
+      checking(impl) { impl => checkAgainstDeclaration(impl).foreach(checkConstraint(_, captures)) }
     case make @ Expr.Make(data, tag, targs, vargs) =>
-      checking(make) { make => checkAgainstDeclaration(data, tag, targs, vargs.map(_.tpe)) }
+      checking(make) { make => checkAgainstDeclaration(data, tag, targs, vargs.map(_.tpe)).foreach(checkConstraint(_, captures)) }
     case Type.MatchClause(tag, result, targs, arguments) =>
-      checkAgainstDeclaration(result, tag, targs, arguments)
+      checkAgainstDeclaration(result, tag, targs, arguments).foreach(checkConstraint(_, captures))
+    case c: (SameCaptures | AtMost) => checkCaptures(c, captures)
   }
 
-  def typecheck(module: ModuleDecl)(using ErrorReporter): Unit = module match {
+  def checkCaptures(c: SameCaptures | AtMost, captures: Boolean): Unit = c match {
+    case SameCaptures(tpe1, tpe2) =>
+      if captures && !Type.captures(tpe1, tpe2).forall(equals(_, _)) then typeError(s"Different captures:\n  ${util.show(tpe1)}\n  ${util.show(tpe2)}")
+    case AtMost(used, allowed) =>
+      if captures && !used.subsetOf(allowed) then typeError(s"Uses ${showCaptures(used)}, but only ${showCaptures(allowed)} is available")
+  }
+
+  def showCaptures(capt: Captures): String = capt.map(util.show).mkString("{", ", ", "}")
+
+  /** Captures are only compared if [[captures]] is set. */
+  def typecheck(module: ModuleDecl, captures: Boolean)(using ErrorReporter): Unit = module match {
     case ModuleDecl(path, includes, declarations, externs, definitions, exports) =>
       given DeclarationContext(declarations, externs)
 
       definitions.foreach {
-        case Toplevel.Def(id, block) => block.typing.check()
-        case Toplevel.Val(id, binding) => binding.typing.check()
+        case Toplevel.Def(id, block) => block.typing.check(captures)
+        case Toplevel.Val(id, binding) => binding.typing.check(captures)
       }
 
       externs.foreach {
@@ -259,7 +317,7 @@ object Type {
             case ExternBody.StringExternBody(featureFlag, contents) => contents.args.collect { case ExternSplice.Value(e) => e }
             case ExternBody.Unsupported(_) => Nil
           }
-          all(splices, splice => splice.typing).check()
+          all(splices, splice => splice.typing).check(captures)
 
         case Extern.Include(featureFlag, contents) => ()
         case Extern.Data(id, tparams, body) => ()
@@ -268,7 +326,7 @@ object Type {
   }
 
   // Make Coalg[Bool].State[Int](0, box { n => n + 1 }, box { n => n > 0 })
-  def checkAgainstDeclaration(result: ValueType.Data, tag: Id, existentialTypeArgs: List[ValueType], arguments: List[ValueType])(using DC: DeclarationContext, E: ErrorReporter): Unit = {
+  def checkAgainstDeclaration(result: ValueType.Data, tag: Id, existentialTypeArgs: List[ValueType], arguments: List[ValueType])(using DC: DeclarationContext, E: ErrorReporter): Constraints = {
       // type Coalg[T] { case State[S](state: S, next: S => S at {}, get: S => T at {}) }
       val decl = DC.getData(result.name)
       // case State[S](state: S, next: S => S at {}, get: S => T at {})
@@ -282,11 +340,10 @@ object Type {
         List(ValueType.Data(result.name, universalParams.map(ValueType.Var.apply))))
       // (Int, Int => Int at {}, Int => Bool at {}) => Coalg[Bool]
       val BlockType.Function(_, _, paramTypes, _, retType) = instantiate(sig, result.targs ++ existentialTypeArgs, Nil)
-      valuesShouldEqual(List(result), retType)
-      valuesShouldEqual(paramTypes, arguments)
+      valuesShouldEqual(List(result), retType) ++ valuesShouldEqual(paramTypes, arguments)
   }
 
-  def checkAgainstDeclaration(impl: Implementation)(using DC: DeclarationContext, E: ErrorReporter): Unit = impl match {
+  def checkAgainstDeclaration(impl: Implementation)(using DC: DeclarationContext, E: ErrorReporter): Constraints = impl match {
     // interface is the _applied_ interface type, for instance
     // Implementation Callback[Int] { def register: [S](arg: S, fun: S => Int at {}) => Unit }
     case Implementation(interface, operations) =>
@@ -305,7 +362,7 @@ object Type {
       // [Int]
       val universalArgs = interface.targs
 
-      definitions.foreach {
+      definitions.toVector.flatMap {
         case (id, tpe) => (DC.getProperty(id).tpe, tpe) match {
           case (
             //                 [B]
@@ -319,9 +376,7 @@ object Type {
             val BlockType.Function(_, _, vparams, bparams, result) = instantiate(sig, universalArgs ++ implTparams.map(ValueType.Var.apply),
               implCparams.map(id => Set(id)))
 
-            valuesShouldEqual(result, implRet)
-            valuesShouldEqual(vparams, implVparams)
-            blocksShouldEqual(bparams, implBparams)
+            valuesShouldEqual(result, implRet) ++ valuesShouldEqual(vparams, implVparams) ++ blocksShouldEqual(bparams, implBparams)
 
           case (other1, other2) =>
             throw new AssertionError(s"Both are required to be function types: ${util.show(other1)} and ${util.show(other2)}")
@@ -336,8 +391,7 @@ object Type {
        val BlockType.Function(tparams, cparams, vparams, bparams, result) = instantiate(callee.functionType, targs, Nil)
        val Typing(argTypes, _, cs) = all(vargs, e => e.typing)
        if bparams.nonEmpty then typeError("Pure apps cannot have block params")
-       valuesShouldEqual(vparams, argTypes)
-       Typing(single(result), Set.empty, cs)
+       Typing(single(result), Set.empty, cs ++ valuesShouldEqual(vparams, argTypes) :+ AtMost(callee.annotatedCapt, Set.empty))
 
     case make @ Expr.Make(data, tag, targs, vargs) =>
       val Typing(argTypes, argCapt, argsCs) = all(vargs, arg => arg.typing)
@@ -347,8 +401,7 @@ object Type {
     case Expr.Box(b, annotatedCapture) =>
       val Typing(bTpe, bCapt, bCs) = b.typing
       // Here we actually allow "subcapturing"
-      // if !bCapt.subsetOf(annotatedCapture) then typeError(s"Inferred capture ${bCapt} is not allowed by annotation: ${annotatedCapture}")
-      Typing(ValueType.Boxed(bTpe, annotatedCapture), Set.empty, bCs)
+      Typing(ValueType.Boxed(bTpe, annotatedCapture), Set.empty, bCs :+ AtMost(bCapt, annotatedCapture))
   }
 
   inline def typecheck(block: Block): Typing[BlockType] = checking(block) {
@@ -392,7 +445,7 @@ object Type {
       val Typing(blockTpe, blockCapt, blockCs) = block.typing
       Typing(bodyTpe, bodyCapt, bodyCs ++ blockCs)
 
-    case Stmt.Let(id, binding, body) =>
+    case Stmt.Let(id, cparams, binding, body) =>
       val Typing(bodyTpe, bodyCapt, bodyCs) = body.typing
       val Typing(bindTpe, bindCapt, bindCs) = binding.typing
       Typing(bodyTpe, bodyCapt ++ bindCapt, bodyCs ++ bindCs)
@@ -410,8 +463,7 @@ object Type {
       val Typing(thnTpe, thnCapt, thnCs) = thn.typing
       val Typing(elsTpe, elsCapt, elsCs) = els.typing
       valueShouldEqual(condTpe, TBoolean)
-      valuesShouldEqual(thnTpe, elsTpe)
-      Typing(thnTpe, condCapt ++ thnCapt ++ elsCapt, condCs ++ thnCs ++ elsCs)
+      Typing(thnTpe, condCapt ++ thnCapt ++ elsCapt, condCs ++ thnCs ++ elsCs ++ valuesShouldEqual(thnTpe, elsTpe))
 
     case Stmt.Match(sc, annotatedTpe, clauses, default) =>
       val Typing(scType, scCapt, scCs) = sc.typing
@@ -421,22 +473,20 @@ object Type {
         Typing(result, armCapt, armCs :+ MatchClause(id, sc.tpe.asInstanceOf[ValueType.Data], tparams.map(id => ValueType.Var(id)), vparams))
       }
 
-      def join(typings: List[Typing[List[ValueType]]], annotated: List[ValueType]): Typing[List[ValueType]] =
-        fold(typings, annotated) { (tpe1, tpe2) => valuesShouldEqual(tpe1, tpe2); tpe1 }
-
-      val Typing(tpe, capt, cs) = join(clauseTypings ++ default.toList.map { stmt => stmt.typing }, annotatedTpe)
-      Typing(tpe, scCapt ++ capt, scCs ++ cs)
-
+      val typings = clauseTypings ++ default.toList.map { stmt => stmt.typing }
+      Typing(annotatedTpe,
+        scCapt ++ typings.flatMap(_.capt),
+        scCs ++ typings.flatMap { typing => typing.constraints ++ valuesShouldEqual(annotatedTpe, typing.tpe) })
 
     case Stmt.Region(body) =>
       val Typing(BlockType.Function(tparams, cparams, vparams, bparams, result), bodyCapt, bodyCs) = asFunctionTyping(body.typing)
       // TODO we should check that cparams do not occur in result!
       Typing(result, bodyCapt, bodyCs)
 
-    case Stmt.Alloc(id, init, region, body) =>
+    case Stmt.Alloc(id, init, region, annotatedCapt, body) =>
       val Typing(initTpe, initCapt, initCs) = init.typing
       val Typing(bodyTpe, bodyCapt, bodyCs) = body.typing
-      Typing(bodyTpe, bodyCapt ++ Set(region), initCs ++ bodyCs)
+      Typing(bodyTpe, bodyCapt ++ annotatedCapt, initCs ++ bodyCs)
 
     case Stmt.Var(ref, init, capture, body) =>
       val Typing(initTpe, initCapt, initCs) = init.typing
@@ -452,26 +502,27 @@ object Type {
       val Typing(valueTpe, valueCapt, valueCs) = value.typing
       Typing(bodyTpe, bodyCapt ++ annotatedCapt, valueCs ++ bodyCs)
 
+    // reset { {p: Prompt[answer @ below]} => body }
     case Stmt.Reset(body) =>
       val Typing(BlockType.Function(tparams, cparams, vparams, bparams, result), bodyCapt, bodyCs) = asFunctionTyping(body.typing)
-      // TODO we should check that cparams do not occur in result!
-      Typing(result, bodyCapt, bodyCs)
+      val BlockType.Prompt(answer, below) = prompt(body)
+      Typing(result, bodyCapt ++ below, bodyCs ++ valuesShouldEqual(answer, result) :+ AtMost(bodyCapt, below))
 
-    // shift(p) { k: (from) ~> to => body }
-    case Stmt.Shift(BlockVar(id, BlockType.Prompt(delimiter), annotatedCapt), BlockParam(k, BlockType.Resume(from, to), capt), body) =>
+    // shift(p) { k: Resume[from @ used, to @ below] => body }
+    // `k` is resumed with a computation that runs here, the body runs on the stack below the prompt
+    case Stmt.Shift(BlockVar(id, prompt @ BlockType.Prompt(delimiter, _), annotatedCapt), BlockParam(k, BlockType.Resume(from, used, to, below), _), body) =>
       val Typing(bodyTpe, bodyCapt, bodyCs) = body.typing
-      valuesShouldEqual(to, bodyTpe)
-      valuesShouldEqual(to, delimiter)
-      Typing(from, (bodyCapt -- capt) ++ Set(id), bodyCs)
+      Typing(from, annotatedCapt ++ used ++ (bodyCapt -- below),
+        bodyCs ++ valuesShouldEqual(to, bodyTpe) :+ blockShouldEqual(BlockType.Prompt(to, below), prompt) :+ AtMost(annotatedCapt, used) :+ AtMost(bodyCapt, below))
 
     case Stmt.Shift(prompt, BlockParam(k, tpe, capt), body) =>
       typeError(s"Block parameter of shift have wrong type: ${k}: ${tpe}")
 
-    // resume(k) { stmt }
-    case Stmt.Resume(BlockVar(id, BlockType.Resume(result, answer), annotatedCapt), body) =>
+    // resume(k: Resume[result @ used, answer @ below]) { body }
+    // the body runs where `k` was captured, `k` itself on the stack here
+    case Stmt.Resume(BlockVar(id, BlockType.Resume(result, used, answer, below), annotatedCapt), body) =>
       val Typing(bodyTpe, bodyCapt, bodyCs) = body.typing
-      valuesShouldEqual(result, bodyTpe)
-      Typing(answer, annotatedCapt ++ bodyCapt, bodyCs)
+      Typing(answer, annotatedCapt ++ below ++ (bodyCapt -- used), bodyCs ++ valuesShouldEqual(result, bodyTpe) :+ AtMost(bodyCapt, used))
 
     case Stmt.Resume(k, body) => typeError(s"Continuation has wrong type: ${k}")
 
@@ -499,25 +550,27 @@ object Type {
     val Typing(bargTypes, bargCapt, bargCs) = all(bargs, arg => arg.typing)
 
     val BlockType.Function(_, _, vparams, bparams, retType) = instantiate(calleeTpe, targs, bargs.map(_.capt))
-    valuesShouldEqual(vparams, vargTypes)
-    blocksShouldEqual(bparams, bargTypes)
 
-    Typing(retType, calleeCapt ++ vargCapt ++ bargCapt, calleeCs ++ vargCs ++ bargCs)
+    Typing(retType, calleeCapt ++ vargCapt ++ bargCapt,
+      calleeCs ++ vargCs ++ bargCs ++ valuesShouldEqual(vparams, vargTypes) ++ blocksShouldEqual(bparams, bargTypes))
   }
 
-  private def valuesShouldEqual(tpes1: List[ValueType], tpes2: List[ValueType]): Unit =
+  // These fail if the types are different, and return what is left to check about their captures.
+  private def valuesShouldEqual(tpes1: List[ValueType], tpes2: List[ValueType]): Constraints =
     if tpes1.size != tpes2.size then typeError(s"Different number of types: ${tpes1} vs. ${tpes2}")
-    tpes1.zip(tpes2).foreach(valueShouldEqual)
+    tpes1.zip(tpes2).map(valueShouldEqual).toVector
 
-  private def blocksShouldEqual(tpes1: List[BlockType], tpes2: List[BlockType]): Unit =
+  private def blocksShouldEqual(tpes1: List[BlockType], tpes2: List[BlockType]): Constraints =
     if tpes1.size != tpes2.size then typeError(s"Different number of types: ${tpes1} vs. ${tpes2}")
-    tpes1.zip(tpes2).foreach(blockShouldEqual)
+    tpes1.zip(tpes2).map(blockShouldEqual).toVector
 
-  def valueShouldEqual(tpe1: ValueType, tpe2: ValueType): Unit =
+  def valueShouldEqual(tpe1: ValueType, tpe2: ValueType): Constraint =
     if !Type.equals(tpe1, tpe2) then typeError(s"Value type mismatch:\n  ${util.show(tpe1)}\n  ${util.show(tpe2)}")
+    SameCaptures(tpe1, tpe2)
 
-  def blockShouldEqual(tpe1: BlockType, tpe2: BlockType): Unit =
+  def blockShouldEqual(tpe1: BlockType, tpe2: BlockType): Constraint =
     if !Type.equals(tpe1, tpe2) then typeError(s"Block type mismatch:\n  ${util.show(tpe1)}\n  ${util.show(tpe2)}")
+    SameCaptures(tpe1, tpe2)
 
   private inline def all[T, R](terms: List[T], inline check: T => Typing[R]): Typing[List[R]] =
     terms.foldRight(Typing[List[R]](Nil, Set.empty, Constraints.empty)) {
@@ -526,19 +579,13 @@ object Type {
         Typing(tpe :: tpes, capts ++ capt, css ++ cs)
     }
 
-  private def fold[T](typings: List[Typing[T]], empty: T)(combine: (T, T) => T): Typing[T] =
-    typings.foldLeft(Typing(empty, Set.empty, Constraints.empty)) {
-      case (Typing(tpe1, capt1, cs1), Typing(tpe2, capt2, cs2)) =>
-        Typing(combine(tpe1, tpe2), capt1 ++ capt2, cs1 ++ cs2)
-    }
-
   private def asFunctionTyping(t: Typing[BlockType]): Typing[BlockType.Function] = t.asInstanceOf
 
 
   // Inference
   inline def inferType(stmt: Stmt): List[ValueType] = stmt match {
     case Stmt.Def(id, block, body) => body.tpe
-    case Stmt.Let(id, binding, body) => body.tpe
+    case Stmt.Let(id, cparams, binding, body) => body.tpe
     case Stmt.ImpureApp(id, callee, targs, vargs, bargs, body) => body.tpe
     case Stmt.Return(exprs) => exprs.map(_.tpe)
     case Stmt.Val(ids, binding, body) => body.tpe
@@ -549,20 +596,20 @@ object Type {
     case Stmt.If(cond, thn, els) => thn.tpe
     case Stmt.Match(scrutinee, annotatedTpe, clauses, default) => annotatedTpe
     case Stmt.Region(body) => body.returnType
-    case Stmt.Alloc(id, init, region, body) => body.tpe
+    case Stmt.Alloc(id, init, region, annotatedCapt, body) => body.tpe
     case Stmt.Var(ref, init, capture, body) => body.tpe
     case Stmt.Get(id, annotatedTpe, ref, annotatedCapt, body) => body.tpe
     case Stmt.Put(ref, annotatedCapt, value, body) => body.tpe
     case Stmt.Reset(body) => body.returnType
     case Stmt.Shift(prompt, k, body) =>
       k.tpe match {
-        case BlockType.Resume(from, _) => from
-        case _ => typeError(s"Shift continuation must have a resumption type (from) ~> to, got: ${util.show(k.tpe)}")
+        case BlockType.Resume(from, _, _, _) => from
+        case _ => typeError(s"Shift continuation must have a resumption type Resume[from, to], got: ${util.show(k.tpe)}")
       }
     case Stmt.Resume(k, body) =>
       k.annotatedTpe match {
-        case BlockType.Resume(_, answer) => answer
-        case _ => typeError(s"Resume continuation must have a resumption type (result) ~> answer, got: ${util.show(k.annotatedTpe)}")
+        case BlockType.Resume(_, _, answer, _) => answer
+        case _ => typeError(s"Resume continuation must have a resumption type Resume[result, answer], got: ${util.show(k.annotatedTpe)}")
       }
     case Stmt.Hole(annotatedTpe, span) => annotatedTpe
   }
@@ -589,12 +636,18 @@ object Type {
     case Block.New(impl) => impl.interface
   }
 
+  /** The type of the prompt that a `reset` with the given body binds. */
+  private def prompt(body: BlockLit): BlockType.Prompt = body.bparams match {
+    case List(BlockParam(_, prompt: BlockType.Prompt, _)) => prompt
+    case _ => typeError(s"Body of a reset must have exactly one prompt as parameter, got: ${util.show(body)}")
+  }
+
   private inline def allCapt[T](t: IterableOnce[T], inline f: T => Captures): Captures =
     t.iterator.foldLeft[Captures](Set.empty) { case (c, t) => f(t) ++ c }
 
   inline def inferCapt(stmt: Stmt): Captures = stmt match {
     case Stmt.Def(id, block, body) => body.capt
-    case Stmt.Let(id, binding, body) => body.capt
+    case Stmt.Let(id, cparams, binding, body) => body.capt
     case Stmt.ImpureApp(id, callee, targs, vargs, bargs, body) =>
       callee.capt ++ bargs.flatMap(_.capt) ++ body.capt
     case Stmt.Return(exprs) => Set.empty
@@ -608,19 +661,25 @@ object Type {
       allCapt(clauses, { case (id, cl) => cl.capt }) ++
       allCapt(default, _.capt)
     case Stmt.Region(body) => body.capt
-    case Stmt.Alloc(id, init, region, body) =>
-      body.capt ++ Set(region)
+    case Stmt.Alloc(id, init, region, annotatedCapt, body) =>
+      body.capt ++ annotatedCapt
     case Stmt.Var(ref, init, capture, body) =>
       body.capt -- Set(capture)
     case Stmt.Get(id, annotatedTpe, ref, annotatedCapt, body) =>
       body.capt ++ annotatedCapt
     case Stmt.Put(ref, annotatedCapt, value, body) =>
       body.capt ++ annotatedCapt
-    case Stmt.Reset(body) => body.capt
+    case Stmt.Reset(body) => body.capt ++ prompt(body).capt
     case Stmt.Shift(prompt, k, body) =>
-      (body.capt -- k.capt) ++ Set(prompt.id)
+      k.tpe match {
+        case BlockType.Resume(_, used, _, below) => prompt.annotatedCapt ++ used ++ (body.capt -- below)
+        case _ => typeError(s"Shift continuation must have a resumption type Resume[from, to], got: ${util.show(k.tpe)}")
+      }
     case Stmt.Resume(k, body) =>
-      body.capt ++ k.annotatedCapt
+      k.annotatedTpe match {
+        case BlockType.Resume(_, used, _, below) => k.annotatedCapt ++ below ++ (body.capt -- used)
+        case _ => typeError(s"Resume continuation must have a resumption type Resume[result, answer], got: ${util.show(k.annotatedTpe)}")
+      }
     case Stmt.Hole(annotatedTpe, span) => Set.empty
   }
 

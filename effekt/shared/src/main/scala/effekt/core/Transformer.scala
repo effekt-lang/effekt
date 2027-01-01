@@ -184,12 +184,15 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
 
       case v @ source.RegDef(id, _, reg, binding, doc, span) =>
         val sym = v.symbol
-        Context.emit(Binding.Alloc(sym, Context.bind(transform(binding)), sym.region))
+        Context.emit(Binding.Alloc(sym, Context.bind(transform(binding)), sym.region, transform(Context.captureOf(sym))))
         transform(rest)
 
       case v @ source.VarDef(id, _, binding, doc, span) =>
         val sym = v.symbol
-        Context.emit(Binding.Var(sym, Context.bind(transform(binding)), sym.capture))
+        // the type of the initial value can mention the capture of the variable
+        val (init, bindings) = Context.withBindings { Context.bind(transform(binding)) }
+        Bind(init, bindings).outOf(List(sym.capture)).bindings.foreach(Context.emit)
+        Context.emit(Binding.Var(sym, init, sym.capture))
         transform(rest)
 
       case d: source.Def.Extern => Context.panic("Only allowed on the toplevel")
@@ -406,11 +409,13 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
 
     case source.TryHandle(prog, handlers, _) =>
       val answerType = transform(Context.inferredTypeOf(prog))
+      // what the program and the handlers use together, without the capabilities
+      val answerCapt = transform(Context.inferredCapture(tree))
 
       // create a fresh prompt, a variable referring to it, and a parameter binding it
       val promptId   = Id("p")
       val promptCapt = Id("pCapt")
-      val promptTpe = core.BlockType.Prompt(List(answerType))
+      val promptTpe = core.BlockType.Prompt(List(answerType), answerCapt)
       val promptVar: core.BlockVar = core.BlockVar(promptId, promptTpe, Set(promptCapt))
       val promptParam: core.BlockParam = core.BlockParam(promptId, promptTpe, Set(promptCapt))
 
@@ -493,8 +498,12 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
     case source.Literal(value, tpe, _) =>
       Literal(value, transform(tpe))
 
-    case source.Box(capt, block, _) =>
-      transformBox(block)
+    case source.Box(_, block, _) =>
+      // the capture in the type of the box can be larger than the one of the block
+      Context.inferredTypeOf(tree) match {
+        case symbols.BoxedType(_, capt) => Box(transformAsBlock(block), transform(capt))
+        case tpe => Context.panic(pp"Expected a boxed type, but got: ${tpe}")
+      }
 
     case source.New(impl, _) =>
       transformBox(tree)
@@ -547,6 +556,8 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
         prompt match {
           case Some(prompt) =>
             val resumeSymbol = resume.symbol.asInstanceOf[BlockSymbol]
+            // what the stack below the prompt provides
+            val core.BlockType.Prompt(_, below) = prompt.annotatedTpe : @unchecked
             Context.blockTypeOf(resumeSymbol) match {
 
               // uni-directional
@@ -566,11 +577,11 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
 
                 // (1) bind the continuation (k)itself
 
-                // THIS IS NOT CORRECT: in the source language the capture of resume is transparent
-                // This suggests we need to change the representation of Shift and its typing...
-                val resumeCapture = transform(Context.captureOf(resumeSymbol))
+                // As in the source language, the capture of resume is transparent. The continuation is resumed with a value,
+                // which only needs the prompt.
+                val resumeCapture = below
                 val resumeId = Id("k")
-                val resumeTpe = core.BlockType.Resume(List(resultTpe), List(answerTpe))
+                val resumeTpe = core.BlockType.Resume(List(resultTpe), prompt.annotatedCapt, List(answerTpe), below)
                 val resumeParam = core.BlockParam(resumeId, resumeTpe, resumeCapture)
                 val resumeVar: core.BlockVar = core.BlockVar(resumeId, resumeTpe, resumeCapture)
 
@@ -593,13 +604,11 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
               //   ... resume(k) { def h {f} = ...; h {g} } ...
               // }
               //
-              // If `resume123` is not called directly, it is eta-expanded to `{ {h} => resume(k) { h {g} } }`.
+              // What `h {g}` uses is available where `k` was captured: the prompt, `g`, and what the handler uses.
+              // The type of `k` tracks this, and `resume` subtracts it.
               //
-              // Again the typing is wrong in core now. `g` will be tracked, but resume should subtract it.
+              // If `resume123` is not called directly, it is eta-expanded to `{ {h} => resume(k) { h {g} } }`.
               case BlockType.FunctionType(_, _, List(Tracked(_, argTpe @ BlockType.FunctionType(_, _, _, result, _))), answer, _) =>
-                // IDEA (still not sound, but might be backwards compatible): have
-                //    resume(k)) at {g} { h {g} }
-                // where at {g} annotates the captures that should be _subtracted_ by the resume.
                 val resultTpe = transform(result)
                 val answerTpe = transform(answer)
 
@@ -612,9 +621,9 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
                 val bvars: List[core.BlockVar] = bparams.map { b => core.BlockVar(b.id, b.tpe, b.capt) }
 
                 // (1) bind the continuation (k) itself
-                val resumeCapture = transform(Context.captureOf(resumeSymbol))
+                val resumeCapture = below
                 val resumeId = Id("k")
-                val resumeTpe = core.BlockType.Resume(List(resultTpe), List(answerTpe))
+                val resumeTpe = core.BlockType.Resume(List(resultTpe), prompt.annotatedCapt ++ cps ++ below, List(answerTpe), below)
                 val resumeParam: core.BlockParam = core.BlockParam(resumeId, resumeTpe, resumeCapture)
                 val resumeVar: core.BlockVar = core.BlockVar(resumeId, resumeTpe, resumeCapture)
 
@@ -972,7 +981,7 @@ trait TransformerOps extends ContextOps { Context: Context =>
       // create a fresh symbol and assign the type
       val x = TmpValue("r")
 
-      val binding = Binding.Let(x, e)
+      val binding = Binding.Let(x, Nil, e)
       bindings += binding
 
       ValueVar(x, e.tpe)

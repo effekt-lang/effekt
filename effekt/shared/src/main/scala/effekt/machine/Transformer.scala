@@ -252,10 +252,10 @@ object Transformer {
       case core.Def(id, block @ core.Unbox(expr), rest) =>
         ErrorReporter.panic(s"Unbox of a non-variable expression: ${expr}")
 
-      case core.Let(id, core.ValueVar(otherId, otherTpe), rest) =>
+      case core.Let(id, _, core.ValueVar(otherId, otherTpe), rest) =>
         transform(substitute(rest)(using Substitution(DB.empty, DB.empty, DB(id, core.ValueVar(otherId, otherTpe)), DB.empty)))
 
-      case core.Let(id, expr @ core.Box(block, _), rest) => block match {
+      case core.Let(id, _, expr @ core.Box(block, _), rest) => block match {
         case core.BlockVar(other, tpe, capt) if !(BPC.globals contains other) && isParameter(other) =>
           transform(substitute(rest)(using Substitution(DB.empty, DB.empty, DB(id, expr), DB.empty)))
         case core.Unbox(pure) =>
@@ -266,7 +266,7 @@ object Transformer {
           }
       }
 
-      case core.Let(id, expr, rest) =>
+      case core.Let(id, _, expr, rest) =>
         transformNamed(Variable(transform(id), transform(expr.tpe)), expr).run { _ =>
           transform(rest)
         }
@@ -403,7 +403,7 @@ object Transformer {
 
       case core.Shift(prompt, k, body) =>
 
-        noteParameter(k.id, core.BlockType.Resume(List(core.Type.TUnit), List(core.Type.TUnit)))
+        noteParameter(k.id, core.BlockType.Resume(List(core.Type.TUnit), Set.empty, List(core.Type.TUnit), Set.empty))
 
         transform(body).map { body =>
           Shift(Variable(transform(k.id), Type.Stack()), Variable(transform(prompt.id), Type.Prompt()), body)
@@ -437,7 +437,7 @@ object Transformer {
           }
         }
 
-      case core.Alloc(ref, init, region, body) =>
+      case core.Alloc(ref, init, region, capt, body) =>
         val temporary = Variable(freshName("temporaryStack"), Type.Stack())
 
         // TODO ref should be BlockParam
@@ -656,8 +656,8 @@ object Transformer {
 
   def transform(tpe: core.BlockType)(using DeclarationContext, ErrorReporter): Type = tpe match {
     case core.Type.TState(stateType) => Type.Reference(transform(stateType))
-    case core.BlockType.Prompt(answer) => Type.Prompt()
-    case core.BlockType.Resume(result, answer) => Type.Stack()
+    case core.BlockType.Prompt(answer, capt) => Type.Prompt()
+    case core.BlockType.Resume(result, resultCapt, answer, answerCapt) => Type.Stack()
     case core.Type.TRegion => Type.Prompt()
     case core.BlockType.Function(tparams, cparams, vparams, bparams, result) => Negative()
     case core.BlockType.Interface(symbol, targs) => Negative()

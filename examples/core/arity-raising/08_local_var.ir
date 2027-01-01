@@ -17,7 +17,7 @@ def main() = {
   }
 }
 
-// One variable per component; all components share the capture.
+// One variable per component, each with its own capture.
 /// ARITY_RAISE
 
 type Pt {
@@ -27,15 +27,15 @@ type Pt {
 def main() = {
   let p_0 = 0
   let p_1 = 1
-  var c_0 @ r = p_0: Int;
-  var c_1 @ r = p_1: Int;
-  get v_0: Int = ! c_0 @ r;
-  get v_1: Int = ! c_1 @ r;
+  var c_0 @ r_0 = p_0: Int;
+  var c_1 @ r_1 = p_1: Int;
+  get v_0: Int = ! c_0 @ r_0;
+  get v_1: Int = ! c_1 @ r_1;
   let x = v_0: Int
   let y = v_1: Int
   let w_0 = y: Int
   let w_1 = x: Int
-  put c_0 @ r = w_0: Int;
-  put c_1 @ r = w_1: Int;
+  put c_0 @ r_0 = w_0: Int;
+  put c_1 @ r_1 = w_1: Int;
   return x: Int
 }

@@ -94,6 +94,7 @@ class EffektLexers extends Parsers {
   lazy val `do` = keyword("do")
   lazy val `resume` = keyword("resume")
   lazy val `Prompt` = keyword("Prompt")
+  lazy val `Resume` = keyword("Resume")
   lazy val `reset` = keyword("reset")
   lazy val `shift` = keyword("shift")
   lazy val `match` = keyword("match")
@@ -387,7 +388,7 @@ class CoreParsers(names: Names) extends EffektLexers {
     ( `{` ~/> stmts <~ `}`
     | `return` ~> manySep(expr, `,`) ^^ Stmt.Return.apply
     | `reset` ~> blockLit ^^ Stmt.Reset.apply
-    | `shift` ~> maybeParens(blockVar) ~ (`{` ~> blockParam) ~ (`=>` ~/> stmts <~ `}`) ^^ {
+    | `shift` ~> maybeParens(blockVar) ~ (`{` ~> continuation) ~ (`=>` ~/> stmts <~ `}`) ^^ {
         case p ~ k ~ body => Stmt.Shift(p, k, body)
       }
     | `resume` ~> maybeParens(blockVar) ~ stmt ^^ Stmt.Resume.apply
@@ -417,9 +418,9 @@ class CoreParsers(names: Names) extends EffektLexers {
         case (name ~ callee ~ targs ~ vargs ~ bargs ~ body) =>
           ImpureApp(name, callee, targs, vargs, bargs, body)
       }
-    | `let` ~/> id ~ (`=` ~/> expr) ~ stmts ^^ {
-      case (name ~ binding ~ body) =>
-        Let(name, binding, body)
+    | `let` ~/> id ~ (`[` ~> manySep(id, `,`) <~ `]`).? ~ (`=` ~/> expr) ~ stmts ^^ {
+      case (name ~ cparams ~ binding ~ body) =>
+        Let(name, cparams.getOrElse(Nil), binding, body)
     }
       | `get` ~> id ~ (`:` ~> valueType) ~ (`=` ~> `!` ~> id) ~ (`@` ~> id) ~ (`;` ~> stmts) ^^ {
       case name ~ tpe ~ ref ~ cap ~ body => Get(name, tpe, ref, Set(cap), body)
@@ -435,7 +436,9 @@ class CoreParsers(names: Names) extends EffektLexers {
       | `val` ~> manySep(id <~ maybeTypeAnnotation, `,`) ~ (`=` ~> stmt) ~ (`;` ~> stmts) ^^ {
       case ids ~ binding ~ body => Val(ids, binding, body)
     }
-      | `var` ~> id ~ (`in` ~> id) ~ (`=` ~> expr) ~ (`;` ~> stmts) ^^ { case id ~ region ~ init ~ body => Alloc(id, init, region, body) }
+      | `var` ~> id ~ (`in` ~> id) ~ (`@` ~> id) ~ (`=` ~> expr) ~ (`;` ~> stmts) ^^ {
+      case id ~ region ~ cap ~ init ~ body => Alloc(id, init, region, Set(cap), body)
+    }
       | `var` ~> id ~ (`@` ~> id) ~ (`=` ~> expr) ~ (`;` ~> stmts) ^^ { case id ~ cap ~ init ~ body => Var(id, init, cap, body) }
       | stmt
       )
@@ -546,6 +549,14 @@ class CoreParsers(names: Names) extends EffektLexers {
     `{` ~> id ~ (`:` ~> blockType) <~ `}` ^^ { case id ~ tpe => BlockParam(id, tpe, Set(id)) }
 
 
+  // the capture of a continuation is transparent: it is what its answer uses
+  lazy val continuation: P[BlockParam] =
+    blockParam ^^ {
+      case BlockParam(k, tpe: BlockType.Resume, _) => BlockParam(k, tpe, tpe.answerCapt)
+      case other => other
+    }
+
+
   // Types
   // -----
   lazy val captures: P[Captures] = `{` ~> manySep(id, `,`) <~ `}` ^^ { ids => ids.toSet }
@@ -571,10 +582,12 @@ class CoreParsers(names: Names) extends EffektLexers {
         val (cparams, bparams) = bcparams.unzip
         BlockType.Function(tparams, cparams, vparams, bparams, result)
       }
-    | (`(` ~> manySep(valueType, `,`) <~ `)`) ~ (literal("~>") ~/> arrowResult) ^^ {
-        case result ~ answer => BlockType.Resume(result, answer)
+    | `Prompt` ~> (`[` ~> trackedResult <~ `]`) ^^ {
+        case answer ~ capt => BlockType.Prompt(answer, capt)
       }
-    | `Prompt` ~> (`[` ~> resultTypes <~ `]`) ^^ BlockType.Prompt.apply
+    | `Resume` ~> (`[` ~> trackedResult) ~ (`,` ~> trackedResult <~ `]`) ^^ {
+        case (result ~ resultCapt) ~ (answer ~ answerCapt) => BlockType.Resume(result, resultCapt, answer, answerCapt)
+      }
     | interfaceType
     )
 
@@ -584,7 +597,7 @@ class CoreParsers(names: Names) extends EffektLexers {
     | success(Nil)
     )
 
-  // after `=>` and `~>`: a parenthesized list of values, or a single primitive value type
+  // after `=>`: a parenthesized list of values, or a single primitive value type
   lazy val arrowResult: P[List[ValueType]] =
     `(` ~> manySep(valueType, `,`) <~ `)` | primValueType ^^ { tpe => List(tpe) }
 
@@ -593,6 +606,10 @@ class CoreParsers(names: Names) extends EffektLexers {
     ( valueType ^^ { tpe => List(tpe) }
     | `(` ~> manySep(valueType, `,`) <~ `)`
     )
+
+  // the result of a computation and what it uses
+  lazy val trackedResult: P[List[ValueType] ~ Captures] =
+    resultTypes ~ (`@` ~> captures)
 
   lazy val maybeTypeAnnotation: P[Option[ValueType]] =
     (`:` ~> valueType).?

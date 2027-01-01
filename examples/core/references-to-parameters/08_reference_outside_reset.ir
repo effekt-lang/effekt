@@ -2,10 +2,10 @@
 
 def main = { () =>
   var x @ c = 0;
-  reset { (){p: Prompt[Int]} =>
-    val a: Int = shift (p: Prompt[Int] @ {p}) { {k: (Int) ~> Int} =>
+  reset { (){p: Prompt[Int @ {c}]} =>
+    val a: Int = shift (p: Prompt[Int @ {c}] @ {p}) { {k: Resume[Int @ {p}, Int @ {c}]} =>
       put x @ c = 1;
-      resume (k: (Int) ~> Int @ {k}) { return 2 }
+      resume (k: Resume[Int @ {p}, Int @ {c}] @ {c}) { return 2 }
     };
     get b: Int = !x @ c;
     return b: Int
@@ -16,10 +16,10 @@ def main = { () =>
 
 def main = { () =>
   let x0 = 0
-  val r, x3 = reset { (){p: Prompt[(Int, Int)]} =>
-    val a, x2 = shift (p: Prompt[(Int, Int)] @ {p}) { {k: (Int, Int) ~> (Int, Int)} =>
+  val r, x3 = reset { (){p: Prompt[(Int, Int) @ {}]} =>
+    val a, x2 = shift (p: Prompt[(Int, Int) @ {}] @ {p}) { {k: Resume[(Int, Int) @ {p}, (Int, Int) @ {}]} =>
       let x1 = 1
-      resume (k: (Int, Int) ~> (Int, Int) @ {k}) { return 2, x1: Int }
+      resume (k: Resume[(Int, Int) @ {p}, (Int, Int) @ {}] @ {}) { return 2, x1: Int }
     };
     let b = x2: Int
     return b: Int, x2: Int

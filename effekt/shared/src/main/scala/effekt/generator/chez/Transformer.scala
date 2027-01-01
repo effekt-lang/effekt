@@ -106,7 +106,7 @@ trait Transformer {
     case Var(ref, init, capt, body) =>
       state(nameDef(ref), toChez(init), toChez(body))
 
-    case Alloc(id, init, region, body) =>
+    case Alloc(id, init, region, capt, body) =>
       chez.Let(List(Binding(nameDef(id), chez.Builtin("fresh", chez.Variable(nameRef(region)), toChez(init)))), toChez(body))
 
     case Reset(body) => chez.Reset(toChez(body))
@@ -173,7 +173,7 @@ trait Transformer {
       val chez.Block(defs, exprs, result) = toChez(body)
       chez.Block(chez.Constant(nameDef(id), toChez(block)) :: defs, exprs, result)
 
-    case Stmt.Let(Wildcard(), binding, body) =>
+    case Stmt.Let(Wildcard(), _, binding, body) =>
       toChez(binding) match {
         // drop the binding altogether, if it is of the form:
         //   let _ = myVariable; BODY
@@ -186,7 +186,7 @@ trait Transformer {
           }
       }
 
-    case Stmt.Let(id, binding, body) =>
+    case Stmt.Let(id, _, binding, body) =>
       val chez.Block(defs, exprs, result) = toChez(body)
       chez.Block(chez.Constant(nameDef(id), toChez(binding)) :: defs, exprs, result)
 

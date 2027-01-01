@@ -92,9 +92,9 @@ class TestRenamer(names: Names = Names(Map.empty), prefix: String = "$", preserv
       // can be recursive
       withBinding(id) { core.Def(rewrite(id), rewrite(block), rewrite(body)) }
 
-    case core.Let(id, binding, body) =>
-      val resolvedBinding = rewrite(binding)
-      withBinding(id) { core.Let(rewrite(id), resolvedBinding, rewrite(body)) }
+    case core.Let(id, cparams, binding, body) =>
+      val (resolvedCparams, resolvedBinding) = withBindings(cparams) { (cparams map rewrite, rewrite(binding)) }
+      withBinding(id) { core.Let(rewrite(id), resolvedCparams, resolvedBinding, rewrite(body)) }
 
     case core.ImpureApp(id, callee, targs, vargs, bargs, body) =>
       val resolvedCallee = rewrite(callee)
@@ -107,15 +107,18 @@ class TestRenamer(names: Names = Names(Map.empty), prefix: String = "$", preserv
       val resolvedBinding = rewrite(binding)
       withBindings(ids) { core.Val(ids map rewrite, resolvedBinding, rewrite(body)) }
 
-    case core.Alloc(id, init, reg, body) =>
+    case core.Alloc(id, init, reg, capt, body) =>
       val resolvedInit = rewrite(init)
       val resolvedReg = rewrite(reg)
-      withBinding(id) { core.Alloc(rewrite(id), resolvedInit, resolvedReg, rewrite(body)) }
+      val resolvedCapt = rewrite(capt)
+      withBinding(id) { core.Alloc(rewrite(id), resolvedInit, resolvedReg, resolvedCapt, rewrite(body)) }
 
     case core.Var(ref, init, capt, body) =>
-      val resolvedInit = rewrite(init)
-      // binds the variable and its capture
-      withBindings(List(ref, capt)) { core.Var(rewrite(ref), resolvedInit, rewrite(capt), rewrite(body)) }
+      // the type of the initial value can mention the capture, but not the variable
+      withBinding(capt) {
+        val resolvedInit = rewrite(init)
+        withBinding(ref) { core.Var(rewrite(ref), resolvedInit, rewrite(capt), rewrite(body)) }
+      }
 
     case core.Get(id, tpe, ref, capt, body) =>
       val resolvedRef = rewrite(ref)
@@ -242,8 +245,9 @@ class TestRenamer(names: Names = Names(Map.empty), prefix: String = "$", preserv
       }
     case BlockType.Interface(name, targs) =>
       BlockType.Interface(rewrite(name), targs map rewrite)
-    case BlockType.Prompt(answer) => BlockType.Prompt(answer map rewrite)
-    case BlockType.Resume(result, answer) => BlockType.Resume(result map rewrite, answer map rewrite)
+    case BlockType.Prompt(answer, capt) => BlockType.Prompt(answer map rewrite, rewrite(capt))
+    case BlockType.Resume(result, resultCapt, answer, answerCapt) =>
+      BlockType.Resume(result map rewrite, rewrite(resultCapt), answer map rewrite, rewrite(answerCapt))
   }
 
   override def rewrite(b: BlockType.Interface): BlockType.Interface = b match {

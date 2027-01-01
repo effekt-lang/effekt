@@ -43,7 +43,7 @@ class Recursive(
 
   def process(s: Stmt): Unit = s match {
     case Stmt.Def(id, block, body) =>  process(id, block); process(body)
-    case Stmt.Let(id, binding, body) => process(binding); process(body)
+    case Stmt.Let(id, cparams, binding, body) => process(binding); process(body)
     case Stmt.ImpureApp(id, callee, targs, vargs, bargs, body) =>
       process(callee)
       vargs.foreach(process)
@@ -73,7 +73,7 @@ class Recursive(
       process(scrutinee)
       clauses.foreach { case (id, value) => process(value) }
       default.foreach(process)
-    case Stmt.Alloc(id, init, region, body) =>
+    case Stmt.Alloc(id, init, region, capt, body) =>
       process(init)
       process(body)
     case Stmt.Var(ref, init, capture, body) =>

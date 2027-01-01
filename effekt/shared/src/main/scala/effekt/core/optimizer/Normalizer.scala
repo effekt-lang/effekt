@@ -33,7 +33,7 @@ object Normalizer { normal =>
 
   case class Context(
     blocks: Map[Id, Block],
-    exprs: Map[Id, Expr],
+    exprs: Map[Id, (List[Id], Expr)],
     decls: DeclarationContext,     // for field selection
     usage: mutable.Map[Id, Usage], // mutable in order to add new information after renaming
     policy: InliningPolicy,        // whether to inline a call (see [[InliningPolicy]])
@@ -43,16 +43,16 @@ object Normalizer { normal =>
     def enterPrompt(prompt: Id): Context = copy(prompts = prompt :: prompts)
 
     // knowing `x = e`, we also know `e = x`, which is what lets us share `e`
-    def bind(id: Id, expr: Expr): Context =
-      val known = if shareable(expr)(using this) then facts + (expr -> ValueVar(id, expr.tpe)) else facts
-      copy(exprs = exprs + (id -> expr), facts = known)
+    def bind(id: Id, cparams: List[Id], expr: Expr): Context =
+      val known = if cparams.isEmpty && shareable(expr)(using this) then facts + (expr -> ValueVar(id, expr.tpe)) else facts
+      copy(exprs = exprs + (id -> (cparams, expr)), facts = known)
 
     def bind(id: Id, block: Block): Context = copy(blocks = blocks + (id -> block))
 
     /** Records that [[expr]] equals the simpler [[value]] for the subtree we normalize next. */
     def knowing(expr: Expr, value: Expr): Context = expr match {
       // variables belong into the environment, which `active` already consults
-      case ValueVar(id, _) => bind(id, value)
+      case ValueVar(id, _) => bind(id, Nil, value)
       case _ if shareable(expr)(using this) => copy(facts = facts + (expr -> value))
       case _ => this
     }
@@ -111,8 +111,8 @@ object Normalizer { normal =>
   private[optimizer] def blockFor(id: Id)(using ctx: Context): Option[Block] =
     ctx.blocks.get(id)
 
-  private def exprFor(id: Id)(using ctx: Context): Option[Expr] =
-    ctx.exprs.get(id)
+  private def exprFor(id: Id, tpe: ValueType)(using ctx: Context): Option[Expr] =
+    ctx.exprs.get(id).map { case (cparams, expr) => substitutions.instantiate(cparams, expr, tpe) }
 
   private[optimizer] def isRecursive(id: Id)(using ctx: Context): Boolean =
     ctx.usage.get(id) match {
@@ -162,7 +162,7 @@ object Normalizer { normal =>
         val normalized = normalize(binding)(using contextSoFar)
         normalized match {
           case Stmt.Return(List(expr)) =>
-            contextSoFar = contextSoFar.bind(id, expr)
+            contextSoFar = contextSoFar.bind(id, Nil, expr)
           case normalized => ()
         }
         Toplevel.Val(id, normalized)
@@ -227,7 +227,7 @@ object Normalizer { normal =>
 
   private[optimizer] def active(e: Expr)(using Context): Expr =
     normalize(e) match {
-      case x @ Expr.ValueVar(id, annotatedType) => exprFor(id) match {
+      case x @ Expr.ValueVar(id, annotatedType) => exprFor(id, annotatedType) match {
         case Some(other) => other
         case None => x // stuck
       }
@@ -240,11 +240,11 @@ object Normalizer { normal =>
    * Shared with `val x = return e`. The lookup cannot live in `normalize(e: Expr)` alone, since
    * `active` dealiases and would resolve `y` back to `e` again.
    */
-  private def normalizeLet(bindings: List[(Id, Expr)], body: Stmt)(using C: Context): Stmt = bindings match {
+  private def normalizeLet(bindings: List[Binding.Let], body: Stmt)(using C: Context): Stmt = bindings match {
     case Nil => normalize(body)
-    case (id, expr) :: rest =>
+    case Binding.Let(id, cparams, expr) :: rest =>
       val bound = available(expr)
-      Stmt.Let(id, bound, normalizeLet(rest, body)(using C.bind(id, bound)))
+      Stmt.Let(id, cparams, bound, normalizeLet(rest, body)(using C.bind(id, cparams, bound)))
   }
 
   def normalize(s: Stmt)(using C: Context): Stmt = preserveTypes(s) {
@@ -280,13 +280,13 @@ object Normalizer { normal =>
         Stmt.Def(id, dealiased, normalize(body)(using C.bind(id, dealiased)))
     }
 
-    case Stmt.Let(id, expr, body) =>
+    case Stmt.Let(id, cparams, expr, body) =>
       active(expr) match {
         // [[ val x = ABORT; body ]] = ABORT
         //        case abort if abort.tpe == Type.TBottom =>
         //          Stmt.Let(id, abort, Return(ValueVar(id, tpe)))
 
-        case normalized => normalizeLet(List(id -> normalized), body)
+        case normalized => normalizeLet(List(Binding.Let(id, cparams, normalized)), body)
       }
 
     case Stmt.ImpureApp(id, callee, targs, vargs, bargs, body) =>
@@ -384,8 +384,8 @@ object Normalizer { normal =>
       def normalizeVal(ids: List[Id], binding: Stmt, body: Stmt)(using C: Context): Stmt = binding match {
 
         // [[ val x: A = shift(p) { {k: A => R} => body2 }; body: B ]] = shift(p) { {k: >>>B<<< => R} => body2 }
-        case Stmt.Shift(p, BlockParam(k, BlockType.Resume(tpeA, answer), captures), body2) if !body2.free.contains(k) =>
-            Stmt.Shift(p, BlockParam(k, BlockType.Resume(body.tpe, answer), captures), body2)
+        case Stmt.Shift(p, BlockParam(k, BlockType.Resume(tpeA, used, answer, below), captures), body2) if !body2.free.contains(k) =>
+            Stmt.Shift(p, BlockParam(k, BlockType.Resume(body.tpe, used, answer, below), captures), body2)
 
         // [[ val x: A = sc match [A] { case ... => body2: A }; body: B ]] == sc match [B] { case ... => [[ val x: A = body2; body: B ]] }
         case Stmt.Match(sc, tpe, List((id2, clause @ BlockLit(tparams2, cparams2, vparams2, bparams2, body2))), None) =>
@@ -430,7 +430,7 @@ object Normalizer { normal =>
           }
 
         // [[ val x = return e; s ]] = let x = [[ e ]]; [[ s ]]
-        case Stmt.Return(exprs2) => normalizeLet(ids zip exprs2, body)
+        case Stmt.Return(exprs2) => normalizeLet((ids zip exprs2).map { case (id, expr) => Binding.Let(id, Nil, expr) }, body)
 
         // Commute val and bindings
         // [[ val x = { def f = ...; STMT }; STMT ]] = def f = ...; val x = STMT; STMT
@@ -439,8 +439,8 @@ object Normalizer { normal =>
 
         // Commute val and bindings
         // [[ val x = { let y = ...; STMT }; STMT ]] = let y = ...; val x = STMT; STMT
-        case Stmt.Let(id2, binding2, body2) =>
-          Stmt.Let(id2, binding2, normalizeVal(ids, body2, body)(using C.bind(id2, binding2)))
+        case Stmt.Let(id2, cparams2, binding2, body2) =>
+          Stmt.Let(id2, cparams2, binding2, normalizeVal(ids, body2, body)(using C.bind(id2, cparams2, binding2)))
 
         case Stmt.ImpureApp(id2, callee2, targs2, vargs2, bargs2, body2) =>
           Stmt.ImpureApp(id2, callee2, targs2, vargs2, bargs2, normalizeVal(ids, body2, body))
@@ -451,8 +451,8 @@ object Normalizer { normal =>
           Stmt.Val(ids2, binding2, normalizeVal(ids, body2, body))
 
         // [[ val x = { var y in r = e; stmt2 }; stmt1 ]] = var y in r = e; [[ val x = stmt2; stmt1 ]]
-        case Stmt.Alloc(id2, init2, region2, body2) =>
-          Stmt.Alloc(id2, init2, region2, normalizeVal(ids, body2, body))
+        case Stmt.Alloc(id2, init2, region2, capt2, body2) =>
+          Stmt.Alloc(id2, init2, region2, capt2, normalizeVal(ids, body2, body))
 
         // [[ val x = { let x = !ref; stmt2 }; stmt1 ]] = let x = !ref; [[ val x = stmt2; stmt1 ]]
         case Stmt.Get(id2, tpe2, ref2, capt2, body2) =>
@@ -483,7 +483,7 @@ object Normalizer { normal =>
     case Stmt.Reset(body) => Stmt.Reset(normalize(body)(using C.enterPrompt(body.bparams.head.id)))
     case Stmt.Shift(prompt, k, body) => Shift(prompt, k, normalize(body))
     case Stmt.Return(exprs) => Return(exprs.map(normalize))
-    case Stmt.Alloc(id, init, region, body) => Alloc(id, normalize(init), region, normalize(body))
+    case Stmt.Alloc(id, init, region, capt, body) => Alloc(id, normalize(init), region, capt, normalize(body))
     case Stmt.Resume(k, body) => Resume(k, normalize(body))
     case Stmt.Region(body) => Region(normalize(body))
     case Stmt.Var(ref, init, capture, body) => Stmt.Var(ref, normalize(init), capture, normalize(body))
@@ -529,7 +529,7 @@ object Normalizer { normal =>
     case Expr.Make(data, tag, targs, vargs) => available(Expr.Make(data, tag, targs, vargs.map(normalize)))
     // [[ x ]] = y   if `x` was bound to `y`
     // Sound because an alias is only ever bound to something already in scope where the alias is.
-    case Expr.ValueVar(id, annotatedType) => ctx.exprs.get(id) match {
+    case Expr.ValueVar(id, annotatedType) => exprFor(id, annotatedType) match {
       case Some(v: Expr.ValueVar) => normalize(v)
       case _ => p
     }

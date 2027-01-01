@@ -42,9 +42,9 @@ def identify(m: ModuleDecl): ModuleDecl = {
   val frames = mutable.Map.empty[Id, BlockVar]
   object identification extends Tree.Rewrite {
     override def rewrite(s: Stmt): Stmt = s match {
-      case Stmt.Resume(BlockVar(r, BlockType.Resume(_, answer), capt), resumed) if frames.contains(r) =>
+      case Stmt.Resume(BlockVar(r, BlockType.Resume(_, used, answer, below), capt), resumed) if frames.contains(r) =>
         val k = frames(r)
-        Stmt.Resume(BlockVar(r, BlockType.Resume(result(k), answer), capt), identified(resumed, k))
+        Stmt.Resume(BlockVar(r, BlockType.Resume(result(k), used ++ k.capt, answer, below), capt), identified(resumed, k))
       case Stmt.Val(ids, binding, body) =>
         val continuation = BlockLit(Nil, Nil, (ids zip binding.tpe).map(ValueParam.apply), Nil, rewrite(body))
         val k = Id("k")
@@ -59,7 +59,7 @@ def identify(m: ModuleDecl): ModuleDecl = {
         val k2 = Id("k")
         Stmt.Def(k2, continuation, identified(binding, BlockVar(k2, continuation.tpe, continuation.capt)))
       case Stmt.Def(id, block, rest) => Stmt.Def(id, rewrite(block), identified(rest, k))
-      case Stmt.Let(id, binding, rest) => Stmt.Let(id, rewrite(binding), identified(rest, k))
+      case Stmt.Let(id, cparams, binding, rest) => Stmt.Let(id, cparams, rewrite(binding), identified(rest, k))
       case Stmt.ImpureApp(id, callee, targs, vargs, bargs, rest) =>
         Stmt.ImpureApp(id, callee, targs, vargs.map(rewrite), bargs.map(rewrite), identified(rest, k))
       case Stmt.If(cond, thn, els) => Stmt.If(rewrite(cond), identified(thn, k), identified(els, k))
@@ -67,14 +67,14 @@ def identify(m: ModuleDecl): ModuleDecl = {
         Stmt.Match(rewrite(scrutinee), result(k),
           clauses.map { case (id, block) => (id, block.copy(body = identified(block.body, k))) },
           default.map(identified(_, k)))
-      case Stmt.Alloc(id, init, region, rest) => Stmt.Alloc(id, rewrite(init), region, identified(rest, k))
+      case Stmt.Alloc(id, init, region, capt, rest) => Stmt.Alloc(id, rewrite(init), region, capt, identified(rest, k))
       case Stmt.Get(id, tpe, ref, capt, rest) => Stmt.Get(id, tpe, ref, capt, identified(rest, k))
       case Stmt.Put(ref, capt, value, rest) => Stmt.Put(ref, capt, rewrite(value), identified(rest, k))
       case Stmt.Hole(tpe, span) => Stmt.Hole(result(k), span)
-      case shift @ Stmt.Shift(prompt, BlockParam(r, BlockType.Resume(from, answer), capt), body)
+      case shift @ Stmt.Shift(prompt, BlockParam(r, BlockType.Resume(from, used, answer, below), capt), body)
           if StaticResumptions.Shift(shift, r, from).resumesOnly =>
         frames(r) = k
-        Stmt.Shift(prompt, BlockParam(r, BlockType.Resume(result(k), answer), capt), rewrite(body))
+        Stmt.Shift(prompt, BlockParam(r, BlockType.Resume(result(k), used ++ k.capt, answer, below), capt), rewrite(body))
       case other =>
         val results = other.tpe.map { _ => Id("r") }
         Stmt.Val(results, rewrite(other), Stmt.App(k, Nil, (results zip other.tpe).map(ValueVar.apply), Nil))
@@ -144,7 +144,7 @@ def returnsTo(m: ModuleDecl): Map[Id, Set[Target]] = {
         query(body)(using Set(Target.Unknown))
       case Stmt.Region(block) => query(block.body)(using Set(Target.Unknown))
       case Stmt.Reset(block) => query(block.body)(using Set(Target.Unknown))
-      case shift @ Stmt.Shift(prompt, BlockParam(r, BlockType.Resume(from, _), _), body) =>
+      case shift @ Stmt.Shift(prompt, BlockParam(r, BlockType.Resume(from, _, _, _), _), body) =>
         if StaticResumptions.Shift(shift, r, from).resumesOnly then targets(r) = tail
         query(body)(using Set(Target.Unknown))
       case Stmt.Resume(BlockVar(r, _, _), body) => query(body)(using targets.getOrElse(r, Set(Target.Unknown)))
@@ -186,14 +186,16 @@ def contify(m: ModuleDecl, analysis: Map[Id, Set[Target]]): ModuleDecl = {
       case BlockVar(f, BlockType.Function(tparams, cparams, vparams, bparams, _), capt) if continuation.contains(f) =>
         val k = rewrite(continuation(f))
         BlockVar(f, BlockType.Function(tparams, cparams, vparams, bparams, result(k)), capt ++ k.capt)
-      case BlockVar(r, BlockType.Resume(_, answer), capt) if continuation.contains(r) =>
-        BlockVar(r, BlockType.Resume(result(rewrite(continuation(r))), answer), capt)
+      case BlockVar(r, BlockType.Resume(_, used, answer, below), capt) if continuation.contains(r) =>
+        val k = rewrite(continuation(r))
+        BlockVar(r, BlockType.Resume(result(k), used ++ k.capt, answer, below), capt)
       case other => super.rewrite(other)
     }
 
     override def rewrite(p: BlockParam): BlockParam = p match {
-      case BlockParam(r, BlockType.Resume(_, answer), capt) if continuation.contains(r) =>
-        BlockParam(r, BlockType.Resume(result(rewrite(continuation(r))), answer), capt)
+      case BlockParam(r, BlockType.Resume(_, used, answer, below), capt) if continuation.contains(r) =>
+        val k = rewrite(continuation(r))
+        BlockParam(r, BlockType.Resume(result(k), used ++ k.capt, answer, below), capt)
       case other => super.rewrite(other)
     }
 
@@ -232,7 +234,7 @@ def contify(m: ModuleDecl, analysis: Map[Id, Set[Target]]): ModuleDecl = {
       case Stmt.Return(exprs) => Stmt.App(k, Nil, exprs, Nil)
       case Stmt.App(BlockVar(f, _, _), _, _, _) if continuation.get(f).exists(_.id == k.id) => s
       case Stmt.Def(id, block, rest) => Stmt.Def(id, block, go(rest, k))
-      case Stmt.Let(id, binding, rest) => Stmt.Let(id, binding, go(rest, k))
+      case Stmt.Let(id, cparams, binding, rest) => Stmt.Let(id, cparams, binding, go(rest, k))
       case Stmt.ImpureApp(id, callee, targs, vargs, bargs, rest) =>
         Stmt.ImpureApp(id, callee, targs, vargs, bargs, go(rest, k))
       case Stmt.Val(ids, binding, rest) => Stmt.Val(ids, binding, go(rest, k))
@@ -241,7 +243,7 @@ def contify(m: ModuleDecl, analysis: Map[Id, Set[Target]]): ModuleDecl = {
         Stmt.Match(scrutinee, result(k),
           clauses.map { case (id, block) => (id, block.copy(body = go(block.body, k))) },
           default.map(go(_, k)))
-      case Stmt.Alloc(id, init, region, rest) => Stmt.Alloc(id, init, region, go(rest, k))
+      case Stmt.Alloc(id, init, region, capt, rest) => Stmt.Alloc(id, init, region, capt, go(rest, k))
       case Stmt.Get(id, tpe, ref, capt, rest) => Stmt.Get(id, tpe, ref, capt, go(rest, k))
       case Stmt.Put(ref, capt, value, rest) => Stmt.Put(ref, capt, value, go(rest, k))
       case Stmt.Hole(tpe, span) => Stmt.Hole(result(k), span)
@@ -314,15 +316,15 @@ def inlineOnce(m: ModuleDecl, once: Set[Id]): ModuleDecl = {
         val block = inlined(f)
         val types = Substitution(DB.from(block.tparams zip targs), DB.from(block.cparams zip bargs.map(_.capt)), DB.empty, DB.empty)
         val withValues = (block.vparams zip vargs).foldRight(substitute(block.body)(using types)) {
-          case ((param, arg), rest) => Stmt.Let(param.id, arg, rest)
+          case ((param, arg), rest) => Stmt.Let(param.id, Nil, arg, rest)
         }
         (block.bparams zip bargs).foldRight(rewrite(withValues)) { case ((param, arg), rest) => Stmt.Def(param.id, rewrite(arg), rest) }
-      case Stmt.Let(id, binding, rest) =>
+      case Stmt.Let(id, cparams, binding, rest) =>
         rewrite(binding) match {
           case alias: ValueVar =>
             aliases(id) = alias
             rewrite(rest)
-          case other => Stmt.Let(id, other, rewrite(rest))
+          case other => Stmt.Let(id, cparams, other, rewrite(rest))
         }
       case other => super.rewrite(other)
     }

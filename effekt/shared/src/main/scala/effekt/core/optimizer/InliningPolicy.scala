@@ -124,10 +124,10 @@ class Default(threshold: Int, onceLimit: Option[Int], carryingLimit: Int) extend
     def go(stmt: Stmt, acc: Int): Int = stmt match {
       // a binder cannot select a branch, so pass through it
       case Stmt.Val(_, _, rest) => go(rest, acc)
-      case Stmt.Let(_, _, rest) => go(rest, acc)
+      case Stmt.Let(_, _, _, rest) => go(rest, acc)
       case Stmt.ImpureApp(_, _, _, _, _, rest) => go(rest, acc)
       case Stmt.Def(_, _, rest) => go(rest, acc)
-      case Stmt.Alloc(_, _, _, rest) => go(rest, acc)
+      case Stmt.Alloc(_, _, _, _, rest) => go(rest, acc)
       case Stmt.Var(_, _, _, rest) => go(rest, acc)
       case Stmt.Get(_, _, _, _, rest) => go(rest, acc)
       case Stmt.Put(_, _, _, rest) => go(rest, acc)

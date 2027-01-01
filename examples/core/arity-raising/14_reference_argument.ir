@@ -23,9 +23,9 @@ type Point {
   MkPoint(x: Int, y: Int)
 }
 
-def getX(){position_0 @ position: Ref[Int]} {position_1 @ position: Ref[Int]} = {
-  get current_0: Int = ! position_0 @ position;
-  get current_1: Int = ! position_1 @ position;
+def getX(){position_0 @ p_0: Ref[Int]} {position_1 @ p_1: Ref[Int]} = {
+  get current_0: Int = ! position_0 @ p_0;
+  get current_1: Int = ! position_1 @ p_1;
   let x = current_0: Int
   let y = current_1: Int
   return x: Int
@@ -34,7 +34,7 @@ def getX(){position_0 @ position: Ref[Int]} {position_1 @ position: Ref[Int]} = 
 def main() = {
   let start_0 = 1
   let start_1 = 2
-  var position_0 @ local = start_0: Int;
-  var position_1 @ local = start_1: Int;
-  (getX: (){position: Ref[Int]} {position: Ref[Int]} => Int @ {})(){position_0: Ref[Int] @ {local}} {position_1: Ref[Int] @ {local}}
+  var position_0 @ local_0 = start_0: Int;
+  var position_1 @ local_1 = start_1: Int;
+  (getX: (){p_0: Ref[Int]} {p_1: Ref[Int]} => Int @ {})(){position_0: Ref[Int] @ {local_0}} {position_1: Ref[Int] @ {local_1}}
 }
