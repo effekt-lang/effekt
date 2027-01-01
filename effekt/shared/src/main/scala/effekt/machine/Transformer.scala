@@ -639,7 +639,11 @@ object Transformer {
     case core.Type.TBoolean => Type.Bool()
     case core.Type.TUnit => Type.Unit()
     case core.Type.TDouble => Type.Double()
-    case core.ValueType.Data(name, _) => parseExternCTpe(name).getOrElse(Positive())
+    case core.ValueType.Data(name, _) => parseExternCTpe(name) match {
+      // C's `void` has no values, so a `C::Void` is represented as `Unit` is (C functions return `void`)
+      case Some(Type.CTpe(CType.Void)) => Type.Unit()
+      case tpe => tpe.getOrElse(Positive())
+    }
     case core.ValueType.Boxed(_, _) => Negative()
     case core.ValueType.Var(name) => ErrorReporter.panic(s"Unexpected type variable ${name} after monomorphization")
   }

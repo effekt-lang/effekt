@@ -52,15 +52,21 @@ object Transformer {
           case machine.Variable(name, tpe) => sys.error(s"Only C types reach a C function, but got ${tpe}")
         }
 
-        emit(Function(External(), Ccc(), transformedReturnType, cFunctionName, declaredParameters, Nil))
+        // C has no unit value, so a `Unit` result is C's `void`
+        val declaredReturnType = returnType match {
+          case machine.Type.Unit() => VoidType()
+          case _ => transformedReturnType
+        }
+
+        emit(Function(External(), Ccc(), declaredReturnType, cFunctionName, declaredParameters, Nil))
         defineCWrapperFunction(functionName, transformedParameters, transformedReturnType) {
           emit(Comment(s"C wrapper function for '${cFunctionName}'"))
           // TODO: Check calling convention here
-          emit(Call("ccall", Ccc(), transformedReturnType, ConstantGlobal(cFunctionName), transformedParameters.map { case Parameter(typ, name, _) => LocalReference(typ, name) }))
+          emit(Call("ccall", Ccc(), declaredReturnType, ConstantGlobal(cFunctionName), transformedParameters.map { case Parameter(typ, name, _) => LocalReference(typ, name) }))
 
-          transformedReturnType match {
-            case VoidType() => RetVoid()
-            case _          => Ret(LocalReference(transformedReturnType, "ccall"))
+          returnType match {
+            case machine.Type.Unit() => Ret(ConstantAggregateZero(unitType))
+            case _ => Ret(LocalReference(transformedReturnType, "ccall"))
           }
         }
       case machine.Extern(functionName, parameters, returnType, async, body) =>
@@ -480,10 +486,6 @@ object Transformer {
             shareValues(List(value), freeVariables(rest))
             emit(Call(name.name, Ccc(), transform(name.tpe), ConstantGlobal("coerceObjPos"), List(transform(value))))
             eraseValues(List(name), freeVariables(rest))
-          case (machine.Type.CTpe(machine.CType.Void), machine.Type.Positive()) =>
-            ()
-          case (machine.Type.Positive(), machine.Type.CTpe(machine.CType.Void)) =>
-            ()
           case (from, into) =>
             val coerce = (from, into) match {
               case (machine.Type.Int(), machine.Type.Positive()) => "coerceIntPos"
