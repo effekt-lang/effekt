@@ -6,9 +6,7 @@ extern def nullObj() at {}: C::Obj = llvm "ret %CObject null"
 
 extern def isNull(o: C::Obj) at {}: Bool = llvm """
   %null = icmp eq %CObject ${o}, null
-  %result = zext i1 %null to i64
-  %bool = insertvalue %Pos zeroinitializer, i64 %result, 0
-  ret %Pos %bool
+  ret %Bool %null
 """
 
 extern def newObj(n: Int) at global: C::Obj = llvm """

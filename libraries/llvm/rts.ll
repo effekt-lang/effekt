@@ -95,6 +95,7 @@
 %Int = type i64
 %Double = type double
 %Byte = type i8
+%Bool = type i1
 %Char = type i64
 
 ; Foreign imports
@@ -254,6 +255,14 @@ define void @"share.i8"(i8 %value) alwaysinline {
 }
 
 define void @"erase.i8"(i8 %value) alwaysinline {
+    ret void
+}
+
+define void @"share.i1"(i1 %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.i1"(i1 %value) alwaysinline {
     ret void
 }
 
@@ -1086,6 +1095,19 @@ define ccc %Byte @coercePosByte(%Pos %input) {
     %unboxed = extractvalue %Pos %input, 0
     %truncated = trunc i64 %unboxed to i8
     ret i8 %truncated
+}
+
+define ccc %Pos @coerceBoolPos(%Bool %input) {
+    %extended = zext i1 %input to i64
+    %boxed1 = insertvalue %Pos zeroinitializer, i64 %extended, 0
+    %boxed2 = insertvalue %Pos %boxed1, %Object null, 1
+    ret %Pos %boxed2
+}
+
+define ccc %Bool @coercePosBool(%Pos %input) {
+    %unboxed = extractvalue %Pos %input, 0
+    %truncated = trunc i64 %unboxed to i1
+    ret i1 %truncated
 }
 
 define ccc %Pos @coerceI8Pos(i8 %input) {
