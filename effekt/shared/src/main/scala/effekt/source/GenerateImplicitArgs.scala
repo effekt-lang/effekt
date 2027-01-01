@@ -186,7 +186,7 @@ object GenerateImplicitArgs {
         val gtparams = tparams.map { p => IdDef(p.name.name, span.synthesized) }
         val gvparams: List[ValueParam] =
           vparams.zipWithIndex.map { (p, i) =>
-            ValueParam(IdDef(s"arg${i}", span.synthesized), Some(source.ValueTypeTree(p, span.synthesized)), false, span.synthesized)
+            ValueParam(IdDef(s"arg${i}", span.synthesized), Some(source.ValueTypeTree(p, span.synthesized)), isImplicit = false, isBorrowed = false, span.synthesized)
           }
         val gbparams: List[BlockParam] =
           bparams.zipWithIndex.map { (p, i) =>
@@ -256,7 +256,7 @@ object GenerateImplicitArgs {
                 val sym = symbols.ValueParam(Name.local(s"value_arg${i}"), Some(t), false, NoSource)
                 val (p, a) = generateResolvedId(sym, span)
                 (sym,
-                  source.ValueParam(p, Some(source.ValueTypeTree(sym.tpe.get, span.synthesized)), false, span.synthesized): source.ValueParam,
+                  source.ValueParam(p, Some(source.ValueTypeTree(sym.tpe.get, span.synthesized)), isImplicit = false, isBorrowed = false, span.synthesized): source.ValueParam,
                   source.ValueArg(None, source.Var(a, span.synthesized), span.synthesized))
               }.unzip3
               val (fbsyms, fbparams, fbargs) = bps.zipWithIndex.map { (t, i) =>

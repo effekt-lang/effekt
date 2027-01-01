@@ -122,8 +122,7 @@ case class Property(id: Id, tpe: BlockType) extends Tree
 enum Extern extends Tree {
   case Data(id: Id, tparams: List[Id], body: ExternBody[Nothing])
   case Interface(id: Id, tparams: List[Id], body: ExternBody[Nothing])
-  /** `borrowed`: for each value parameter, whether it is marked `borrow` (see [[effekt.machine.ReferenceCounting]]) */
-  case Def(id: Id, qualifiedSignature: QualifiedSignature, tparams: List[Id], cparams: List[Id], vparams: List[ValueParam], borrowed: List[Boolean], bparams: List[BlockParam], ret: ValueType, annotatedCapture: Captures, body: ExternBody[ExternSplice])
+  case Def(id: Id, qualifiedSignature: QualifiedSignature, tparams: List[Id], cparams: List[Id], vparams: List[ExternParam], bparams: List[BlockParam], ret: ValueType, annotatedCapture: Captures, body: ExternBody[ExternSplice])
   case Include(featureFlag: FeatureFlag, contents: String)
 }
 
@@ -241,6 +240,8 @@ enum Block extends Tree {
 export Block.*
 
 case class ValueParam(id: Id, tpe: ValueType)
+/** A value parameter of an extern definition, `isBorrowed` if marked `borrow` (see [[effekt.machine.ReferenceCounting]]) */
+case class ExternParam(id: Id, tpe: ValueType, isBorrowed: Boolean)
 case class BlockParam(id: Id, tpe: BlockType, capt: Captures)
 
 
@@ -576,8 +577,8 @@ object Tree {
     }
     def rewrite(e: Extern): Extern = e match {
       case e @ (Extern.Data(_,_,_) | Extern.Include(_,_) | Extern.Interface(_,_,_)) => e
-      case Extern.Def(id, qualifiedSignature, tps, cps, vps, borrowed, bps, ret, capts, body) =>
-        Extern.Def(rewrite(id), qualifiedSignature, tps map rewrite, cps map rewrite, vps map rewrite, borrowed, bps map rewrite, rewrite(ret), rewrite(capts), rewrite(body))
+      case Extern.Def(id, qualifiedSignature, tps, cps, vps, bps, ret, capts, body) =>
+        Extern.Def(rewrite(id), qualifiedSignature, tps map rewrite, cps map rewrite, vps.map(p => p.copy(rewrite(p.id), rewrite(p.tpe))), bps map rewrite, rewrite(ret), rewrite(capts), rewrite(body))
     }
     def rewrite(d: Declaration): Declaration = d match {
       case Declaration.Data(id, tparams, constructors) =>
@@ -834,8 +835,8 @@ object Tree {
     }
 
     def rewrite(e: Extern): Extern = e match {
-      case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, borrowed, bparams, ret, annotatedCapture, body) =>
-        Extern.Def(rewrite(id), qualifiedSignature, tparams.map(rewrite), cparams.map(rewrite), vparams.map(rewrite), borrowed, bparams.map(rewrite),
+      case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, bparams, ret, annotatedCapture, body) =>
+        Extern.Def(rewrite(id), qualifiedSignature, tparams.map(rewrite), cparams.map(rewrite), vparams.map(p => p.copy(rewrite(p.id), rewrite(p.tpe))), bparams.map(rewrite),
           rewrite(ret), rewrite(annotatedCapture), rewrite(body).run())
       case Extern.Include(featureFlag, contents) => e
       case Extern.Data(id, tparams, body) => Extern.Data(rewrite(id), tparams.map(rewrite), body)
@@ -990,8 +991,8 @@ object Tree {
     }
     def rewrite(e: Extern)(using Ctx): Extern = e match {
       case e @ (Extern.Data(_,_,_) | Extern.Include(_,_) | Extern.Interface(_,_,_)) => e
-      case Extern.Def(id, qualifiedSignature, tps, cps, vps, borrowed, bps, ret, capts, body) =>
-        Extern.Def(rewrite(id), qualifiedSignature, tps map rewrite, cps map rewrite, vps map rewrite, borrowed, bps map rewrite, rewrite(ret), rewrite(capts), rewrite(body))
+      case Extern.Def(id, qualifiedSignature, tps, cps, vps, bps, ret, capts, body) =>
+        Extern.Def(rewrite(id), qualifiedSignature, tps map rewrite, cps map rewrite, vps.map(p => p.copy(rewrite(p.id), rewrite(p.tpe))), bps map rewrite, rewrite(ret), rewrite(capts), rewrite(body))
     }
     def rewrite(d: Declaration)(using Ctx): Declaration = d match {
       case Declaration.Data(id, tparams, constructors) =>
@@ -1508,13 +1509,13 @@ object checkNames extends Tree.Query[checkNames.Scope, Unit] {
     val values = m.definitions.collect { case Toplevel.Val(id, binding) => id -> Type.single(binding.tpe) }
     val blocks = m.definitions.collect { case Toplevel.Def(id, block) => id -> block.tpe }
     val externs = m.externs.collect {
-      case Extern.Def(id, _, tparams, cparams, vparams, _, bparams, ret, _, _) =>
+      case Extern.Def(id, _, tparams, cparams, vparams, bparams, ret, _, _) =>
         id -> BlockType.Function(tparams, cparams, vparams.map(_.tpe), bparams.map(_.tpe), List(ret))
     }
     given toplevel: Scope = Scope(values.toMap, (blocks ++ externs).toMap)
     m.definitions.foreach(query)
     m.externs.foreach {
-      case d: Extern.Def => query(d.body)(using toplevel.params(d.vparams, d.bparams))
+      case d: Extern.Def => query(d.body)(using toplevel.params(d.vparams.map(p => ValueParam(p.id, p.tpe)), d.bparams))
       case _ => ()
     }
   }

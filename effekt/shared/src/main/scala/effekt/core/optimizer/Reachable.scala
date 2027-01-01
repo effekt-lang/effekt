@@ -66,8 +66,8 @@ class Reachable(
 
   def process(e: Extern.Def)(using defs: Definitions): Unit =
     e match {
-      case Extern.Def(_, _, tps, cps, vps, _, bps, ret, capts, body) =>
-        vps.foreach(process)
+      case Extern.Def(_, _, tps, cps, vps, bps, ret, capts, body) =>
+        vps.foreach(p => process(p.tpe))
         bps.foreach(process)
         process(ret)
         body match {
@@ -202,7 +202,7 @@ object Reachable {
       })
     }
       ++ m.externs.collect {
-      case d @ Extern.Def(id, _, _, _, _, _, _, _, _, _) => id -> d
+      case d @ Extern.Def(id, _, _, _, _, _, _, _, _) => id -> d
     }).toMap
     val initialUsage = entrypoints.map { id => id -> Usage.Recursive }.toMap
     val analysis = new Reachable(initialUsage, Nil, Set.empty)

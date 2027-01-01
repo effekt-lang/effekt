@@ -96,7 +96,7 @@ object DeriveRepr {
 
     val id = IdDef("default" :: (namespaces(tpe.name) :+ tpe.name.name), "repr", span)
     val tparams = tpe.tparams.map { p => IdDef(Nil, p.name.name, span) }
-    val value: source.ValueParam = source.ValueParam(IdDef(Nil, "value", span), Some(typeRef(relative(tpe.name), tpe.tparams.map { p => typeRef(local(p.name.name)) })), isImplicit = false, span)
+    val value: source.ValueParam = source.ValueParam(IdDef(Nil, "value", span), Some(typeRef(relative(tpe.name), tpe.tparams.map { p => typeRef(local(p.name.name)) })), isImplicit = false, isBorrowed = false, span)
     val instances = requiring.map { p => source.BlockParam(IdDef(List(p.name.name), "repr", span), Some(instanceType(p)), isImplicit = true, span): source.BlockParam }
 
     source.FunDef(id, Many(tparams, span), Many(List(value), span), Many(instances, span), Maybe.None(span),

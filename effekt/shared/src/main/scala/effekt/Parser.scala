@@ -360,8 +360,8 @@ class Parser(tokens: Seq[Token], source: Source) {
       // Simple case: all patterns are just variable names (or ignored), no guards, no fallback
       // Desugar to: call { (x, y, _, ...) => body }
       val vparams: List[ValueParam] = patterns.unspan.map {
-        case AnyPattern(id, span) => ValueParam(id, None, isImplicit = false, span)
-        case IgnorePattern(span) => ValueParam(IdDef(s"__ignored", span.synthesized), None, isImplicit = false, span)
+        case AnyPattern(id, span) => ValueParam(id, None, isImplicit = false, isBorrowed = false, span)
+        case IgnorePattern(span) => ValueParam(IdDef(s"__ignored", span.synthesized), None, isImplicit = false, isBorrowed = false, span)
         case _ => sys.error("impossible: checked above")
       }
       BlockLiteral(Nil, vparams, Nil, body, body.span.synthesized)
@@ -374,7 +374,7 @@ class Parser(tokens: Seq[Token], source: Source) {
       val argSpans = patternList.map(_.span)
 
       val vparams: List[ValueParam] = names.zip(argSpans).map { (name, span) =>
-        ValueParam(IdDef(name, span.synthesized), None, isImplicit = false, span.synthesized)
+        ValueParam(IdDef(name, span.synthesized), None, isImplicit = false, isBorrowed = false, span.synthesized)
       }
       val scrutinees = names.zip(argSpans).map { (name, span) =>
         Var(IdRef(Nil, name, span.synthesized), span.synthesized)
@@ -1349,7 +1349,7 @@ class Parser(tokens: Seq[Token], source: Source) {
               val names = List.tabulate(argSpans.length){ n => s"__arg${n}" }
               BlockLiteral(
                 Nil,
-                names.zip(argSpans).map { (name, span) => ValueParam(IdDef(name, span.synthesized), None, isImplicit = false, span.synthesized) },
+                names.zip(argSpans).map { (name, span) => ValueParam(IdDef(name, span.synthesized), None, isImplicit = false, isBorrowed = false, span.synthesized) },
                 Nil,
                 Return(
                   Match(
@@ -1734,7 +1734,7 @@ class Parser(tokens: Seq[Token], source: Source) {
 
   def lambdaParams(): (List[Id], List[ValueParam], List[BlockParam]) =
     nonterminal:
-      if isVariable then (Nil, List(ValueParam(idDef(), None, isImplicit=false, span())), Nil)  else paramsOpt()
+      if isVariable then (Nil, List(ValueParam(idDef(), None, isImplicit=false, isBorrowed = false, span())), Nil)  else paramsOpt()
 
   def params(): (Many[Id], Many[ValueParam], Many[BlockParam]) =
     nonterminal:
@@ -1771,12 +1771,12 @@ class Parser(tokens: Seq[Token], source: Source) {
       val isImplicit = skipIf(`?`)
       // only has an effect on the parameters of extern definitions
       val isBorrowed = peek.kind == Ident("borrow") && peek(1).kind.isInstanceOf[Ident] && { next(); true }
-      ValueParam(idDef(), Some(valueTypeAnnotation()), isImplicit, span(), isBorrowed)
+      ValueParam(idDef(), Some(valueTypeAnnotation()), isImplicit, isBorrowed, span())
 
   def valueParamOpt(): ValueParam =
     nonterminal:
       val isImplicit = skipIf(`?`)
-      ValueParam(idDef(), maybeValueTypeAnnotation(), isImplicit, span())
+      ValueParam(idDef(), maybeValueTypeAnnotation(), isImplicit, isBorrowed = false, span())
 
   def maybeBlockParams(): Many[BlockParam] =
     nonterminal:
