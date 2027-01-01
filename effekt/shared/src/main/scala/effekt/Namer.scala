@@ -18,6 +18,7 @@ import scala.annotation.tailrec
 import scala.collection.mutable
 import scala.util.DynamicVariable
 import effekt.util.RequirementLevel
+import effekt.util.paths.file
 
 /**
  * The output of this phase: a mapping from source identifier to symbol
@@ -108,6 +109,13 @@ object Namer extends Phase[Parsed, NameResolved] {
     // process the prelude (but don't if we are processing the prelude already)
     val preludes = Context.config.prelude()
     val isPrelude = preludes.contains(decl.path)
+    if (isPrelude) {
+      Context.findSource(decl.path).foreach { preludeSource =>
+        if (file(preludeSource.name).canonicalPath != file(src.name).canonicalPath) {
+          Context.abort(pretty"Module name `${decl.path}` clashes with a prelude module. Rename this module.")
+        }
+      }
+    }
 
     val processedPreludes = if (!isPrelude) {
       preludes.map(importDependency)

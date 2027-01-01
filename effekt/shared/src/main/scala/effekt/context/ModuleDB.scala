@@ -25,7 +25,7 @@ trait ModuleDB { self: Context =>
   /**
    * Find the source for a given module name / path
    */
-  private[context] def findSource(path: String): Option[Source]
+  private[effekt] def findSource(path: String): Option[Source]
 
   /**
    * Tries to find a module for the given path, will run compiler on demand
