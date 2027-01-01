@@ -15,8 +15,6 @@ trait Intelligence {
   import effekt.symbols._
   import Intelligence._
 
-  type EffektTree = kiama.relation.Tree[AnyRef & Product, ModuleDecl]
-
   case class SymbolInfo(
     symbol: Symbol,
     header: String,
@@ -55,7 +53,7 @@ trait Intelligence {
    * for instance the `Cons` around `x` in `[x]`, so what is written comes before them (generated things are "behind" in the "Z" layer).
    */
   private def sortByPosition(trees: Vector[Tree]): Vector[Tree] =
-    trees.sortBy { t => (-t.span.from, t.span.to, !isWritten(t)) }
+    trees.reverse.sortBy { t => (-t.span.from, t.span.to, !isWritten(t)) }
 
   def isWritten(tree: Tree): Boolean = tree.span.origin == source.Origin.Real
 
@@ -66,7 +64,7 @@ trait Intelligence {
    * hence they would otherwise shadow it.
    */
   private def writtenTrees(decl: ModuleDecl): Vector[Tree] =
-    new EffektTree(decl.copy(defs = decl.defs.filter(isWritten))).nodes.collect { case t: Tree => t }
+    Tree.subtrees(decl.copy(defs = decl.defs.filter(isWritten)))
 
   def getTreesAt(position: Position)(using C: Context): Option[Vector[Tree]] = for {
     decl <- C.compiler.getAST(position.source)

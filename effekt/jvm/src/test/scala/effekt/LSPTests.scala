@@ -352,9 +352,9 @@ class LSPTests extends FunSuite {
 
       given effekt.context.Context = server.context
       val checked = server.context.compiler.ParserUntilTyper(server.sources(textDoc.getUri)).get
-      val trees = new server.EffektTree(checked.tree)
+      val trees = source.Tree.subtrees(checked.tree)
       // The callback call is implicitly unboxed: retain this transformation despite the earlier error.
-      assert(trees.nodes.exists { case _: effekt.source.Unbox => true; case _ => false })
+      assert(trees.exists { case _: effekt.source.Unbox => true; case _ => false })
       assert(server.context.messaging.hasErrors)
       assert(server.context.functionTypeOption(checked.mod.terms("main").head).isEmpty)
     }
@@ -458,8 +458,8 @@ class LSPTests extends FunSuite {
         given effekt.context.Context = server.context
         val checked = server.context.compiler.ParserUntilTyper(server.sources(textDoc.getUri)).get
         assert(server.context.messaging.hasErrors)
-        val trees = new server.EffektTree(checked.tree)
-        val literal = trees.nodes.collectFirst { case l: effekt.source.Literal if l.value == 1L => l }.get
+        val trees = source.Tree.subtrees(checked.tree)
+        val literal = trees.collectFirst { case l: effekt.source.Literal if l.value == 1L => l }.get
         assert(server.context.inferredTypeOption(literal).isEmpty)
       }
     }
@@ -970,31 +970,30 @@ class LSPTests extends FunSuite {
     }
   }
 
-  test("Hovering over list elements and splices shows what is written there") {
-    // which tree was found used to depend on the identity hashes of the trees, so let's try several times
-    for (_ <- 0 until 5) {
-      withClientAndServer { (client, server) =>
-        val (textDoc, positions) = raw"""def foo(x: Int) = x
-                                        |def a() = [foo(1)]
-                                        |           ↑
-                                        |def b(x: Int) = [x]
-                                        |                 ↑
-                                        |def c(n: Int) = println("$${n}")
-                                        |                           ↑
-                                        |def d() = 1 + 2
-                                        |            ↑
-                                        |interface Log { def log(): Int }
-                                        |def e(x: Int) = try { do log() } with Log { def log() = x }
-                                        |                                                         ↑
-                                        |""".textDocumentAndPositions
-        server.didOpen(new DidOpenTextDocumentParams(textDoc))
+  test("Hovering shows what is written at the cursor") {
+    withClientAndServer { (client, server) =>
+      val (textDoc, positions) = raw"""def foo(x: Int) = x
+                                      |def a() = [foo(1)]
+                                      |           ↑
+                                      |def b(x: Int) = [x]
+                                      |                 ↑
+                                      |def c(n: Int) = println("$${n}")
+                                      |                           ↑
+                                      |def d() = 1 + 2
+                                      |            ↑
+                                      |effect ask(): Int
+                                      |       ↑
+                                      |interface Log { def log(): Int }
+                                      |def e(x: Int) = try { do log() } with Log { def log() = x }
+                                      |                                                         ↑
+                                      |""".textDocumentAndPositions
+      server.didOpen(new DidOpenTextDocumentParams(textDoc))
 
-        val hovers = positions.map { position =>
-          server.hover(new HoverParams(textDoc.versionedTextDocumentIdentifier, position)).get().getContents.getRight.getValue
-        }
-        for ((hover, expected) <- hovers.zip(List("def foo", "x: Int", "n: Int", "def infixPlus", "x: Int")))
-          assert(hover.contains(expected), hover)
+      val hovers = positions.map { position =>
+        server.hover(new HoverParams(textDoc.versionedTextDocumentIdentifier, position)).get().getContents.getRight.getValue
       }
+      for ((hover, expected) <- hovers.zip(List("def foo", "x: Int", "n: Int", "def infixPlus", "def ask", "x: Int")))
+        assert(hover.contains(expected), hover)
     }
   }
 
