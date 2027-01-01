@@ -970,6 +970,34 @@ class LSPTests extends FunSuite {
     }
   }
 
+  test("Hovering over list elements and splices shows what is written there") {
+    // which tree was found used to depend on the identity hashes of the trees, so let's try several times
+    for (_ <- 0 until 5) {
+      withClientAndServer { (client, server) =>
+        val (textDoc, positions) = raw"""def foo(x: Int) = x
+                                        |def a() = [foo(1)]
+                                        |           ↑
+                                        |def b(x: Int) = [x]
+                                        |                 ↑
+                                        |def c(n: Int) = println("$${n}")
+                                        |                           ↑
+                                        |def d() = 1 + 2
+                                        |            ↑
+                                        |interface Log { def log(): Int }
+                                        |def e(x: Int) = try { do log() } with Log { def log() = x }
+                                        |                                                         ↑
+                                        |""".textDocumentAndPositions
+        server.didOpen(new DidOpenTextDocumentParams(textDoc))
+
+        val hovers = positions.map { position =>
+          server.hover(new HoverParams(textDoc.versionedTextDocumentIdentifier, position)).get().getContents.getRight.getValue
+        }
+        for ((hover, expected) <- hovers.zip(List("def foo", "x: Int", "n: Int", "def infixPlus", "x: Int")))
+          assert(hover.contains(expected), hover)
+      }
+    }
+  }
+
   test("Hovering over documented symbol shows doc comment") {
     withClientAndServer { (client, server) =>
       val (textDoc, cursor) = raw"""

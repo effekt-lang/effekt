@@ -50,20 +50,12 @@ trait Intelligence {
       .getOrElse("")
       .replace("\\n", "\n")
 
-  private def sortByPosition(trees: Vector[Tree])(using C: Context): Vector[Tree] =
-    trees.sortWith {
-      (t1, t2) =>
-        val p1s = t1.span.from
-        val p2s = t2.span.from
-
-        if (p2s == p1s) {
-          val p1e = t1.span.to
-          val p2e = t1.span.to
-          p1e < p2e
-        } else {
-          p2s < p1s
-        }
-    }
+  /**
+   * Innermost trees first. Generated trees can have the same position as the tree they are generated for,
+   * for instance the `Cons` around `x` in `[x]`, so what is written comes before them (generated things are "behind" in the "Z" layer).
+   */
+  private def sortByPosition(trees: Vector[Tree]): Vector[Tree] =
+    trees.sortBy { t => (-t.span.from, t.span.to, !isWritten(t)) }
 
   def isWritten(tree: Tree): Boolean = tree.span.origin == source.Origin.Real
 
@@ -79,7 +71,8 @@ trait Intelligence {
   def getTreesAt(position: Position)(using C: Context): Option[Vector[Tree]] = for {
     decl <- C.compiler.getAST(position.source)
     allTrees = writtenTrees(decl)
-    trees = Spans.findNodesContaining(allTrees, position)
+    // what is generated and empty (e.g. an implicit `resume`) merely touches the cursor
+    trees = Spans.findNodesContaining(allTrees, position).filter { t => isWritten(t) || t.span.from < t.span.to }
     nodes = sortByPosition(trees)
   } yield nodes
 
