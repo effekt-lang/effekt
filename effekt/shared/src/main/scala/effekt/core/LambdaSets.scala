@@ -268,10 +268,10 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
           .getOrElse(Context.abort(pretty"Invalid lambda-set projection '${show(owner)}.${position}'"))
     }
 
-    /** Ground entries together. One complete vector is chosen for each owner,
-      * so two projections of the same owner remain correlated.
+    /** The instances of entries under the current solution: entries grounded together, one complete vector chosen
+      * for each owner, so two projections of the same owner remain correlated.
       */
-    def ground(
+    def instances(
       entries: Vector[Entry],
       initial: Substitution = Map.empty
     ): List[(Vector[BlockCase], Substitution)] = {
@@ -287,42 +287,46 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
       }
     }
 
-    def add(owner: Callable, variant: Vector[BlockCase]): Boolean = {
+    // A call is visited again only when an owner whose variants it read has grown. Invariant: a call that is not
+    // pending has been visited since the last growth of every owner it read, so once nothing is pending, every
+    // call is satisfied.
+    val pending = mutable.LinkedHashSet.from(constraints.calls)
+    val readers = mutable.Map.empty[Callable, Set[Call]].withDefaultValue(Set.empty)
+
+    def add(owner: Callable, variant: Vector[BlockCase]): Unit = {
       val info = constraints.callables.getOrElse(owner,
         Context.abort(pretty"No lambda-set information for '${show(owner)}'"))
       if variant.size != info.arity then
         Context.abort(pretty"Wrong lambda-vector arity for '${show(owner)}': expected ${info.arity}, found ${variant.size}")
 
       val previous = solution(owner)
-      if previous.contains(variant) then false
-      else {
+      if (!previous.contains(variant)) {
         solution(owner) = previous + variant
-        true
+        pending ++= readers(owner)
       }
     }
 
-    def enter(
-      owner: Callable,
-      arguments: Vector[BlockCase],
-      substitution: Substitution
-    ): Boolean = {
-      val info = constraints.callables(owner)
-      ground(info.captures, substitution).foldLeft(false) {
-        case (changed, (captures, _)) => add(owner, captures ++ arguments) || changed
+    def visit(call: Call): Unit = {
+      // a visit grounds only through this `ground`: it makes `call` a reader of the owners before reading them,
+      // so that one of them growing, even during this visit, makes `call` pending again
+      def ground(entries: Vector[Entry], initial: Substitution = Map.empty): List[(Vector[BlockCase], Substitution)] = {
+        dependencies(entries).foreach { owner => readers(owner) += call }
+        instances(entries, initial)
       }
-    }
 
-    var changed = true
-    while changed do {
-      changed = false
-      constraints.calls.foreach {
+      def enter(owner: Callable, arguments: Vector[BlockCase], substitution: Substitution): Unit = {
+        val info = constraints.callables(owner)
+        ground(info.captures, substitution).foreach { case (captures, _) => add(owner, captures ++ arguments) }
+      }
+
+      call match {
         case Call.Apply(callee, arguments) =>
           ground(callee +: arguments).foreach { case (resolved, substitution) =>
             resolved.head match {
               case BlockCase.Function(id) =>
                 val owner = Callable.Function(id)
                 if constraints.callables.contains(owner) then
-                  changed = enter(owner, resolved.tail, substitution) || changed
+                  enter(owner, resolved.tail, substitution)
               case BlockCase.Implementation(_) | BlockCase.Open => ()
             }
           }
@@ -332,12 +336,18 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
             resolved.head match {
               case BlockCase.Implementation(id) =>
                 constraints.operations.get(id -> method).foreach { owner =>
-                  changed = enter(owner, resolved.tail, substitution) || changed
+                  enter(owner, resolved.tail, substitution)
                 }
               case BlockCase.Function(_) | BlockCase.Open => ()
             }
           }
       }
+    }
+
+    while (pending.nonEmpty) {
+      val call = pending.head
+      pending -= call
+      visit(call)
     }
 
     val genericCases = mutable.Set.empty[BlockCase]
@@ -348,7 +358,7 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
     }
 
     constraints.escapes.foreach { entry =>
-      ground(Vector(entry)).foreach { case (resolved, _) => retainGeneric(resolved.head) }
+      instances(Vector(entry)).foreach { case (resolved, _) => retainGeneric(resolved.head) }
     }
 
     // Arguments to an unknown callee or receiver cross a representation
@@ -358,7 +368,7 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
         case Call.Apply(callee, arguments) => (callee, arguments)
         case Call.Invoke(receiver, _, arguments) => (receiver, arguments)
       }
-      ground(callee +: arguments).foreach { case (resolved, _) =>
+      instances(callee +: arguments).foreach { case (resolved, _) =>
         if resolved.head == BlockCase.Open then resolved.tail.foreach(retainGeneric)
       }
     }
