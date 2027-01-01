@@ -560,13 +560,13 @@ void c_tcp_write(Int handle, struct Pos buffer, Int offset, Int size, Stack stac
 void c_tcp_close_cb(uv_handle_t* handle) {
     Stack stack = (Stack)handle->data;
     free(handle);
-    resume_Pos(stack, Unit);
+    resume_Unit(stack);
 }
 
 void c_tcp_close(Int handle, Stack stack) {
     intptr_t value;
     if (!io_handle_close(handle, &value)) {
-        resume_Pos(stack, Unit);
+        resume_Unit(stack);
         return;
     }
     uv_handle_t* uv_handle = (uv_handle_t*)value;
@@ -694,7 +694,7 @@ void c_tcp_listen(Int listener, struct Neg handler, Stack stack) {
 void c_tcp_shutdown(Int handle, Stack stack) {
     intptr_t value;
     if (!io_handle_close(handle, &value)) {
-        resume_Pos(stack, Unit);
+        resume_Unit(stack);
         return;
     }
     uv_handle_t* uv_handle = (uv_handle_t*)value;
@@ -814,7 +814,7 @@ void c_resume_unit_timer(uv_timer_t* handle) {
     uv_timer_stop(handle);
     uv_close((uv_handle_t*)handle, (uv_close_cb)free);
 
-    resume_Pos(stack, Unit);
+    resume_Unit(stack);
 }
 
 void c_timer_start(Int millis, Stack stack) {

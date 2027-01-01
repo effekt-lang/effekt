@@ -44,7 +44,7 @@ extern def print(value: String): Unit =
   chez "(print_impl ${value})"
   llvm """
     call void @c_io_print(%Pos ${value})
-    ret %Pos zeroinitializer ; Unit
+    ret %Unit zeroinitializer
   """
 
 extern def println(value: String): Unit =
@@ -52,7 +52,7 @@ extern def println(value: String): Unit =
   chez "(println_impl ${value})"
   llvm """
     call void @c_io_println(%Pos ${value})
-    ret %Pos zeroinitializer ; Unit
+    ret %Unit zeroinitializer
   """
 
 /// Prints any value according to a matching `show` at the call site
@@ -949,7 +949,7 @@ namespace C {
 
   extern def free(value: String): Unit = llvm """
     call void @free(ptr ${value})
-    ret %Pos zeroinitializer
+    ret %Unit zeroinitializer
   """
 
   extern def isNull(ptr: C::Ptr): effekt::Bool = llvm """

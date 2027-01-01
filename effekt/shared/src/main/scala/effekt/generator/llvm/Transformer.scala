@@ -52,15 +52,21 @@ object Transformer {
           case machine.Variable(name, tpe) => sys.error(s"Only C types reach a C function, but got ${tpe}")
         }
 
-        emit(Function(External(), Ccc(), transformedReturnType, cFunctionName, declaredParameters, Nil))
+        // C has no unit value, so a `Unit` result is C's `void`
+        val declaredReturnType = returnType match {
+          case machine.Type.Unit() => VoidType()
+          case _ => transformedReturnType
+        }
+
+        emit(Function(External(), Ccc(), declaredReturnType, cFunctionName, declaredParameters, Nil))
         defineCWrapperFunction(functionName, transformedParameters, transformedReturnType) {
           emit(Comment(s"C wrapper function for '${cFunctionName}'"))
           // TODO: Check calling convention here
-          emit(Call("ccall", Ccc(), transformedReturnType, ConstantGlobal(cFunctionName), transformedParameters.map { case Parameter(typ, name, _) => LocalReference(typ, name) }))
+          emit(Call("ccall", Ccc(), declaredReturnType, ConstantGlobal(cFunctionName), transformedParameters.map { case Parameter(typ, name, _) => LocalReference(typ, name) }))
 
-          transformedReturnType match {
-            case VoidType() => RetVoid()
-            case _          => Ret(LocalReference(transformedReturnType, "ccall"))
+          returnType match {
+            case machine.Type.Unit() => Ret(ConstantAggregateZero(unitType))
+            case _ => Ret(LocalReference(transformedReturnType, "ccall"))
           }
         }
       case machine.Extern(functionName, parameters, returnType, async, body) =>
@@ -410,6 +416,11 @@ object Transformer {
         emit(Add(name, ConstantByte(n), ConstantByte(0)));
         transform(rest)
 
+      case machine.LiteralUnit(machine.Variable(name, _), rest) =>
+        emit(Comment(s"literalUnit $name"))
+        emit(ExtractValue(name, ConstantAggregateZero(StructureType(List(unitType), packed = false)), 0))
+        transform(rest)
+
       case machine.LiteralBool(machine.Variable(name, _), b, rest) =>
         emit(Comment(s"literalBool $name, b=$b"))
         emit(Add(name, ConstantBool(b), ConstantBool(false)));
@@ -475,10 +486,6 @@ object Transformer {
             shareValues(List(value), freeVariables(rest))
             emit(Call(name.name, Ccc(), transform(name.tpe), ConstantGlobal("coerceObjPos"), List(transform(value))))
             eraseValues(List(name), freeVariables(rest))
-          case (machine.Type.CTpe(machine.CType.Void), machine.Type.Positive()) =>
-            ()
-          case (machine.Type.Positive(), machine.Type.CTpe(machine.CType.Void)) =>
-            ()
           case (from, into) =>
             val coerce = (from, into) match {
               case (machine.Type.Int(), machine.Type.Positive()) => "coerceIntPos"
@@ -487,6 +494,8 @@ object Transformer {
               case (machine.Type.Positive(), machine.Type.Byte()) => "coercePosByte"
               case (machine.Type.Bool(), machine.Type.Positive()) => "coerceBoolPos"
               case (machine.Type.Positive(), machine.Type.Bool()) => "coercePosBool"
+              case (machine.Type.Unit(), machine.Type.Positive()) => "coerceUnitPos"
+              case (machine.Type.Positive(), machine.Type.Unit()) => "coercePosUnit"
               case (machine.Type.Double(), machine.Type.Positive()) => "coerceDoublePos"
               case (machine.Type.Positive(), machine.Type.Double()) => "coercePosDouble"
               case (machine.Type.CTpe(tpe), machine.Type.Positive()) => coerceCTpePos(tpe)
@@ -553,6 +562,7 @@ object Transformer {
   // the size of `%FrameHeader` in rts.ll, being the return address only (sharer and eraser are computed through this)
   val frameHeaderSize = 8
   val environmentType = NamedType("Environment");
+  val unitType = NamedType("Unit");
   val objectType = NamedType("Object");
   val headerType = NamedType("Header");
   val CObjectType = NamedType("CObject");
@@ -585,6 +595,7 @@ object Transformer {
       case machine.Type.Int()          => IntegerType64()
       case machine.Type.Byte()         => IntegerType8()
       case machine.Type.Bool()         => IntegerType1()
+      case machine.Type.Unit()         => unitType
       case machine.Type.Double()       => DoubleType()
       case machine.Type.Reference(tpe) => referenceType
       case machine.Type.CTpe(ctpe)     => transform(ctpe)
@@ -605,6 +616,7 @@ object Transformer {
       case machine.Type.Int() => 8
       case machine.Type.Byte() => 8 // rounded up to full word
       case machine.Type.Bool() => 8 // rounded up to full word
+      case machine.Type.Unit() => 0
       case machine.Type.Double() => 8
       case machine.Type.Reference(_) => 16
       case CT@machine.Type.CTpe(_) => typeSize(CT)

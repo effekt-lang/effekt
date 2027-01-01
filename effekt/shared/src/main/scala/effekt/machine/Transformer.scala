@@ -561,9 +561,7 @@ object Transformer {
       ErrorReporter.panic(s"Must not be called on an expression that is a variable $expr.")
 
     case core.Literal((), core.Type.TUnit) =>
-      shift { k =>
-        Construct(variable, builtins.Unit, List(), k(variable))
-      }
+      shift { k => LiteralUnit(variable, k(variable)) }
 
     case core.Literal(value: Boolean, core.Type.TBoolean) =>
       shift { k => LiteralBool(variable, value, k(variable)) }
@@ -639,8 +637,13 @@ object Transformer {
     case core.Type.TChar => Type.Int()
     case core.Type.TByte => Type.Byte()
     case core.Type.TBoolean => Type.Bool()
+    case core.Type.TUnit => Type.Unit()
     case core.Type.TDouble => Type.Double()
-    case core.ValueType.Data(name, _) => parseExternCTpe(name).getOrElse(Positive())
+    case core.ValueType.Data(name, _) => parseExternCTpe(name) match {
+      // C's `void` has no values, so a `C::Void` is represented as `Unit` is (C functions return `void`)
+      case Some(Type.CTpe(CType.Void)) => Type.Unit()
+      case tpe => tpe.getOrElse(Positive())
+    }
     case core.ValueType.Boxed(_, _) => Negative()
     case core.ValueType.Var(name) => ErrorReporter.panic(s"Unexpected type variable ${name} after monomorphization")
   }

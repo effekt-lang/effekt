@@ -1,0 +1,11 @@
+// A `C::Void` result is a value like any other: it is returned, passed on and put in a list
+extern def srand(seed: C::UInt32): C::Void = c "srand"
+
+def seed(n: Int): C::Void = srand(C::UInt32(n))
+
+def main() = {
+  seed(42)
+  println("seeded")
+  val seeded = [seed(1), seed(2)]
+  println(seeded.size)
+}

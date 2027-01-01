@@ -21,7 +21,7 @@ extern def relevant(value: Int) at io: Unit =
   chez "(begin (set-box! $relevant-sink ${value}) (void))"
   llvm """
     store volatile %Int ${value}, ptr @relevant_sink
-    ret %Pos zeroinitializer
+    ret %Unit zeroinitializer
   """
 
 def benchmark(testSize: Int) { run: Int => Int }: Unit = commandLineArgs() match {

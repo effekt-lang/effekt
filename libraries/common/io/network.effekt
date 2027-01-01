@@ -303,7 +303,7 @@ namespace internal {
     jsNode "(io$close(${resolution}), $effekt.unit)"
     llvm """
       call void @c_tcp_resolution_release(%Int ${resolution})
-      ret %Pos zeroinitializer
+      ret %Unit zeroinitializer
     """
 
   extern def connect(address: Address, port: Int) at async: Int =

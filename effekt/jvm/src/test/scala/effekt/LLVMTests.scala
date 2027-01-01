@@ -66,6 +66,9 @@ class LLVMTests extends EffektTests {
     examplesDir / "pos" / "issue842.effekt",
     examplesDir / "pos" / "issue861.effekt",
 
+    // C::Void passed to a continuation, see #1681
+    examplesDir / "llvm" / "c_void_value.effekt",
+
     examplesDir / "pos" / "capture" / "regions.effekt",
     examplesDir / "pos" / "capture" / "selfregion.effekt",
     examplesDir / "benchmarks" / "other" / "generator.effekt",
