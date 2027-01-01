@@ -1218,7 +1218,7 @@ class Parser(tokens: Seq[Token], source: Source) {
        val afterOp = op.span(source).emptyAfter
        if isThunkedOp(op.kind) then
          Call(
-           IdTarget(IdRef(Nil, opName(op.kind), op.span(source).synthesized)),
+           IdTarget(IdRef(Nil, opName(op.kind), op.span(source))),
            Nil, Many.empty(afterOp),
            Many(List(
              BlockLiteral(Nil, Nil, Nil, Return(lhs, lhs.span), lhs.span.synthesized),
@@ -1228,7 +1228,7 @@ class Parser(tokens: Seq[Token], source: Source) {
          )
        else
          Call(
-           IdTarget(IdRef(Nil, opName(op.kind), op.span(source).synthesized)),
+           IdTarget(IdRef(Nil, opName(op.kind), op.span(source))),
            Nil, Many(List(ValueArg.Unnamed(lhs), ValueArg.Unnamed(rhs)), callSpan), Many.empty(afterOp),
            callSpan
          )
@@ -1395,7 +1395,7 @@ class Parser(tokens: Seq[Token], source: Source) {
               val operand = expr()
               val callSpan = Span(source, lhs.span.from, operand.span.to, Synthesized)
               val rhs = Call(
-                IdTarget(IdRef(Nil, opName(op.kind), op.span(source).synthesized)),
+                IdTarget(IdRef(Nil, opName(op.kind), op.span(source))),
                 Nil, Many(List(ValueArg.Unnamed(lhs), ValueArg.Unnamed(operand)), callSpan), Many.empty(op.span(source).emptyAfter),
                 callSpan
               )
