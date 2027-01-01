@@ -253,34 +253,45 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
 
     def variants(owner: Callable): Set[Vector[BlockCase]] = solution(owner)
 
-    type Substitution = Map[Callable, Vector[BlockCase]]
+    // A substitution fixes only the projections read by an instance, so variants that agree on them give one instance
+    type Substitution = Map[Projection, BlockCase]
 
     def dependencies(entries: Iterable[Entry]): List[Callable] =
       entries.collect { case Entry.Project(Projection(owner, _)) => owner }.toList.distinct
 
+    def project(variant: Vector[BlockCase], projection: Projection): BlockCase =
+      variant.lift(projection.position).getOrElse {
+        Context.abort(pretty"Invalid lambda-set projection '${show(projection.owner)}.${projection.position}'")
+      }
+
     def substitute(entry: Entry, substitution: Substitution): BlockCase = entry match {
       case Entry.Known(block) => block
       case Entry.Open => BlockCase.Open
-      case Entry.Project(Projection(owner, position)) =>
-        substitution.getOrElse(owner,
-          Context.abort(pretty"Missing lambda-set substitution for '${show(owner)}'"))
-          .lift(position)
-          .getOrElse(Context.abort(pretty"Invalid lambda-set projection '${show(owner)}.${position}'"))
+      case Entry.Project(projection) =>
+        substitution.getOrElse(projection) {
+          Context.abort(pretty"Missing lambda-set substitution for '${show(projection.owner)}'")
+        }
     }
 
-    /** The instances of entries under the current solution: entries grounded together, one complete vector chosen
-      * for each owner, so two projections of the same owner remain correlated.
+    /** The instances of entries under the current solution: entries grounded together, the projections of one owner
+      * read from one variant, so they remain correlated, also with those `initial` already fixed.
       */
     def instances(
       entries: Vector[Entry],
       initial: Substitution = Map.empty
     ): List[(Vector[BlockCase], Substitution)] = {
-      val substitutions = dependencies(entries).filterNot(initial.contains).foldLeft(List(initial)) {
+      val substitutions = dependencies(entries).foldLeft(List(initial)) {
         case (current, owner) =>
+          val read = entries.collect { case Entry.Project(projection) if projection.owner == owner => projection }.distinct
+          val fixed = initial.filter { case (projection, _) => projection.owner == owner }
+          val choices = variants(owner).toList
+            .filter { variant => fixed.forall { case (projection, block) => project(variant, projection) == block } }
+            .map { variant => read.map { projection => projection -> project(variant, projection) }.toMap }
+            .distinct
           for {
             substitution <- current
-            variant <- variants(owner).toList
-          } yield substitution + (owner -> variant)
+            choice <- choices
+          } yield substitution ++ choice
       }
       substitutions.map { substitution =>
         entries.map(substitute(_, substitution)) -> substitution
