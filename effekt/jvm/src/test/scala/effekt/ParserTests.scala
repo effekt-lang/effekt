@@ -971,6 +971,16 @@ class ParserTests extends munit.FunSuite {
     )
   }
 
+  test("The name of an operator has the span of the operator") {
+    for (op <- List("+", "--", "..."))
+      parseExpr(s"a ${op} b") match {
+        case Term.Call(IdTarget(id), _, _, _, _) =>
+          assertEquals((id.span.from, id.span.to), (2, 2 + op.length))
+        case other =>
+          fail(s"Expected a call, got $other")
+      }
+  }
+
   test("Names of list literals are synthesized") {
     parseExpr("[1]") match {
       case Term.Call(IdTarget(cons), _, Many(List(_, ValueArg(_, Term.Call(IdTarget(nil), _, _, _, _), _)), _), _, _) =>
