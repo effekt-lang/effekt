@@ -67,7 +67,6 @@ object Transformer {
         case core.ValueParam(id, tpe) => Variable(transform(id), transformExtern(tpe))
       }
       val transformedRet = transformExtern(ret)
-      val transformedBorrows = transformedParams.filter { p => borrows.exists(id => transform(id) == p.name) }
       val isExternAsync = capture.contains(symbols.builtins.AsyncCapability.capture)
       body match {
         // the generated C wrapper is a function that returns in C, but async externs receive the stack as an arg and return to the stack pointer in it
@@ -96,7 +95,7 @@ object Transformer {
         case _ => ()
       }
       noteDefinition(name, transformedParams, Nil, isExternAsync)
-      Extern(transform(name), transformedParams, transformedRet, transformedBorrows, isExternAsync, transform(body))
+      Extern(transform(name), transformedParams, transformedRet, borrows map transform, isExternAsync, transform(body))
 
     case core.Extern.Include(ff, contents) =>
       Include(ff, contents)

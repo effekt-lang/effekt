@@ -58,7 +58,7 @@ object ReferenceCounting {
       val externs = declarations.collect { case extern: Extern => extern.name -> extern }.toMap
       // the other counted parameters are borrowed; parameters become owned until no use demands more
       val owned = mutable.Set.from(entry.environment.indices.map { i => (entry.name, i) })
-      for { extern <- externs.values; (p, i) <- extern.parameters.zipWithIndex if !extern.borrows.contains(p) } owned += ((extern.name, i))
+      for { extern <- externs.values; (p, i) <- extern.parameters.zipWithIndex if !extern.borrows.contains(p.name) } owned += ((extern.name, i))
       var result: List[Definition] = Nil
       var before = -1
       while (owned.size != before) {

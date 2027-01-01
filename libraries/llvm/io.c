@@ -72,11 +72,6 @@ double c_io_random(void) {
 // TODO
 // - pooling of request objects (benchmark first!)
 
-// `c_fs_cb`'s data: the stack to resume in.
-typedef struct {
-    Stack stack;
-} io_closure_t;
-
 void c_resume_int_fs(uv_fs_t* request) {
     int64_t result = (int64_t)request->result;
     Stack stack = (Stack)request->data;
@@ -190,17 +185,6 @@ void c_fs_open_appending(String path, Stack stack) {
     c_fs_open(path, UV_FS_O_WRONLY | UV_FS_O_CREAT | UV_FS_O_APPEND, stack);
 }
 
-void c_fs_cb(uv_fs_t* request) {
-    io_closure_t* closure = (io_closure_t*)request->data;
-    Stack stack = closure->stack;
-    int64_t result = (int64_t)request->result;
-
-    uv_fs_req_cleanup(request);
-    free(request);
-    free(closure);
-    resume_Int(stack, result);
-}
-
 void c_fs_read(Int file, struct Pos buffer, Int offset, Int size, Int position, Stack stack) {
     io_slot_t* open = io_handle_slot(file);
     if (open == NULL) {
@@ -211,18 +195,14 @@ void c_fs_read(Int file, struct Pos buffer, Int offset, Int size, Int position, 
 
     uv_buf_t buf = uv_buf_init((char*)(c_bytearray_data(buffer) + offset), size);
 
-    io_closure_t* read_closure = malloc(sizeof(io_closure_t));
-    read_closure->stack = stack;
-
     uv_fs_t* request = malloc(sizeof(uv_fs_t));
-    request->data = read_closure;
+    request->data = stack;
 
-    int result = uv_fs_read(uv_default_loop(), request, open->value, &buf, 1, position, c_fs_cb);
+    int result = uv_fs_read(uv_default_loop(), request, open->value, &buf, 1, position, c_resume_int_fs);
 
     if (result < 0) {
         uv_fs_req_cleanup(request);
         free(request);
-        free(read_closure);
         resume_Int(stack, result);
     }
 }
@@ -238,18 +218,14 @@ void c_fs_write(Int file, struct Pos buffer, Int offset, Int size, Int position,
 
     uv_buf_t buf = uv_buf_init((char*)(c_bytearray_data(buffer) + offset), size);
 
-    io_closure_t* write_closure = malloc(sizeof(io_closure_t));
-    write_closure->stack = stack;
-
     uv_fs_t* request = malloc(sizeof(uv_fs_t));
-    request->data = write_closure;
+    request->data = stack;
 
-    int result = uv_fs_write(uv_default_loop(), request, open->value, &buf, 1, position, c_fs_cb);
+    int result = uv_fs_write(uv_default_loop(), request, open->value, &buf, 1, position, c_resume_int_fs);
 
     if (result < 0) {
         uv_fs_req_cleanup(request);
         free(request);
-        free(write_closure);
         resume_Int(stack, result);
     }
 }
