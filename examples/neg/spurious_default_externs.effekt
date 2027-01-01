@@ -1,11 +1,17 @@
-extern include "spurious_default_externs.effekt" // WARN without feature flag
-extern include default "spurious_default_externs.effekt" // WARN without feature flag
+extern include "spurious_default_externs.effekt"
+extern include default "spurious_default_externs.effekt" // no warning, `default` is an opt-in
 
-extern """ weird """ // WARN without feature flag
-extern default """ more weird """ // WARN without feature flag
+extern """ weird """
+extern default """ more weird """ // no warning
 
-extern def foo(): Unit = default " wont work " // WARN without feature flag
+extern def foo(): Unit = default " wont work " // no warning
 
-extern def bar(): Unit = " wont work either " // WARN without feature flag
+extern def bar(): Unit = " wont work either "
+extern def baz(): Unit =
+  " wont work either "
+extern def tight(): Unit =" wont work either "
+
+extern type T = "no flag"
+extern type U = default "no warning"
 
 def main() = { () }
