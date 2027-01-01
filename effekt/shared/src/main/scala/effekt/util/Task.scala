@@ -1,8 +1,9 @@
 package effekt.util
 
+import effekt.Typechecked
 import effekt.context.Context
 import effekt.util.messages.EffektMessages
-import kiama.util.Source
+import kiama.util.{Source, StringSource}
 
 import scala.collection.mutable
 
@@ -108,6 +109,14 @@ object Task { build =>
     }
   }
 
+  /** For each of these, we only keep the last result of a task: a file, or a document whatever its text */
+  def subject(key: Any): Any = key match {
+    case Typechecked(source, _, _) => subject(source)
+    case MarkdownSource(source: StringSource) => source.name
+    case source: StringSource => source.name
+    case key => key
+  }
+
   type Cache = mutable.HashMap[Target[Any, Any], Trace[Any]]
   def emptyCache = mutable.HashMap.empty[Target[Any, Any], Trace[Any]]
 
@@ -117,6 +126,9 @@ object Task { build =>
     coerce(C.cache.get(coerce(target)))
   def update[K, V](target: Target[K, V], trace: Trace[V])(using C: Context): Unit =
     C.cache.update(coerce(target), coerce(trace))
+
+  def remove(target: Target[?, ?])(using C: Context): Unit =
+    C.cache.remove(coerce(target))
 
   // only a running task records the targets it needs, so outside of one nothing accumulates
   def appendToTrace(t: List[Info])(using C: Context) =
@@ -131,7 +143,7 @@ object Task { build =>
     // capture the messages, so they can be replayed later
     val (depends, (msgs, res)) = C.withTrace {
       C.withMessages {
-        target.task.run(target.key)
+        C.withWrites(target) { target.task.run(target.key) }
       }
     }
     C.messaging.append(msgs)
