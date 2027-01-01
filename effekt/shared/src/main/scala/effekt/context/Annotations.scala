@@ -243,16 +243,6 @@ object Annotations {
   )
 
   /**
-   * Approximate list of all references pointing to a symbol
-   *
-   * Filled by namer and used for reverse lookup in LSP server
-   */
-  val References = SymbolAnnotation[symbols.Symbol, List[source.Reference]](
-    "References",
-    "the references referring to symbol"
-  )
-
-  /**
    * The symbol for an identifier as resolved by namer
    *
    * Id can be the definition-site (IdDef) or use-site (IdRef) of the
@@ -485,13 +475,8 @@ trait TreeAnnotations { self: Context =>
    *
    * This one can fail.
    */
-  def symbolOf(tree: source.Reference): Symbol = {
-    val sym = symbolOf(tree.id)
-
-    val refs = annotationOption(Annotations.References, sym).getOrElse(Nil)
-    annotate(Annotations.References, sym, tree :: refs)
-    sym
-  }
+  def symbolOf(tree: source.Reference): Symbol =
+    symbolOf(tree.id)
 
   /**
    * Searching the symbol for a definition
@@ -631,17 +616,6 @@ trait SymbolAnnotations { self: Context =>
    */
   def definitionTreeOption(s: symbols.Symbol): Option[source.IdDef] =
     annotationOption(Annotations.DefinitionTree, s)
-
-  /**
-   * List all references for a symbol
-   *
-   * Used by the LSP server for reverse lookup
-   */
-  def distinctReferencesTo(sym: symbols.Symbol): List[source.Reference] =
-    annotationOption(Annotations.References, sym)
-      .getOrElse(Nil)
-      .asInstanceOf[List[source.Reference]]
-      .distinctBy { r => Annotations.Key(r) }
 
   def captureOf(sym: symbols.BlockSymbol): symbols.Captures =
     annotationOption(Annotations.Captures, sym)

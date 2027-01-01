@@ -1412,19 +1412,19 @@ class LSPTests extends FunSuite {
   //
   //
 
-  // FIXME: the server doesn't actually return the reference to `foo` in `bar` in this example
-  // It only returns the declaration site.
-  test("references with setIncludeDeclaration returns declaration site") {
+  test("references with setIncludeDeclaration include the declaration") {
     withClientAndServer { (client, server) =>
       val (textDoc, positions) =
         raw"""
              |def foo() = <>
              |    ↑  ↑
              |def bar() = foo()
+             |            ↑  ↑
            """.textDocumentAndPositions
 
       val expectedReferences: List[Range] = List(
         new Range(positions(0), positions(1)),
+        new Range(positions(2), positions(3)),
       )
 
       val didOpenParams = new DidOpenTextDocumentParams()
@@ -1440,6 +1440,159 @@ class LSPTests extends FunSuite {
 
       val references = server.references(params).get()
       assertEquals(references.asScala.map(_.getRange).toList, expectedReferences)
+    }
+  }
+
+  // the line and the text of every range
+  def showRanges(textDoc: TextDocumentItem, ranges: Seq[Range]): List[String] = {
+    val lines = textDoc.getText.split("\n")
+    ranges.toList.map { r =>
+      s"${r.getStart.getLine}: ${lines(r.getStart.getLine).substring(r.getStart.getCharacter, r.getEnd.getCharacter)}"
+    }
+  }
+
+  def referencesOf(content: String): List[String] = {
+    var result: List[String] = Nil
+    withClientAndServer { (client, server) =>
+      val (textDoc, position) = content.textDocumentAndPosition
+      server.didOpen(new DidOpenTextDocumentParams(textDoc))
+      val params = new ReferenceParams(textDoc.versionedTextDocumentIdentifier, position, new ReferenceContext(false))
+      result = showRanges(textDoc, server.references(params).get().asScala.map(_.getRange).toSeq)
+    }
+    result
+  }
+
+  test("references cover all kinds of calls") {
+    assertEquals(referencesOf(
+      raw"""def foo(x: Int) = x
+           |    ↑
+           |def hof { f: Int => Int }: Int = f(1)
+           |def a() = foo(1) + 2.foo + 3.foo()
+           |def b() = hof { foo } + hof { x => foo(x) }
+           |def main() = println(foo(4).show)
+           |"""), List("2: foo", "2: foo", "2: foo", "3: foo", "3: foo", "4: foo"))
+  }
+
+  test("references cover operators") {
+    assertEquals(referencesOf(
+      raw"""def infixMinusMinus(a: Int, b: Int) = a
+           |    ↑
+           |def main() = println(((1 -- 2) + infixMinusMinus(3, 4)).show)
+           |"""), List("1: --", "1: infixMinusMinus"))
+  }
+
+  test("references to a name that starts like an operator are listed once") {
+    assertEquals(referencesOf(
+      raw"""effect infixFoo(): Int
+           |       ↑
+           |def main() = try { println(do infixFoo().show) } with infixFoo { resume(1) }
+           |"""), List("1: infixFoo", "1: infixFoo"))
+  }
+
+  test("references to an overload include calls that are not resolved due to an error") {
+    assertEquals(referencesOf(
+      raw"""def foo(x: Int) = 1
+           |def foo(x: String) = 2
+           |    ↑
+           |def a() = foo("")
+           |def b() = unknown()
+           |"""), List("2: foo"))
+  }
+
+  test("references only cover the resolved overload") {
+    assertEquals(referencesOf(
+      raw"""def foo(x: Int) = 1
+           |    ↑
+           |def foo(x: String) = 2
+           |def main() = println((foo(1) + foo("")).show)
+           |"""), List("2: foo"))
+  }
+
+  test("references to an effect cover signatures, calls, and handlers") {
+    assertEquals(referencesOf(
+      raw"""effect ask(): Int
+           |       ↑
+           |def a(): Int / ask = do ask()
+           |def main() = try { println(a().show) } with ask { resume(1) }
+           |"""), List("1: ask", "1: ask", "2: ask"))
+  }
+
+  test("references to a record cover its type and constructor") {
+    assertEquals(referencesOf(
+      raw"""record R(foo: Int)
+           |       ↑
+           |def a(r: R): R = R(r.foo)
+           |"""), List("1: R", "1: R", "1: R"))
+  }
+
+  test("references to fields and mutable variables only cover their names") {
+    assertEquals(referencesOf(
+      raw"""record R(foo: Int)
+           |         ↑
+           |def a(r: R) = r.foo
+           |"""), List("1: foo"))
+    assertEquals(referencesOf(
+      raw"""def main() = { var x = 1; x = x + 1; println(x.show) }
+           |                   ↑
+           |"""), List("0: x", "0: x", "0: x"))
+  }
+
+  test("references are listed once") {
+    // `x += 1` stands for `x = x + 1`, and `with e: ask` binds `e` with type `ask`
+    assertEquals(referencesOf(
+      raw"""def main() = { var x = 1; x += 1; println(x.show) }
+           |                   ↑
+           |"""), List("0: x", "0: x"))
+    assertEquals(referencesOf(
+      raw"""effect ask(): Int
+           |       ↑
+           |def main() = try { println(e.ask().show) } with e: ask { resume(1) }
+           |"""), List("1: ask", "1: ask"))
+  }
+
+  test("references cover imported modules") {
+    withClientAndServer { (client, server) =>
+      val (textDoc, position) =
+        raw"""def main() = println(Some(1).isDefined)
+             |                             ↑
+             |""".textDocumentAndPosition
+      server.didOpen(new DidOpenTextDocumentParams(textDoc))
+      val params = new ReferenceParams(textDoc.versionedTextDocumentIdentifier, position, new ReferenceContext(false))
+      val uris = server.references(params).get().asScala.map(_.getUri)
+      assert(uris.contains(textDoc.getUri))
+      // from the prelude
+      assert(uris.exists(_.endsWith("/option.effekt")))
+    }
+  }
+
+  test("references cover all open documents") {
+    withClientAndServer { (client, server) =>
+      def document(name: String): TextDocumentItem = {
+        val textDoc = "def foo() = Some(1).isDefined".textDocument
+        textDoc.setUri(s"file://${name}")
+        server.didOpen(new DidOpenTextDocumentParams(textDoc))
+        textDoc
+      }
+      val (one, two, three) = (document("one.effekt"), document("two.effekt"), document("three.effekt"))
+      server.didClose(new DidCloseTextDocumentParams(two.versionedTextDocumentIdentifier))
+
+      val params = new ReferenceParams(one.versionedTextDocumentIdentifier, new Position(0, 22), new ReferenceContext(false))
+      val uris = server.references(params).get().asScala.map(_.getUri).toSet
+      assertEquals(List(one, two, three).map { textDoc => uris.contains(textDoc.getUri) }, List(true, false, true))
+    }
+  }
+
+  test("references can be requested from a use") {
+    withClientAndServer { (client, server) =>
+      val (textDoc, position) =
+        raw"""def foo() = 1
+             |def main() = println(foo().show)
+             |                     ↑
+             |""".textDocumentAndPosition
+      server.didOpen(new DidOpenTextDocumentParams(textDoc))
+      val params = new ReferenceParams(textDoc.versionedTextDocumentIdentifier, position, new ReferenceContext(true))
+      val ranges = server.references(params).get().asScala.map(_.getRange).toSeq
+      assertEquals(showRanges(textDoc, ranges), List("0: foo", "1: foo"))
     }
   }
 
