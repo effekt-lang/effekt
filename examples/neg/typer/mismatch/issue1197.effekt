@@ -1,0 +1,12 @@
+interface TypeTricks { def finish(): Unit }
+record TypeWrapper[T]()
+
+def typeOf[T](t: T): TypeWrapper[T] = TypeWrapper()
+
+def helloWorld() = try {
+  TypeWrapper()
+} with TypeTricks {
+  def finish() = {
+    typeOf(box resume)
+  }
+}
