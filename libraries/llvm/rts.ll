@@ -267,6 +267,14 @@ define void @"erase.i1"(i1 %value) alwaysinline {
     ret void
 }
 
+define void @"share.%Unit"(%Unit %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.%Unit"(%Unit %value) alwaysinline {
+    ret void
+}
+
 define void @"share.double"(double %value) alwaysinline {
     ret void
 }
@@ -1004,6 +1012,15 @@ define ccc void @resume_Int(%Stack %stack, %Int %argument) noinline {
     %returnAddressPointer = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 0, i32 0
     %returnAddress = load %ReturnAddress, ptr %returnAddressPointer, !alias.scope !12, !noalias !22
     tail call tailcc void %returnAddress(%Stack %stack, %StackPointer %stackPointer, %Int %argument) "no_callee_saved_registers"
+    ret void
+}
+
+define ccc void @resume_Unit(%Stack %stack) noinline {
+    %startStackPointer = call %StackPointer @restoreStackPointer(%Stack %stack)
+    %stackPointer = call %StackPointer @stackDeallocate(%Stack %stack, %StackPointer %startStackPointer, i64 8) ; |%FrameHeader|
+    %returnAddressPointer = getelementptr %FrameHeader, %StackPointer %stackPointer, i64 0, i32 0
+    %returnAddress = load %ReturnAddress, ptr %returnAddressPointer, !alias.scope !12, !noalias !22
+    tail call tailcc void %returnAddress(%Stack %stack, %StackPointer %stackPointer, %Unit zeroinitializer) "no_callee_saved_registers"
     ret void
 }
 

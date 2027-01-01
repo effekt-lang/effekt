@@ -59,11 +59,10 @@ Byte c_bytearray_get(const struct Pos arr, const Int index) {
   return element;
 }
 
-struct Pos c_bytearray_set(const struct Pos arr, const Int index, const Byte value) {
+void c_bytearray_set(const struct Pos arr, const Int index, const Byte value) {
   Byte *dataPtr = arr.obj + sizeof(struct Header);
   dataPtr[index] = value;
   erasePositive(arr);
-  return Unit;
 }
 
 // Internal Operations
@@ -73,15 +72,14 @@ uint8_t* c_bytearray_data(const struct Pos arr) {
     return data;
 }
 
-struct Pos c_bytearray_copy(const struct Pos source, const Int sourceOffset,
-                            const struct Pos target, const Int targetOffset,
-                            const Int length) {
+void c_bytearray_copy(const struct Pos source, const Int sourceOffset,
+                      const struct Pos target, const Int targetOffset,
+                      const Int length) {
   // memmove, not memcpy: the ranges may overlap, and may even be the same bytearray
   memmove(c_bytearray_data(target) + targetOffset,
           c_bytearray_data(source) + sourceOffset, length);
   erasePositive(source);
   erasePositive(target);
-  return Unit;
 }
 
 struct Pos c_bytearray_construct(const uint64_t n, const uint8_t *data) {

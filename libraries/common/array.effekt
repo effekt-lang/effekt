@@ -75,6 +75,7 @@ exit:
 @"array_erase.i16" = alias void (%Pos), ptr @freeObject
 @"array_erase.i8" = alias void (%Pos), ptr @freeObject
 @"array_erase.i1" = alias void (%Pos), ptr @freeObject
+@"array_erase.%Unit" = alias void (%Pos), ptr @freeObject
 @"array_erase.double" = alias void (%Pos), ptr @freeObject
 @"array_erase.float" = alias void (%Pos), ptr @freeObject
 @"array_erase.ptr" = alias void (%Pos), ptr @freeObject
@@ -217,7 +218,7 @@ extern def set[T](arr: Array[T], index: Int, value: T) at global: Unit =
     tail call void @"erase.${T}"(${T} %element)
     store ${T} ${value}, ptr %element_pointer, !alias.scope !16, !noalias !26
     tail call void @erasePositive(%Pos ${arr})
-    ret %Pos zeroinitializer
+    ret %Unit zeroinitializer
   """
 
 // Derived operations:

@@ -26,8 +26,6 @@ struct Neg {
     void *obj;
 };
 
-static const struct Pos Unit = (struct Pos) { .tag = 0, .obj = NULL, };
-
 typedef struct Pos String;
 
 struct StackValue;
@@ -39,6 +37,7 @@ typedef struct StackValue* Stack;
 
 extern void resume_Int(Stack, Int);
 extern void resume_Pos(Stack, struct Pos);
+extern void resume_Unit(Stack);
 
 extern void run(struct Neg);
 extern void run_Int(struct Neg, Int);

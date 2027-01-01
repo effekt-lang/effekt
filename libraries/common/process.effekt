@@ -54,14 +54,14 @@ extern def write(to: WritableStream, s: String) at io: Unit =
   jsNode """${to}.write(${s})"""
   llvm """
     call void @c_write_stream(%Pos ${to}, %Pos ${s})
-    ret %Pos zeroinitializer
+    ret %Unit zeroinitializer
   """
 
 extern def close(to: WritableStream) at io: Unit =
   jsNode """${to}.end()"""
   llvm """
     call void @c_close_stream(%Pos ${to})
-    ret %Pos zeroinitializer
+    ret %Unit zeroinitializer
   """
 
 /// How a process ended:

@@ -15,9 +15,9 @@ declare void @unmatched_tag() cold noreturn
 declare %Pos @c_bytearray_new(%Int signext)
 declare %Int @c_bytearray_size(%Pos)
 declare %Byte @c_bytearray_get(%Pos, %Int signext)
-declare %Pos @c_bytearray_set(%Pos, %Int signext, %Byte zeroext)
+declare void @c_bytearray_set(%Pos, %Int signext, %Byte zeroext)
 
-declare %Pos @c_bytearray_copy(%Pos, %Int signext, %Pos, %Int signext, %Int signext)
+declare void @c_bytearray_copy(%Pos, %Int signext, %Pos, %Int signext, %Int signext)
 declare ptr @c_bytearray_data(%Pos)
 declare %Pos @c_bytearray_construct(i64 zeroext, ptr)
 declare void @c_bytearray_erase_noop(%Pos)

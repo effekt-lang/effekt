@@ -182,7 +182,7 @@ object Transformer {
     case core.ExternBody.StringExternBody(ff, Template(strings, args)) =>
       ExternBody.StringExternBody(ff, Template(strings, args map {
         case core.ExternSplice.Value(core.ValueVar(id, tpe)) => ExternSplice.Value(Variable(transform(id), transformExtern(tpe)))
-        case core.ExternSplice.TypeArg(tpe) => ExternSplice.TypeArg(transformExtern(tpe)) // like the values it types
+        case core.ExternSplice.TypeArg(tpe) => ExternSplice.TypeArg(transform(tpe))
         case _ => ErrorReporter.abort("In the LLVM backend, only variables are allowed in templates")
       }))
     case core.ExternBody.Unsupported(missing) =>
@@ -649,7 +649,6 @@ object Transformer {
    */
   def transformExtern(tpe: core.ValueType)(using DeclarationContext, ErrorReporter): Type = tpe match {
     case core.ValueType.Var(_) => Positive()
-    case core.Type.TUnit => Positive() // extern signatures keep the boxed `Unit`
     case core.ValueType.Boxed(core.BlockType.Interface(_: symbols.ExternInterface, _), _) => Positive()
     case _ => transform(tpe)
   }
