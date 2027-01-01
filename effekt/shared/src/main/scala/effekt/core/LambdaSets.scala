@@ -268,13 +268,12 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
       case Entry.Known(block) => block
       case Entry.Open => BlockCase.Open
       case Entry.Project(projection) =>
-        substitution.getOrElse(projection) {
-          Context.abort(pretty"Missing lambda-set substitution for '${show(projection.owner)}'")
-        }
+        substitution.getOrElse(projection,
+          Context.abort(pretty"Missing lambda-set substitution for '${show(projection.owner)}'"))
     }
 
-    /** The instances of entries under the current solution: entries grounded together, the projections of one owner
-      * read from one variant, so they remain correlated, also with those `initial` already fixed.
+    /** The instances of entries under the current solution. The projections of one owner come from one of its
+      * variants, one that agrees with the projections `initial` already fixed, so they remain correlated.
       */
     def instances(
       entries: Vector[Entry],
@@ -282,10 +281,14 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
     ): List[(Vector[BlockCase], Substitution)] = {
       val substitutions = dependencies(entries).foldLeft(List(initial)) {
         case (current, owner) =>
-          val read = entries.collect { case Entry.Project(projection) if projection.owner == owner => projection }.distinct
+          // (1) the projections of this owner that the entries read, and those `initial` already fixed
+          val read = entries.collect { case Entry.Project(projection) if projection.owner == owner => projection }
+            .distinct
           val fixed = initial.filter { case (projection, _) => projection.owner == owner }
+          // (2) the variants that agree with what is fixed, each seen only at the projections read:
+          //     variants that differ elsewhere give the same instance
           val choices = variants(owner).toList
-            .filter { variant => fixed.forall { case (projection, block) => project(variant, projection) == block } }
+            .filter { variant => fixed.forall { (projection, block) => project(variant, projection) == block } }
             .map { variant => read.map { projection => projection -> project(variant, projection) }.toMap }
             .distinct
           for {
