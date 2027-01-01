@@ -1,0 +1,42 @@
+def inc(x: Int) = {
+  return x: Int
+}
+
+def dec(x: Int) = {
+  return x: Int
+}
+
+def neg(x: Int) = {
+  return x: Int
+}
+
+def main() = {
+  (loop: (Bool, Int){f: (Int) => Int}{g: (Int) => Int}{h: (Int) => Int} => Int @ {})(true, 0){
+    (inc: (Int) => Int @ {})
+  }{
+    (dec: (Int) => Int @ {})
+  }{
+    (neg: (Int) => Int @ {})
+  }
+}
+
+def loop(flag: Bool, x: Int){f: (Int) => Int}{g: (Int) => Int}{h: (Int) => Int} = {
+  if (flag: Bool) {
+    (loop: (Bool, Int){f: (Int) => Int}{g: (Int) => Int}{h: (Int) => Int} => Int @ {})(false, x: Int){
+      (g: (Int) => Int @ {g})
+    }{
+      (h: (Int) => Int @ {h})
+    }{
+      (f: (Int) => Int @ {f})
+    }
+  } else {
+    (f: (Int) => Int @ {f})(x: Int)
+  }
+}
+
+/// LAMBDA_SETS
+
+S = dec ↦ { <> },
+    inc ↦ { <> },
+    loop ↦ { <dec, neg, inc>, <inc, dec, neg>, <neg, inc, dec> },
+    neg ↦ { <> }
