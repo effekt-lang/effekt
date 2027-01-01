@@ -565,17 +565,14 @@ object Namer extends Phase[Parsed, NameResolved] {
       Context scoped { default foreach resolve }
 
     case tree @ source.TryHandle(body, handlers, _) =>
+      val capabilities = handlers.flatMap(_.capability).map { p => resolve(p) }
+
+      // a clause cannot use the capabilities, but gets a note if it does
+      Context scoped { Context.bindBlocks(capabilities) }
       handlers.foreach(resolve)
 
       Context scoped {
-
-        // bind all annotated capabilities
-        handlers.foreach { handler =>
-          handler.capability.foreach { p =>
-            Context.bindBlock(resolve(p))
-          }
-        }
-
+        Context.bindBlocks(capabilities)
         resolve(body)
       }
 
