@@ -677,13 +677,8 @@ object Namer extends Phase[Parsed, NameResolved] {
     }
   }
 
-  def resolve(h: source.Handler)(using Context): Unit = h match {
-    case source.Handler(capability, impl, _) =>
-      resolve(impl)
-      capability.foreach { param =>
-        Context.bind(resolve(param))
-      }
-  }
+  // the capability is only bound in the handled program
+  def resolve(h: source.Handler)(using Context): Unit = resolve(h.impl)
 
   def resolve(i: source.Implementation)(using Context): Unit = Context.focusing(i) {
     case source.Implementation(interface, clauses, _) =>
