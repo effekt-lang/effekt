@@ -1,0 +1,40 @@
+// `pick` and `prepend` borrow lists that `loop` keeps using. If one of them is freed too early,
+// the lists that `loop` allocates afterwards overwrite it.
+def fill(n: Int, x: Int): List[Int] =
+  if (n == 0) Nil() else Cons(x, fill(n - 1, x))
+
+def total(l: List[Int], n: Int): Int = l match {
+  case Nil() => n
+  case Cons(x, rest) => total(rest, n + x)
+}
+
+def lists(n: Int): List[List[Int]] =
+  if (n == 0) Nil() else Cons(fill(5, n), lists(n - 1))
+
+// borrows `a` and `b`, and returns a field of one of them
+def pick(a: List[List[Int]], b: List[List[Int]], n: Int): List[Int] =
+  if (n > 0) pick(b, a, n - 1)
+  else a match {
+    case Cons(l, _) => l
+    case Nil() => Nil()
+  }
+
+// owns `acc`, but only borrows `l`
+def prepend(acc: List[Int], l: List[Int], n: Int): List[Int] =
+  if (n == 0) acc
+  else l match {
+    case Cons(x, _) => prepend(Cons(x, acc), l, n - 1)
+    case Nil() => acc
+  }
+
+def loop(a: List[List[Int]], b: List[List[Int]], l: List[Int], i: Int): Unit =
+  if (i > 0) {
+    println(total(pick(a, b, i), 0))
+    println(total(fill(5, 1000), 0))
+    // the same list for both parameters
+    println(total(prepend(l, l, 3), 0))
+    println(total(fill(5, 1000), 0))
+    loop(a, b, l, i - 1)
+  }
+
+def main() = loop(lists(1), lists(2), fill(5, 2), 3)
