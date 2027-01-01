@@ -289,8 +289,16 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
                 Stmt.Return(List(Expr.ValueVar(result, transform(restpe))))))
           }
 
+          // [[ resume ]] = { {h} => resume(k) { h {g} } }
+          def etaExpandResume(k: BlockVar, blocks: List[BlockVar]): BlockLit = {
+            val List(param) = bparamtps.map { t => val id = Id("h"); core.BlockParam(id, transform(t.tpe), Set(id)) } : @unchecked
+            BlockLit(Nil, List(param.id), Nil, List(param),
+              Resume(k, App(core.BlockVar(param.id, param.tpe, param.capt), Nil, Nil, blocks)))
+          }
+
           sym match {
             case _: ValueSymbol => transformUnbox(tree)
+            case f: BlockSymbol if Context.resumptions.isDefinedAt(f) => etaExpandResume.tupled(Context.resumptions(f))
             case cns: Constructor => etaExpandConstructor(cns)
             case f: ExternFunction if callingConvention(f) == CallingConvention.Pure => etaExpandPure(f)
             case f: ExternFunction if callingConvention(f) == CallingConvention.Direct => etaExpandDirect(f)
@@ -582,9 +590,10 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
               // [[ def op(x) = ... resume123 { {f} => ... } ... ]]
               //   =
               // def op(x) {g} = shift(p) { k =>
-              //   def resume123 {h} = resume(k) { h {g} }
-              //   ... resume123 { {f} => ... } ...
+              //   ... resume(k) { def h {f} = ...; h {g} } ...
               // }
+              //
+              // If `resume123` is not called directly, it is eta-expanded to `{ {h} => resume(k) { h {g} } }`.
               //
               // Again the typing is wrong in core now. `g` will be tracked, but resume should subtract it.
               case BlockType.FunctionType(_, _, List(Tracked(_, argTpe @ BlockType.FunctionType(_, _, _, result, _))), answer, _) =>
@@ -600,7 +609,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
                 val bparams: List[core.BlockParam] = (cps zip bps) map { case (capt, tpe) =>
                   core.BlockParam(Id("g"), tpe, Set(capt))
                 }
-                val bvars = bparams.map { b => core.BlockVar(b.id, b.tpe, b.capt) }
+                val bvars: List[core.BlockVar] = bparams.map { b => core.BlockVar(b.id, b.tpe, b.capt) }
 
                 // (1) bind the continuation (k) itself
                 val resumeCapture = transform(Context.captureOf(resumeSymbol))
@@ -609,18 +618,11 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
                 val resumeParam: core.BlockParam = core.BlockParam(resumeId, resumeTpe, resumeCapture)
                 val resumeVar: core.BlockVar = core.BlockVar(resumeId, resumeTpe, resumeCapture)
 
-                // (2) eta-expand and bind continuation as a function
-                val resumeArgId = Id("h")
-                val resumeArgCapture = Id("h")
-                val resumeArgParam: core.BlockParam = core.BlockParam(resumeArgId, resumeArgTpe, Set(resumeArgCapture))
-                val resumeArgVar: core.BlockVar = core.BlockVar(resumeArgId, resumeArgTpe, Set(resumeArgCapture))
-                val resumeFun: core.BlockLit = core.BlockLit(Nil, List(resumeArgCapture), Nil, List(resumeArgParam),
-                  core.Stmt.Resume(resumeVar, core.Stmt.App(resumeArgVar, Nil, Nil, bvars)))
+                // (2) `resume` refers to the continuation
+                Context.resumeWith(resumeSymbol, resumeVar, bvars)
 
                 core.Operation(op.definition, tps, cps, vps, bparams,
-                  core.Shift(prompt, resumeParam,
-                    core.Stmt.Def(resumeSymbol, resumeFun,
-                      insertBindings { transform(body) })))
+                  core.Shift(prompt, resumeParam, insertBindings { transform(body) }))
 
               case _ => ???
             }
@@ -794,6 +796,11 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
         Context.panic("Should have been translated to a method call!")
       case f: Field =>
         Context.panic("Should have been translated to a select!")
+      case f: BlockSymbol if Context.resumptions.isDefinedAt(f) =>
+        val (k, bvars) = Context.resumptions(f)
+        val block = bargsT.head
+        val id = Id("h")
+        Resume(k, core.Def(id, block, App(core.BlockVar(id, block.tpe, block.capt), Nil, Nil, bvars)))
       case f: BlockSymbol =>
         App(BlockVar(f), targs, vargsT, bargsT)
       case f: ValueSymbol =>
@@ -915,10 +922,19 @@ trait TransformerOps extends ContextOps { Context: Context =>
   private var bindings: ListBuffer[Binding] = ListBuffer()
   private var captureSubstitution: Map[Capture, core.Captures] = Map.empty
 
+  /**
+   * The continuation of each bidirectional `resume`, and the blocks that it is resumed with.
+   */
+  private[core] var resumptions: Map[BlockSymbol, (BlockVar, List[BlockVar])] = Map.empty
+
   private[core] def initTransformerState() = {
     bindings = ListBuffer()
     captureSubstitution = Map.empty
+    resumptions = Map.empty
   }
+
+  private[core] def resumeWith(resume: BlockSymbol, k: BlockVar, blocks: List[BlockVar]): Unit =
+    resumptions = resumptions.updated(resume, (k, blocks))
 
   private[core] def substitute(capture: Capture): core.Captures =
     captureSubstitution.getOrElse(capture, Set(capture))
