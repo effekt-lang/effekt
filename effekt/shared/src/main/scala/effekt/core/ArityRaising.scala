@@ -400,7 +400,7 @@ object ArityRaising extends Phase[CoreTransformed, CoreTransformed] {
         env.refs(ref).zip(es).foldRight(stmt(body)) { case ((r, e), rest) => Stmt.Put(r, capt, e, rest) }
       }
 
-      case Stmt.Reset(b) => Stmt.Reset(blockLit(b))
+      case Stmt.Reset(b, abortive) => Stmt.Reset(blockLit(b), abortive)
       case Stmt.Shift(prompt, k, body) => Stmt.Shift(blockVar(prompt), blockParam(k), stmt(body))
       case Stmt.Resume(k, body) => Stmt.Resume(blockVar(k), stmt(body))
       case Stmt.Hole(tpes, span) => Stmt.Hole(tpes.flatMap(repr), span)

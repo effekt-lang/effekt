@@ -1,0 +1,15 @@
+// The clause resumes, although the first function that it defines is not used.
+
+interface Ask {
+  def ask { guess: () => Int }: Int
+}
+
+def answer { prog: () => Int / Ask }: Int =
+  try { prog() } with Ask {
+    def ask() = {
+      def unused() = 1
+      resume { { guess: () => Int } => guess() + 1 }
+    }
+  }
+
+def main() = println(answer { do ask { 40 } + 1 })

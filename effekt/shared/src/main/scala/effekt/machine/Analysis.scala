@@ -38,7 +38,7 @@ def freeVariables(statement: Statement): ListSet[Variable] =
       freeVariables(frame) ++ freeVariables(rest)
     case Return(values) =>
       ListSet.from(values)
-    case Reset(prompt, frame, rest) =>
+    case Reset(prompt, frame, _, rest) =>
       freeVariables(frame) ++ (freeVariables(rest) -- Set(prompt))
     case Resume(value, rest) =>
       ListSet(value) ++ freeVariables(rest)

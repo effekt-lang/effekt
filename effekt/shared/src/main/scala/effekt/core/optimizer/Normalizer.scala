@@ -480,7 +480,7 @@ object Normalizer { normal =>
     // "Congruences"
     // -------------
 
-    case Stmt.Reset(body) => Stmt.Reset(normalize(body)(using C.enterPrompt(body.bparams.head.id)))
+    case Stmt.Reset(body, abortive) => Stmt.Reset(normalize(body)(using C.enterPrompt(body.bparams.head.id)), abortive)
     case Stmt.Shift(prompt, k, body) => Shift(prompt, k, normalize(body))
     case Stmt.Return(exprs) => Return(exprs.map(normalize))
     case Stmt.Alloc(id, init, region, body) => Alloc(id, normalize(init), region, normalize(body))
