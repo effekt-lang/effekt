@@ -247,6 +247,7 @@ class LSPTests extends FunSuite {
 
         val (textDoc, positions) = raw"""
           |def destination(): Unit = ()
+          |    ↑
           |def main(): Unit = {
           |  missing()
           |  ↑
@@ -257,11 +258,11 @@ class LSPTests extends FunSuite {
         server.didOpen(new DidOpenTextDocumentParams(textDoc))
         assert(client.receivedDiagnostics().flatMap(_.getDiagnostics.asScala).exists(_.getSeverity == DiagnosticSeverity.Error))
 
-        val missing = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, positions(0))).get()
+        val missing = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, positions(1))).get()
         assert(if (missing.isLeft) missing.getLeft.isEmpty else missing.getRight.isEmpty)
-        val found = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, positions(1))).get()
+        val found = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, positions(2))).get()
         val target = if (linkSupport) found.getRight.get(0).getTargetSelectionRange else found.getLeft.get(0).getRange
-        assertEquals(target.getStart, new Position(1, 4))
+        assertEquals(target.getStart, positions(0))
 
         given effekt.context.Context = server.context
         val compiler = server.context.compiler
@@ -332,8 +333,9 @@ class LSPTests extends FunSuite {
 
   test("definitions remain available after unbox inference errors") {
     withClientAndServer { (client, server) =>
-      val (textDoc, cursor) = raw"""
+      val (textDoc, positions) = raw"""
         |def destination(): Unit = ()
+        |    ↑
         |def main(): Unit = {
         |  val value = destination
         |              ↑
@@ -341,14 +343,14 @@ class LSPTests extends FunSuite {
         |  callback()
         |  ()
         |}
-        |""".textDocumentAndPosition
+        |""".textDocumentAndPositions
       server.didOpen(new DidOpenTextDocumentParams(textDoc))
       val diagnostics = client.receivedDiagnostics().flatMap(_.getDiagnostics.asScala)
       assert(diagnostics.nonEmpty)
       assert(diagnostics.forall(_.getSource == "effekt [unbox]"))
-      val definitions = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, cursor)).get().getLeft
+      val definitions = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, positions(1))).get().getLeft
       assertEquals(definitions.size(), 1)
-      assertEquals(definitions.get(0).getRange.getStart, new Position(1, 4))
+      assertEquals(definitions.get(0).getRange.getStart, positions(0))
 
       given effekt.context.Context = server.context
       val checked = server.context.compiler.ParserUntilTyper(server.sources(textDoc.getUri)).get
@@ -364,6 +366,7 @@ class LSPTests extends FunSuite {
     withClientAndServer { (client, server) =>
       val (textDoc, positions) = raw"""
         |def identity[A](x: A): A = x
+        |    ↑
         |def main(): Unit = {
         |  val result = identity(41)
         |               ↑
@@ -387,12 +390,12 @@ class LSPTests extends FunSuite {
       assert(server.context.messaging.hasErrors)
       val typingMessages = server.context.messaging.get
 
-      val definitions = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, positions(0))).get().getLeft
+      val definitions = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, positions(1))).get().getLeft
       assertEquals(definitions.size(), 1)
-      assertEquals(definitions.get(0).getRange.getStart, new Position(1, 4))
-      val hover = server.hover(new HoverParams(textDoc.versionedTextDocumentIdentifier, positions(1))).get()
+      assertEquals(definitions.get(0).getRange.getStart, positions(0))
+      val hover = server.hover(new HoverParams(textDoc.versionedTextDocumentIdentifier, positions(2))).get()
       assert(hover.getContents.getRight.getValue.contains("result: Int"))
-      val references = server.references(new ReferenceParams(textDoc.versionedTextDocumentIdentifier, positions(1), new ReferenceContext(false))).get()
+      val references = server.references(new ReferenceParams(textDoc.versionedTextDocumentIdentifier, positions(2), new ReferenceContext(false))).get()
       assertEquals(references.size(), 1)
 
       server.context.messaging.clear()
@@ -408,6 +411,7 @@ class LSPTests extends FunSuite {
     withClientAndServer { (client, server) =>
       val (textDoc, positions) = raw"""
         |def f(x: Int): Int = x
+        |    ↑
         |def f(x: Bool): Bool = x
         |def main(): Unit = {
         |  val result = f(41)
@@ -422,10 +426,10 @@ class LSPTests extends FunSuite {
 
       val errors = client.receivedDiagnostics().flatMap(_.getDiagnostics.asScala)
       assertEquals(errors.count(_.getSeverity == DiagnosticSeverity.Error), 1)
-      val definitions = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, positions(0))).get().getLeft
+      val definitions = server.definition(new DefinitionParams(textDoc.versionedTextDocumentIdentifier, positions(1))).get().getLeft
       assertEquals(definitions.size(), 1)
-      assertEquals(definitions.get(0).getRange.getStart, new Position(1, 4))
-      val hover = server.hover(new HoverParams(textDoc.versionedTextDocumentIdentifier, positions(1))).get()
+      assertEquals(definitions.get(0).getRange.getStart, positions(0))
+      val hover = server.hover(new HoverParams(textDoc.versionedTextDocumentIdentifier, positions(2))).get()
       assert(hover.getContents.getRight.getValue.contains("result: Int"))
     }
   }
@@ -655,18 +659,19 @@ class LSPTests extends FunSuite {
 
   test("an overload search's candidates are part of its message in LSP") {
     withClientAndServer { (client, server) =>
-      val textDoc = raw"""
+      val (textDoc, List(call)) = raw"""
                        |def f(x: Int): Int = x
                        |def f(x: Bool): Bool = x
                        |def main() = f("a")
-                       |""".textDocument
+                       |             ↑↑↑↑↑↑
+                       |""".textDocumentAndRanges: @unchecked
 
       val didOpenParams = new DidOpenTextDocumentParams()
       didOpenParams.setTextDocument(textDoc)
       server.didOpen(didOpenParams)
 
       val diagnostic = new Diagnostic()
-      diagnostic.setRange(new Range(new Position(3, 13), new Position(3, 19)))
+      diagnostic.setRange(call)
       diagnostic.setSeverity(DiagnosticSeverity.Error)
       diagnostic.setSource("effekt [typer]")
       diagnostic.setMessage(
@@ -950,14 +955,15 @@ class LSPTests extends FunSuite {
     val content = """record R(foo: Int)
                     |         ↑
                     |type Void {}
+                    |     ↑
                     |def a(r: R) = r.foo
                     |"""
     withClientAndServer { (client, server) =>
-      val (textDoc, position) = content.textDocumentAndPosition
+      val (textDoc, positions) = content.textDocumentAndPositions
       val id = textDoc.versionedTextDocumentIdentifier
       server.didOpen(new DidOpenTextDocumentParams(textDoc))
 
-      val hover = server.hover(new HoverParams(id, position)).get()
+      val hover = server.hover(new HoverParams(id, positions(0))).get()
       assert(hover.getContents.getRight.getValue.contains("foo: Int"))
 
       val symbols = server.documentSymbol(new DocumentSymbolParams(id)).get().asScala.map(_.getRight.getName).toSet
@@ -966,7 +972,7 @@ class LSPTests extends FunSuite {
       val hints = server.inlayHint(new InlayHintParams(id, new Range(new Position(0, 0), new Position(2, 0)))).get()
       assertEquals(hints.asScala.toList, Nil)
 
-      assertEquals(codeActionsAt(server, textDoc, new Position(1, 5)), Nil)
+      assertEquals(codeActionsAt(server, textDoc, positions(1)), Nil)
     }
   }
 
@@ -1443,126 +1449,137 @@ class LSPTests extends FunSuite {
     }
   }
 
-  // the line and the text of every range
-  def showRanges(textDoc: TextDocumentItem, ranges: Seq[Range]): List[String] = {
-    val lines = textDoc.getText.split("\n")
-    ranges.toList.map { r =>
-      s"${r.getStart.getLine}: ${lines(r.getStart.getLine).substring(r.getStart.getCharacter, r.getEnd.getCharacter)}"
-    }
-  }
+  /**
+   * All marked places, and no others, are references to the same declaration, no matter from which one we ask
+   * (or only from the first one, if it is unknown what the others refer to).
+   */
+  def checkReferences(content: String, onlyFromFirst: Boolean = false): Unit = withClientAndServer { (client, server) =>
+    val (textDoc, marked) = content.textDocumentAndRanges
+    server.didOpen(new DidOpenTextDocumentParams(textDoc))
 
-  def referencesOf(content: String): List[String] = {
-    var result: List[String] = Nil
-    withClientAndServer { (client, server) =>
-      val (textDoc, position) = content.textDocumentAndPosition
-      server.didOpen(new DidOpenTextDocumentParams(textDoc))
-      val params = new ReferenceParams(textDoc.versionedTextDocumentIdentifier, position, new ReferenceContext(false))
-      result = showRanges(textDoc, server.references(params).get().asScala.map(_.getRange).toSeq)
+    (if onlyFromFirst then marked.take(1) else marked).foreach { range =>
+      val params = new ReferenceParams(textDoc.versionedTextDocumentIdentifier, range.getStart, new ReferenceContext(true))
+      val found = server.references(params).get().asScala.map(_.getRange).toList
+      assertEquals(textDoc.withMarkers(found), textDoc.withMarkers(marked))
+      assertEquals(found.size, marked.size, "some are listed more than once")
     }
-    result
   }
 
   test("references cover all kinds of calls") {
-    assertEquals(referencesOf(
+    checkReferences(
       raw"""def foo(x: Int) = x
-           |    ↑
+           |    ↑↑↑
            |def hof { f: Int => Int }: Int = f(1)
            |def a() = foo(1) + 2.foo + 3.foo()
+           |          ↑↑↑        ↑↑↑     ↑↑↑
            |def b() = hof { foo } + hof { x => foo(x) }
+           |                ↑↑↑                ↑↑↑
            |def main() = println(foo(4).show)
-           |"""), List("2: foo", "2: foo", "2: foo", "3: foo", "3: foo", "4: foo"))
+           |                     ↑↑↑
+           |""")
   }
 
   test("references cover operators") {
-    assertEquals(referencesOf(
+    checkReferences(
       raw"""def infixMinusMinus(a: Int, b: Int) = a
-           |    ↑
+           |    ↑↑↑↑↑↑↑↑↑↑↑↑↑↑↑
            |def main() = println(((1 -- 2) + infixMinusMinus(3, 4)).show)
-           |"""), List("1: --", "1: infixMinusMinus"))
+           |                         ↑↑      ↑↑↑↑↑↑↑↑↑↑↑↑↑↑↑
+           |""")
   }
 
   test("references to a name that starts like an operator are listed once") {
-    assertEquals(referencesOf(
+    checkReferences(
       raw"""effect infixFoo(): Int
-           |       ↑
+           |       ↑↑↑↑↑↑↑↑
            |def main() = try { println(do infixFoo().show) } with infixFoo { resume(1) }
-           |"""), List("1: infixFoo", "1: infixFoo"))
+           |                              ↑↑↑↑↑↑↑↑                ↑↑↑↑↑↑↑↑
+           |""")
   }
 
   test("references to an overload include calls that are not resolved due to an error") {
-    assertEquals(referencesOf(
+    checkReferences(
+      raw"""def foo(x: Int) = 1
+           |    ↑↑↑
+           |def foo(x: String) = 2
+           |def a() = foo("")
+           |          ↑↑↑
+           |def b() = unknown()
+           |""", onlyFromFirst = true)
+    checkReferences(
       raw"""def foo(x: Int) = 1
            |def foo(x: String) = 2
-           |    ↑
+           |    ↑↑↑
            |def a() = foo("")
+           |          ↑↑↑
            |def b() = unknown()
-           |"""), List("2: foo"))
+           |""", onlyFromFirst = true)
   }
 
   test("references only cover the resolved overload") {
-    assertEquals(referencesOf(
+    checkReferences(
       raw"""def foo(x: Int) = 1
-           |    ↑
+           |    ↑↑↑
            |def foo(x: String) = 2
            |def main() = println((foo(1) + foo("")).show)
-           |"""), List("2: foo"))
+           |                      ↑↑↑
+           |""")
   }
 
   test("references to an effect cover signatures, calls, and handlers") {
-    assertEquals(referencesOf(
+    checkReferences(
       raw"""effect ask(): Int
-           |       ↑
+           |       ↑↑↑
            |def a(): Int / ask = do ask()
+           |               ↑↑↑      ↑↑↑
            |def main() = try { println(a().show) } with ask { resume(1) }
-           |"""), List("1: ask", "1: ask", "2: ask"))
+           |                                            ↑↑↑
+           |""")
   }
 
-  test("references to a capability include its declaration") {
-    val content = raw"""interface Cell { def get(): Int }
-                       |def foo {cell: Cell} = cell.get
-                       |def main() = try { println((foo {c} + c.get).show) } with c: Cell { def get() = resume(1) }
-                       |                                 ↑
-                       |"""
-    withClientAndServer { (client, server) =>
-      val (textDoc, position) = content.textDocumentAndPosition
-      server.didOpen(new DidOpenTextDocumentParams(textDoc))
-      val params = new ReferenceParams(textDoc.versionedTextDocumentIdentifier, position, new ReferenceContext(true))
-      val ranges = server.references(params).get().asScala.map(_.getRange)
-      assertEquals(ranges.map(_.getStart.getCharacter).sorted.toList, List(33, 38, 58))
-    }
+  test("references to a capability cover its declaration") {
+    checkReferences(
+      raw"""effect get(): Int
+           |def foo {g: get} = g.get()
+           |def main() = try { println((foo {c} + c.get()).show) } with c: get { resume(1) }
+           |                                 ↑    ↑                     ↑
+           |""")
   }
 
   test("references to a record cover its type and constructor") {
-    assertEquals(referencesOf(
+    checkReferences(
       raw"""record R(foo: Int)
            |       ↑
            |def a(r: R): R = R(r.foo)
-           |"""), List("1: R", "1: R", "1: R"))
+           |         ↑   ↑   ↑
+           |""")
   }
 
   test("references to fields and mutable variables only cover their names") {
-    assertEquals(referencesOf(
+    checkReferences(
       raw"""record R(foo: Int)
-           |         ↑
+           |         ↑↑↑
            |def a(r: R) = r.foo
-           |"""), List("1: foo"))
-    assertEquals(referencesOf(
+           |                ↑↑↑
+           |""")
+    checkReferences(
       raw"""def main() = { var x = 1; x = x + 1; println(x.show) }
-           |                   ↑
-           |"""), List("0: x", "0: x", "0: x"))
+           |                   ↑      ↑   ↑              ↑
+           |""")
   }
 
   test("references are listed once") {
     // `x += 1` stands for `x = x + 1`, and `with e: ask` binds `e` with type `ask`
-    assertEquals(referencesOf(
+    checkReferences(
       raw"""def main() = { var x = 1; x += 1; println(x.show) }
-           |                   ↑
-           |"""), List("0: x", "0: x"))
-    assertEquals(referencesOf(
+           |                   ↑      ↑               ↑
+           |""")
+    checkReferences(
       raw"""effect ask(): Int
-           |       ↑
+           |       ↑↑↑
            |def main() = try { println(e.ask().show) } with e: ask { resume(1) }
-           |"""), List("1: ask", "1: ask"))
+           |                             ↑↑↑                   ↑↑↑
+           |""")
   }
 
   test("references cover imported modules") {
@@ -1582,8 +1599,12 @@ class LSPTests extends FunSuite {
 
   test("references cover all open documents") {
     withClientAndServer { (client, server) =>
+      val (content, position) =
+        raw"""def foo() = Some(1).isDefined
+             |                    ↑
+             |""".textDocumentAndPosition
       def document(name: String): TextDocumentItem = {
-        val textDoc = "def foo() = Some(1).isDefined".textDocument
+        val textDoc = content.getText.textDocument
         textDoc.setUri(s"file://${name}")
         server.didOpen(new DidOpenTextDocumentParams(textDoc))
         textDoc
@@ -1591,23 +1612,9 @@ class LSPTests extends FunSuite {
       val (one, two, three) = (document("one.effekt"), document("two.effekt"), document("three.effekt"))
       server.didClose(new DidCloseTextDocumentParams(two.versionedTextDocumentIdentifier))
 
-      val params = new ReferenceParams(one.versionedTextDocumentIdentifier, new Position(0, 22), new ReferenceContext(false))
+      val params = new ReferenceParams(one.versionedTextDocumentIdentifier, position, new ReferenceContext(false))
       val uris = server.references(params).get().asScala.map(_.getUri).toSet
       assertEquals(List(one, two, three).map { textDoc => uris.contains(textDoc.getUri) }, List(true, false, true))
-    }
-  }
-
-  test("references can be requested from a use") {
-    withClientAndServer { (client, server) =>
-      val (textDoc, position) =
-        raw"""def foo() = 1
-             |def main() = println(foo().show)
-             |                     ↑
-             |""".textDocumentAndPosition
-      server.didOpen(new DidOpenTextDocumentParams(textDoc))
-      val params = new ReferenceParams(textDoc.versionedTextDocumentIdentifier, position, new ReferenceContext(true))
-      val ranges = server.references(params).get().asScala.map(_.getRange).toSeq
-      assertEquals(showRanges(textDoc, ranges), List("0: foo", "1: foo"))
     }
   }
 
@@ -3342,6 +3349,20 @@ object TextDocumentSyntax {
       (textDocument, range)
     }
 
+    /** Every run of markers is a range, here `foo`:
+     *    def foo() = 1
+     *        ↑↑↑
+     */
+    def textDocumentAndRanges: (TextDocumentItem, List[Range]) = {
+      val (textDocument, positions) = content.textDocumentAndPositions
+      val starts = positions.filterNot { p => positions.contains(new Position(p.getLine, p.getCharacter - 1)) }
+      val ranges = starts.map { start =>
+        val end = Iterator.from(start.getCharacter).find { c => !positions.contains(new Position(start.getLine, c)) }.get
+        new Range(start, new Position(start.getLine, end))
+      }
+      (textDocument, ranges.toList)
+    }
+
     def textDocumentAndPositions: (TextDocumentItem, Seq[Position]) = {
       val lines = content.stripMargin.split("\n").toBuffer
       val positions = scala.collection.mutable.ArrayBuffer[Position]()
@@ -3367,6 +3388,13 @@ object TextDocumentSyntax {
   }
 
   implicit class TextDocumentOps(val textDocument: TextDocumentItem) extends AnyVal {
+    /** The inverse of [[textDocumentAndRanges]] for ranges within a line, so that tests fail with a readable diff */
+    def withMarkers(ranges: List[Range]): String =
+      textDocument.getText.linesIterator.zipWithIndex.flatMap { (line, number) =>
+        val marked = ranges.filter { r => r.getStart.getLine == number }.flatMap { r => r.getStart.getCharacter until r.getEnd.getCharacter }.toSet
+        line :: Option.when(marked.nonEmpty) { (0 to marked.max).map { c => if marked(c) then '↑' else ' ' }.mkString }.toList
+      }.mkString("\n")
+
     def changeTo(newContent: String): (TextDocumentItem, TextDocumentContentChangeEvent) = {
       val newDoc = new TextDocumentItem(textDocument.getUri, textDocument.getLanguageId, textDocument.getVersion + 1, newContent.stripMargin)
       val changeEvent = new TextDocumentContentChangeEvent(newDoc.getText)
