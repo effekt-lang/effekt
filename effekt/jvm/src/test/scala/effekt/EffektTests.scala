@@ -79,6 +79,7 @@ trait EffektTests extends CheckFileTests {
       "--backend", backendName,
       "--out", output.getPath,
     )
+    options = options ++ Seq("--run-timeout", munitTimeout.toSeconds.toString)
     if (valgrind) options = options :+ "--valgrind"
     if (debug) options = options :+ "--debug"
     if (!optimizations) options = options :+ "--no-optimize"
