@@ -1,7 +1,7 @@
 package effekt
 
 import com.google.gson.{JsonElement, JsonObject}
-import effekt.Intelligence.CaptureInfo
+import effekt.Intelligence.{CaptureInfo, getWrittenNameOf}
 import effekt.context.Context
 import effekt.source.Def.FunDef
 import effekt.source.Term.Hole
@@ -21,7 +21,7 @@ import org.eclipse.lsp4j.jsonrpc.services.{JsonNotification, JsonRequest}
 import org.eclipse.lsp4j.jsonrpc.{Launcher, messages}
 import org.eclipse.lsp4j.launch.LSPLauncher
 import org.eclipse.lsp4j.services.*
-import org.eclipse.lsp4j.{CodeAction, CodeActionKind, CodeActionParams, Command, DefinitionParams, Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, DidChangeConfigurationParams, DidChangeTextDocumentParams, DidChangeWatchedFilesParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams, DocumentSymbol, DocumentSymbolParams, Hover, HoverParams, InitializeParams, InitializeResult, InitializedParams, InlayHint, InlayHintKind, InlayHintParams, Location, LocationLink, MarkupContent, MessageParams, MessageType, PublishDiagnosticsParams, ReferenceParams, SaveOptions, ServerCapabilities, SetTraceParams, SymbolInformation, SymbolKind, TextDocumentClientCapabilities, TextDocumentSyncKind, TextDocumentSyncOptions, TextEdit, WorkspaceEdit, Position as LSPPosition, Range as LSPRange}
+import org.eclipse.lsp4j.{CodeAction, CodeActionKind, CodeActionParams, Command, DefinitionParams, Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, DidChangeConfigurationParams, DidChangeTextDocumentParams, DidChangeWatchedFilesParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams, DocumentSymbol, DocumentSymbolParams, Hover, HoverParams, InitializeParams, InitializeResult, InitializedParams, InlayHint, InlayHintKind, InlayHintParams, Location, LocationLink, MarkupContent, MessageParams, MessageType, PublishDiagnosticsParams, ReferenceParams, SaveOptions, ServerCapabilities, SetTraceParams, SymbolInformation, SymbolKind, TextDocumentClientCapabilities, TextDocumentIdentifier, TextDocumentSyncKind, TextDocumentSyncOptions, TextEdit, WorkspaceEdit, Position as LSPPosition, Range as LSPRange}
 
 import java.io.{InputStream, OutputStream, PrintWriter}
 import java.net.ServerSocket
@@ -35,8 +35,8 @@ import scala.jdk.CollectionConverters.*
  * Effekt Language Server
  *
  * @param compileOnChange Whether to compile on `didChange` events
- *                        Currently disabled because references are erased when there are any compiler errors.
- *                        Therefore, we currently only update on `didSave` until we have working caching for references.
+ *                        Currently disabled because there are no types at all while the program does not parse.
+ *                        Therefore, we currently only update on `didSave`.
  *
  * We deliberately do not implement LSP4J's `LanguageServer`, `TextDocumentService` and `WorkspaceService`
  * interfaces, but instead declare the JSON-RPC surface explicitly to avoid Scala weirdness.
@@ -339,6 +339,7 @@ class Server(config: EffektConfig, compileOnChange: Boolean=false) extends Drive
   def didClose(params: DidCloseTextDocumentParams): Unit = {
     val uri = params.getTextDocument.getUri
     compiledDocuments -= uri
+    sources -= uri
     clearDiagnostics(uri)
   }
 
@@ -459,23 +460,22 @@ class Server(config: EffektConfig, compileOnChange: Boolean=false) extends Drive
 
   @JsonRequest("textDocument/references")
   def references(params: ReferenceParams): CompletableFuture[util.List[? <: Location]] = {
-    val position = sources.get(params.getTextDocument.getUri).map { source =>
-      fromLSPPosition(params.getPosition, source)
-    }
-    if (position.isEmpty)
-      return CompletableFuture.completedFuture(Collections.seqToJavaList(Vector()))
+    val includeDeclaration = Option(params.getContext).exists(_.isIncludeDeclaration) // .getContext might be null!
 
     val locations = for {
-      (tree, sym) <- getSymbolAt(position.get)(using context)
-      refs = context.distinctReferencesTo(sym)
-      // getContext may be null!
-      includeDeclaration = Option(params.getContext).exists(_.isIncludeDeclaration)
-      allRefs = if (includeDeclaration) tree :: refs else refs
-      locations = allRefs.map(ref => rangeToLocation(ref.span.range))
-    } yield locations
+      sym <- symbolAt(params.getTextDocument, params.getPosition).toVector
+      declaration = if includeDeclaration then getWrittenNameOf(sym)(using context).toVector else Vector()
+      tree <- declaration ++ getReferencesTo(sym, sources.values)(using context)
+    } yield rangeToLocation(tree.span.range)
 
-    CompletableFuture.completedFuture(Collections.seqToJavaList(locations.getOrElse(Seq[Location]())))
+    CompletableFuture.completedFuture(Collections.seqToJavaList(locations))
   }
+
+  private def symbolAt(document: TextDocumentIdentifier, position: LSPPosition): Option[Symbol] = for {
+    source <- sources.get(document.getUri)
+    (tree, sym) <- getSymbolAt(fromLSPPosition(position, source))(using context)
+    if isWritten(tree)
+  } yield sym
 
   // LSP Inlay Hints
   //

@@ -114,6 +114,43 @@ trait Intelligence {
     name <- getDefinitionNameOf(target)
   } yield (reference, decl, name)
 
+  /**
+   * All references to the declaration of `sym` in the given sources and everything they import.
+   *
+   * The `+` in `a + b` is a reference to `infixPlus`. But `[a]` is not one to `Cons`, as nothing in it stands for that name.
+   */
+  def getReferencesTo(sym: Symbol, sources: Iterable[Source])(using C: Context): Vector[source.IdRef] =
+    withImports(sources).flatMap { src => getReferencesIn(src, sym) }
+
+  def getReferencesIn(src: Source, sym: Symbol)(using C: Context): Vector[source.IdRef] =
+    treesOf(src).collect { case id: source.IdRef if refersTo(id, sym) => id }.sortBy(_.span)
+
+  private def refersTo(id: source.IdRef, sym: Symbol)(using C: Context): Boolean =
+    isWritten(id) && C.symbolOption(id).exists {
+      // after an error, calls are not resolved and can refer to any of their candidates
+      case target: CallTarget => target.symbols.flatten.exists(sameDeclaration(_, sym))
+      case s => sameDeclaration(s, sym)
+    }
+
+  // one declaration can introduce multiple symbols:
+  // - `record R()` is both a type and a constructor, and
+  // - `effect op()` both an interface and an operation
+  private def sameDeclaration(s1: Symbol, s2: Symbol)(using C: Context): Boolean =
+    (s1 eq s2) || C.definitionTreeOption(s1).exists { id => C.definitionTreeOption(s2).exists(_ eq id) }
+
+  private def treesOf(src: Source)(using C: Context): Vector[Tree] =
+    C.compiler.getAST(src).toVector.flatMap(writtenTrees)
+
+  private def withImports(sources: Iterable[Source])(using C: Context): Vector[Source] = {
+    val imported = for {
+      src <- sources
+      checked <- C.compiler.ParserUntilTyper(src).toVector
+      dependency <- checked.mod.dependencies
+    } yield dependency.source
+
+    (sources ++ imported).toVector.distinct
+  }
+
   def getDocumentationOf(s: Symbol)(using C: Context): Option[String] =
     getDefinitionOf(s).asInstanceOf[Option[Any]] match {
       case Some(p: Product) =>
@@ -250,7 +287,7 @@ trait Intelligence {
         case sym: BlockSymbol => List(TermBinding(path, name, origin, signature, signatureHtml, definitionLocation = definitionLocation))
       }
       sym match {
-        case Interface(name, tparams, ops, decl) if !(ops.length == 1 && ops.head.name.name == name.name) => {
+        case i @ Interface(name, tparams, ops, decl) if !i.isOperationDef => {
           val opsInfos = ops.map { op =>
             val signature = Some(SignaturePrinter(op))
             val signatureHtml = signature.map(sig => HtmlHighlight(sig))
@@ -485,6 +522,11 @@ object Intelligence {
   // the name identifying a symbol's declaration, or the declaration if the name has no source position
   def getDefinitionNameOf(s: Symbol)(using C: Context): Option[Tree] =
     C.definitionTreeOption(s).filterNot(_.span.isMissing).orElse(getDefinitionOf(s))
+
+  // the name in the declaration of a symbol, if the user wrote one
+  def getWrittenNameOf(s: Symbol)(using C: Context): Option[source.IdDef] =
+    C.definitionTreeOption(s).filter(_.span.origin == source.Origin.Real)
+
   case class HoleInfo(
      id: String,
      span: Span,

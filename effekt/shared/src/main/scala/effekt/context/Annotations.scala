@@ -243,16 +243,6 @@ object Annotations {
   )
 
   /**
-   * Approximate list of all references pointing to a symbol
-   *
-   * Filled by namer and used for reverse lookup in LSP server
-   */
-  val References = SymbolAnnotation[symbols.Symbol, List[source.Reference]](
-    "References",
-    "the references referring to symbol"
-  )
-
-  /**
    * The symbol for an identifier as resolved by namer
    *
    * Id can be the definition-site (IdDef) or use-site (IdRef) of the
@@ -459,21 +449,27 @@ trait TreeAnnotations { self: Context =>
    * Typer also calls this method to resolve overloads and store
    * the result of overload resolution.
    */
-  def assignSymbol(id: source.Id, sym: Symbol): Unit = id match {
-    case id: source.IdDef =>
-      annotate(Annotations.DefinitionTree, sym, id)
-      sym match {
-        case _: ResumeParam =>
-        case s: symbols.TrackedParam =>
-          // for tracked params, also note the id als definition site for the capture.
-          annotate(Annotations.DefinitionTree, s.capture, id)
-        case _ =>
-      }
-      annotate(Annotations.Symbol, id, sym)
-      addDefinedSymbolToSource(sym)
-    case _ =>
-      annotate(Annotations.Symbol, id, sym)
-      // addDefinedSymbolToSource(sym)
+  def assignSymbol(id: source.Id, sym: Symbol): Unit = {
+    annotate(Annotations.Symbol, id, sym)
+    id match {
+      case id: source.IdDef => declares(id, sym)
+      case _ => ()
+    }
+  }
+
+  /**
+   * One name can declare several symbols (e.g., a record and its constructor), but [[symbolOf]] only gives the one that was assigned.
+   */
+  def declares(id: source.IdDef, sym: Symbol): Unit = {
+    annotate(Annotations.DefinitionTree, sym, id)
+    sym match {
+      case _: ResumeParam =>
+      case s: symbols.TrackedParam =>
+        // for tracked params, also note the id als definition site for the capture.
+        annotate(Annotations.DefinitionTree, s.capture, id)
+      case _ =>
+    }
+    addDefinedSymbolToSource(sym)
   }
 
   def symbolOf(id: source.Id): Symbol = this.symbolOption(id) getOrElse {
@@ -487,13 +483,8 @@ trait TreeAnnotations { self: Context =>
    *
    * This one can fail.
    */
-  def symbolOf(tree: source.Reference): Symbol = {
-    val sym = symbolOf(tree.id)
-
-    val refs = annotationOption(Annotations.References, sym).getOrElse(Nil)
-    annotate(Annotations.References, sym, tree :: refs)
-    sym
-  }
+  def symbolOf(tree: source.Reference): Symbol =
+    symbolOf(tree.id)
 
   /**
    * Searching the symbol for a definition
@@ -641,17 +632,6 @@ trait SymbolAnnotations { self: Context =>
    */
   def definitionTreeOption(s: symbols.Symbol): Option[source.IdDef] =
     annotationOption(Annotations.DefinitionTree, s)
-
-  /**
-   * List all references for a symbol
-   *
-   * Used by the LSP server for reverse lookup
-   */
-  def distinctReferencesTo(sym: symbols.Symbol): List[source.Reference] =
-    annotationOption(Annotations.References, sym)
-      .getOrElse(Nil)
-      .asInstanceOf[List[source.Reference]]
-      .distinctBy { r => Annotations.Key(r) }
 
   def captureOf(sym: symbols.BlockSymbol): symbols.Captures =
     annotationOption(Annotations.Captures, sym)

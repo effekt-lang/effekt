@@ -323,6 +323,12 @@ enum BlockTypeConstructor extends BlockTypeSymbol {
 }
 export BlockTypeConstructor.*
 
+/** Is this interface written as its operation (`effect op()`)? */
+extension (interface: Interface) def isOperationDef: Boolean = interface.decl match {
+  case d: source.InterfaceDef => d.id.span.origin == source.Origin.Synthesized
+  case _ => false
+}
+
 
 case class Operation(name: Name, tparams: List[TypeParam], vparams: List[ValueParam], bparams: List[BlockParam], resultType: ValueType, effects: Effects, interface: BlockTypeConstructor.Interface, decl: source.Tree) extends Callable {
   def annotatedCaptures = None

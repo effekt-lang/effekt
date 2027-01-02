@@ -434,6 +434,8 @@ object Namer extends Phase[Parsed, NameResolved] {
       val interface = Context.symbolOf(interfaceId).asInterface
       interface.operations = operations.map {
         case op @ source.Operation(id, tparams, vparams, bparams, ret, doc, span) => Context.at(op) {
+          if (interface.isOperationDef) { Context.declares(id, interface) }
+
           checkImplicitParams(vparams); checkImplicitParams(bparams)
           val name = Context.nameFor(id)
 
@@ -500,8 +502,8 @@ object Namer extends Phase[Parsed, NameResolved] {
       val record = d.symbol
       val name = Context.nameFor(id)
       val constructor = Constructor(name, record.tparams, Nil, record, d)
-      // we define the constructor on a copy to avoid confusion with symbols
-      Context.define(id.clone, constructor)
+      Context.declares(id, constructor)
+      Context.bindAs(id, constructor)
       record.constructor = constructor
       constructor.fields = resolveFields(fs.unspan, constructor, true)
       derive(record)
@@ -667,14 +669,10 @@ object Namer extends Phase[Parsed, NameResolved] {
 
     (vps zip params) map {
       case (paramSym, paramTree) =>
-        val fieldId = paramTree.id.clone
-        val name = Context.nameFor(fieldId)
+        val name = Context.nameFor(paramTree.id)
         val fieldSym = Field(name, paramSym, constructor, paramTree)
-        if (defineAccessors) {
-          Context.define(fieldId, fieldSym)
-        } else {
-          Context.assignSymbol(fieldId, fieldSym)
-        }
+        Context.declares(paramTree.id, fieldSym)
+        if (defineAccessors) { Context.bindAs(paramTree.id, fieldSym) }
         fieldSym
     }
   }
@@ -1105,6 +1103,10 @@ trait NamerOps extends ContextOps { Context: Context =>
 
   private[namer] def define(id: Id, s: TermSymbol): Unit = {
     assignSymbol(id, s)
+    bindAs(id, s)
+  }
+
+  private[namer] def bindAs(id: Id, s: TermSymbol): Unit = {
     if (id.path.headOption.contains("default")) scope.defineDefault(id.path, id.name, s)
     else defineInPaths(id.path, scope.define(id.name, s))
   }
