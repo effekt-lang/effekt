@@ -183,10 +183,10 @@ object Show extends Phase[CoreTransformed, CoreTransformed] {
           Match(scrutinee_, matchTpe, clauses map ((id, blockLit) => (id, transform(blockLit))), transform(default))
         }
       case Region(body) => Region(transform(body))
-      case Alloc(id, init, region, body) =>
+      case Alloc(id, init, region, capt, body) =>
         val init_ = transform(init)
         ctx.withBindings {
-          Alloc(id, init_, region, transform(body))
+          Alloc(id, init_, region, capt, transform(body))
         }
       case Var(ref, init, capture, body) =>
         val init_ = transform(init)

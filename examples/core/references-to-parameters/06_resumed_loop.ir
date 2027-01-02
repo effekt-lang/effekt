@@ -1,12 +1,12 @@
 // A reference captured by a continuation holds, inside each resumption, the value it had at the shift.
 
-def main = { (){p: Prompt[Int]} =>
+def main = { (){p: Prompt[Int @ {}]} =>
   var x @ c = 0;
   def go() = {
     get s: Int = !x @ c;
     put x @ c = s: Int;
-    shift (p : Prompt[Int] @ {p}) { {k: (Int) ~> Int} =>
-      val r = resume (k : (Int) ~> Int @ {k}) { (go : () => Int @ {c, p})() };
+    shift (p : Prompt[Int @ {}] @ {p}) { {k: Resume[Int @ {c, p}, Int @ {}]} =>
+      val r = resume (k : Resume[Int @ {c, p}, Int @ {}] @ {}) { (go : () => Int @ {c, p})() };
       return r: Int
     }
   }
@@ -15,14 +15,14 @@ def main = { (){p: Prompt[Int]} =>
 
 /// REFERENCES_TO_PARAMETERS
 
-def main = { (){p: Prompt[Int]} =>
+def main = { (){p: Prompt[Int @ {}]} =>
   let x0 = 0
   val y, x3 = {
     def go(x1: Int) = {
       let s = x1: Int
       let x2 = s: Int
-      shift (p : Prompt[Int] @ {p}) { {k: (Int, Int) ~> Int} =>
-        val r = resume (k : (Int, Int) ~> Int @ {k}) { (go : (Int) => (Int, Int) @ {p})(x2: Int) };
+      shift (p : Prompt[Int @ {}] @ {p}) { {k: Resume[(Int, Int) @ {p}, Int @ {}]} =>
+        val r = resume (k : Resume[(Int, Int) @ {p}, Int @ {}] @ {}) { (go : (Int) => (Int, Int) @ {p})(x2: Int) };
         return r: Int
       }
     }

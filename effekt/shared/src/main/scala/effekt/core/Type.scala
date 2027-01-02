@@ -51,11 +51,12 @@ enum BlockType extends Type {
   case Function(tparams: List[Id], cparams: List[Id], vparams: List[ValueType], bparams: List[BlockType], result: List[ValueType])
   case Interface(name: Id, targs: List[ValueType])
 
-  // Prompt[(A₁, …, Aₙ)]: delimits computations with answer A₁ … Aₙ
-  case Prompt(answer: List[ValueType])
+  // Prompt[(A₁, …, Aₙ) @ C]: delimits computations with answer A₁ … Aₙ on a stack that provides C
+  case Prompt(answer: List[ValueType], capt: Captures)
 
-  // (R₁, …, Rₙ) ~> (A₁, …, Aₘ): resuming with values of types R₁ … Rₙ computes the answer A₁ … Aₘ
-  case Resume(result: List[ValueType], answer: List[ValueType])
+  // Resume[(R₁, …, Rₙ) @ D, (A₁, …, Aₘ) @ C]: resuming with a computation that uses D and returns values of types
+  // R₁ … Rₙ computes the answer A₁ … Aₘ on a stack that provides C
+  case Resume(result: List[ValueType], resultCapt: Captures, answer: List[ValueType], answerCapt: Captures)
 }
 
 
@@ -120,9 +121,10 @@ object Type {
 
     case (BlockType.Interface(name1, args1), BlockType.Interface(name2, args2)) =>
       name1 == name2 && all(args1, args2, equals)
-    case (BlockType.Prompt(answer1), BlockType.Prompt(answer2)) =>
+    // here we ignore captures, too
+    case (BlockType.Prompt(answer1, _), BlockType.Prompt(answer2, _)) =>
       equals(answer1, answer2)
-    case (BlockType.Resume(result1, answer1), BlockType.Resume(result2, answer2)) =>
+    case (BlockType.Resume(result1, _, answer1, _), BlockType.Resume(result2, _, answer2, _)) =>
       equals(result1, result2) && equals(answer1, answer2)
     case _ => false
   }
@@ -174,11 +176,13 @@ object Type {
     case BlockType.Interface(sym, targs) =>
       BlockType.Interface(sym, targs map { tpe => substitute(tpe, vsubst, csubst) })
 
-    case BlockType.Prompt(answer) =>
-      BlockType.Prompt(answer map { tpe => substitute(tpe, vsubst, csubst) })
+    case BlockType.Prompt(answer, capt) =>
+      BlockType.Prompt(answer map { tpe => substitute(tpe, vsubst, csubst) }, substitute(capt, csubst))
 
-    case BlockType.Resume(result, answer) =>
-      BlockType.Resume(result map { tpe => substitute(tpe, vsubst, csubst) }, answer map { tpe => substitute(tpe, vsubst, csubst) })
+    case BlockType.Resume(result, resultCapt, answer, answerCapt) =>
+      BlockType.Resume(
+        result map { tpe => substitute(tpe, vsubst, csubst) }, substitute(resultCapt, csubst),
+        answer map { tpe => substitute(tpe, vsubst, csubst) }, substitute(answerCapt, csubst))
   }
 
   def substitute(tpe: ValueType, vsubst: DB[ValueType], csubst: DB[Captures]): ValueType = tpe match {
@@ -433,10 +437,10 @@ object Type {
       // TODO we should check that cparams do not occur in result!
       Typing(result, bodyCapt, bodyCs)
 
-    case Stmt.Alloc(id, init, region, body) =>
+    case Stmt.Alloc(id, init, region, annotatedCapt, body) =>
       val Typing(initTpe, initCapt, initCs) = init.typing
       val Typing(bodyTpe, bodyCapt, bodyCs) = body.typing
-      Typing(bodyTpe, bodyCapt ++ Set(region), initCs ++ bodyCs)
+      Typing(bodyTpe, bodyCapt ++ annotatedCapt, initCs ++ bodyCs)
 
     case Stmt.Var(ref, init, capture, body) =>
       val Typing(initTpe, initCapt, initCs) = init.typing
@@ -452,26 +456,29 @@ object Type {
       val Typing(valueTpe, valueCapt, valueCs) = value.typing
       Typing(bodyTpe, bodyCapt ++ annotatedCapt, valueCs ++ bodyCs)
 
+    // reset { {p: Prompt[answer @ below]} => body }
     case Stmt.Reset(body) =>
       val Typing(BlockType.Function(tparams, cparams, vparams, bparams, result), bodyCapt, bodyCs) = asFunctionTyping(body.typing)
       // TODO we should check that cparams do not occur in result!
-      Typing(result, bodyCapt, bodyCs)
+      Typing(result, bodyCapt ++ below(body), bodyCs)
 
-    // shift(p) { k: (from) ~> to => body }
-    case Stmt.Shift(BlockVar(id, BlockType.Prompt(delimiter), annotatedCapt), BlockParam(k, BlockType.Resume(from, to), capt), body) =>
+    // shift(p) { k: Resume[from @ used, to @ below] => body }
+    // `k` is resumed with a computation that runs here, the body runs on the stack below the prompt
+    case Stmt.Shift(BlockVar(id, BlockType.Prompt(delimiter, _), annotatedCapt), BlockParam(k, BlockType.Resume(from, used, to, below), _), body) =>
       val Typing(bodyTpe, bodyCapt, bodyCs) = body.typing
       valuesShouldEqual(to, bodyTpe)
       valuesShouldEqual(to, delimiter)
-      Typing(from, (bodyCapt -- capt) ++ Set(id), bodyCs)
+      Typing(from, annotatedCapt ++ used ++ (bodyCapt -- below), bodyCs)
 
     case Stmt.Shift(prompt, BlockParam(k, tpe, capt), body) =>
       typeError(s"Block parameter of shift have wrong type: ${k}: ${tpe}")
 
-    // resume(k) { stmt }
-    case Stmt.Resume(BlockVar(id, BlockType.Resume(result, answer), annotatedCapt), body) =>
+    // resume(k: Resume[result @ used, answer @ below]) { body }
+    // the body runs where `k` was captured, `k` itself on the stack here
+    case Stmt.Resume(BlockVar(id, BlockType.Resume(result, used, answer, below), annotatedCapt), body) =>
       val Typing(bodyTpe, bodyCapt, bodyCs) = body.typing
       valuesShouldEqual(result, bodyTpe)
-      Typing(answer, annotatedCapt ++ bodyCapt, bodyCs)
+      Typing(answer, annotatedCapt ++ below ++ (bodyCapt -- used), bodyCs)
 
     case Stmt.Resume(k, body) => typeError(s"Continuation has wrong type: ${k}")
 
@@ -549,20 +556,20 @@ object Type {
     case Stmt.If(cond, thn, els) => thn.tpe
     case Stmt.Match(scrutinee, annotatedTpe, clauses, default) => annotatedTpe
     case Stmt.Region(body) => body.returnType
-    case Stmt.Alloc(id, init, region, body) => body.tpe
+    case Stmt.Alloc(id, init, region, annotatedCapt, body) => body.tpe
     case Stmt.Var(ref, init, capture, body) => body.tpe
     case Stmt.Get(id, annotatedTpe, ref, annotatedCapt, body) => body.tpe
     case Stmt.Put(ref, annotatedCapt, value, body) => body.tpe
     case Stmt.Reset(body) => body.returnType
     case Stmt.Shift(prompt, k, body) =>
       k.tpe match {
-        case BlockType.Resume(from, _) => from
-        case _ => typeError(s"Shift continuation must have a resumption type (from) ~> to, got: ${util.show(k.tpe)}")
+        case BlockType.Resume(from, _, _, _) => from
+        case _ => typeError(s"Shift continuation must have a resumption type Resume[from, to], got: ${util.show(k.tpe)}")
       }
     case Stmt.Resume(k, body) =>
       k.annotatedTpe match {
-        case BlockType.Resume(_, answer) => answer
-        case _ => typeError(s"Resume continuation must have a resumption type (result) ~> answer, got: ${util.show(k.annotatedTpe)}")
+        case BlockType.Resume(_, _, answer, _) => answer
+        case _ => typeError(s"Resume continuation must have a resumption type Resume[result, answer], got: ${util.show(k.annotatedTpe)}")
       }
     case Stmt.Hole(annotatedTpe, span) => annotatedTpe
   }
@@ -589,6 +596,12 @@ object Type {
     case Block.New(impl) => impl.interface
   }
 
+  /** What the stack below a `reset` with the given body provides. */
+  private def below(body: BlockLit): Captures = body.bparams match {
+    case List(BlockParam(_, BlockType.Prompt(_, capt), _)) => capt
+    case _ => typeError(s"Body of a reset must have exactly one prompt as parameter, got: ${util.show(body)}")
+  }
+
   private inline def allCapt[T](t: IterableOnce[T], inline f: T => Captures): Captures =
     t.iterator.foldLeft[Captures](Set.empty) { case (c, t) => f(t) ++ c }
 
@@ -608,19 +621,25 @@ object Type {
       allCapt(clauses, { case (id, cl) => cl.capt }) ++
       allCapt(default, _.capt)
     case Stmt.Region(body) => body.capt
-    case Stmt.Alloc(id, init, region, body) =>
-      body.capt ++ Set(region)
+    case Stmt.Alloc(id, init, region, annotatedCapt, body) =>
+      body.capt ++ annotatedCapt
     case Stmt.Var(ref, init, capture, body) =>
       body.capt -- Set(capture)
     case Stmt.Get(id, annotatedTpe, ref, annotatedCapt, body) =>
       body.capt ++ annotatedCapt
     case Stmt.Put(ref, annotatedCapt, value, body) =>
       body.capt ++ annotatedCapt
-    case Stmt.Reset(body) => body.capt
+    case Stmt.Reset(body) => body.capt ++ below(body)
     case Stmt.Shift(prompt, k, body) =>
-      (body.capt -- k.capt) ++ Set(prompt.id)
+      k.tpe match {
+        case BlockType.Resume(_, used, _, below) => prompt.annotatedCapt ++ used ++ (body.capt -- below)
+        case _ => typeError(s"Shift continuation must have a resumption type Resume[from, to], got: ${util.show(k.tpe)}")
+      }
     case Stmt.Resume(k, body) =>
-      body.capt ++ k.annotatedCapt
+      k.annotatedTpe match {
+        case BlockType.Resume(_, used, _, below) => k.annotatedCapt ++ below ++ (body.capt -- used)
+        case _ => typeError(s"Resume continuation must have a resumption type Resume[result, answer], got: ${util.show(k.annotatedTpe)}")
+      }
     case Stmt.Hole(annotatedTpe, span) => Set.empty
   }
 

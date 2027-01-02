@@ -106,7 +106,7 @@ trait Transformer {
     case Var(ref, init, capt, body) =>
       state(nameDef(ref), toChez(init), toChez(body))
 
-    case Alloc(id, init, region, body) =>
+    case Alloc(id, init, region, capt, body) =>
       chez.Let(List(Binding(nameDef(id), chez.Builtin("fresh", chez.Variable(nameRef(region)), toChez(init)))), toChez(body))
 
     case Reset(body) => chez.Reset(toChez(body))

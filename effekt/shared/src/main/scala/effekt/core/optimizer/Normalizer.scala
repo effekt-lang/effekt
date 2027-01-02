@@ -384,8 +384,8 @@ object Normalizer { normal =>
       def normalizeVal(ids: List[Id], binding: Stmt, body: Stmt)(using C: Context): Stmt = binding match {
 
         // [[ val x: A = shift(p) { {k: A => R} => body2 }; body: B ]] = shift(p) { {k: >>>B<<< => R} => body2 }
-        case Stmt.Shift(p, BlockParam(k, BlockType.Resume(tpeA, answer), captures), body2) if !body2.free.contains(k) =>
-            Stmt.Shift(p, BlockParam(k, BlockType.Resume(body.tpe, answer), captures), body2)
+        case Stmt.Shift(p, BlockParam(k, BlockType.Resume(tpeA, used, answer, below), captures), body2) if !body2.free.contains(k) =>
+            Stmt.Shift(p, BlockParam(k, BlockType.Resume(body.tpe, used, answer, below), captures), body2)
 
         // [[ val x: A = sc match [A] { case ... => body2: A }; body: B ]] == sc match [B] { case ... => [[ val x: A = body2; body: B ]] }
         case Stmt.Match(sc, tpe, List((id2, clause @ BlockLit(tparams2, cparams2, vparams2, bparams2, body2))), None) =>
@@ -451,8 +451,8 @@ object Normalizer { normal =>
           Stmt.Val(ids2, binding2, normalizeVal(ids, body2, body))
 
         // [[ val x = { var y in r = e; stmt2 }; stmt1 ]] = var y in r = e; [[ val x = stmt2; stmt1 ]]
-        case Stmt.Alloc(id2, init2, region2, body2) =>
-          Stmt.Alloc(id2, init2, region2, normalizeVal(ids, body2, body))
+        case Stmt.Alloc(id2, init2, region2, capt2, body2) =>
+          Stmt.Alloc(id2, init2, region2, capt2, normalizeVal(ids, body2, body))
 
         // [[ val x = { let x = !ref; stmt2 }; stmt1 ]] = let x = !ref; [[ val x = stmt2; stmt1 ]]
         case Stmt.Get(id2, tpe2, ref2, capt2, body2) =>
@@ -483,7 +483,7 @@ object Normalizer { normal =>
     case Stmt.Reset(body) => Stmt.Reset(normalize(body)(using C.enterPrompt(body.bparams.head.id)))
     case Stmt.Shift(prompt, k, body) => Shift(prompt, k, normalize(body))
     case Stmt.Return(exprs) => Return(exprs.map(normalize))
-    case Stmt.Alloc(id, init, region, body) => Alloc(id, normalize(init), region, normalize(body))
+    case Stmt.Alloc(id, init, region, capt, body) => Alloc(id, normalize(init), region, capt, normalize(body))
     case Stmt.Resume(k, body) => Resume(k, normalize(body))
     case Stmt.Region(body) => Region(normalize(body))
     case Stmt.Var(ref, init, capture, body) => Stmt.Var(ref, normalize(init), capture, normalize(body))

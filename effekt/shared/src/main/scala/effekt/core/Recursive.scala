@@ -73,7 +73,7 @@ class Recursive(
       process(scrutinee)
       clauses.foreach { case (id, value) => process(value) }
       default.foreach(process)
-    case Stmt.Alloc(id, init, region, body) =>
+    case Stmt.Alloc(id, init, region, capt, body) =>
       process(init)
       process(body)
     case Stmt.Var(ref, init, capture, body) =>

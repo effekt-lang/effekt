@@ -1,0 +1,41 @@
+// A block that uses a variable of record type captures all of its components.
+
+type Point {
+  MkPoint(x: Int, y: Int)
+}
+
+def main() = {
+  let start = make Point MkPoint(1, 2)
+  var position @ local = start: Point;
+  def getX() = {
+    get current: Point = ! position @ local;
+    current: Point match [Int] {
+      MkPoint: { (x: Int, y: Int) => return x: Int }
+    }
+  }
+  let boxed = box {local} (getX: () => Int @ {local})
+  (unbox boxed: () => Int at {local})()
+}
+
+/// ARITY_RAISE
+
+type Point {
+  MkPoint(x: Int, y: Int)
+}
+
+def main() = {
+  let start_0 = 1
+  let start_1 = 2
+  var position_0 @ local_0 = start_0: Int;
+  var position_1 @ local_1 = start_1: Int;
+  def getX() = {
+    get current_0: Int = ! position_0 @ local_0;
+    get current_1: Int = ! position_1 @ local_1;
+    let x = current_0: Int
+    let y = current_1: Int
+    return x: Int
+  }
+  let boxed = box {local_0, local_1} (getX: () => Int @ {local_0, local_1})
+  def unboxed = (unbox boxed: () => Int at {local_0, local_1})
+  (unboxed: () => Int @ {local_0, local_1})()
+}

@@ -2079,7 +2079,7 @@ object LambdaSets extends Phase[CoreTransformed, CoreTransformed] {
 
       case Stmt.Region(body) => scope(body, env, boxedDestinations)
 
-      case Stmt.Alloc(id, init, _, body) =>
+      case Stmt.Alloc(id, init, _, _, body) =>
         expression(init, env)
         statement(body, env + (id -> Entry.Open), boxedDestinations)
 

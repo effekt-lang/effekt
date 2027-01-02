@@ -111,8 +111,8 @@ class Reachable(
         bparams.foreach(process)
         result.foreach(process)
       case BlockType.Interface(name, targs) => process(name); targs.foreach(process)
-      case BlockType.Prompt(answer) => answer.foreach(process)
-      case BlockType.Resume(result, answer) => result.foreach(process); answer.foreach(process)
+      case BlockType.Prompt(answer, capt) => answer.foreach(process)
+      case BlockType.Resume(result, resultCapt, answer, answerCapt) => result.foreach(process); answer.foreach(process)
     }
 
   def process(s: Stmt)(using defs: Definitions): Unit = s match {
@@ -152,7 +152,7 @@ class Reachable(
       tpe.foreach(process)
       clauses.foreach { case (id, clause) => process(clause) }
       default.foreach(process)
-    case Stmt.Alloc(id, init, region, body) =>
+    case Stmt.Alloc(id, init, region, capt, body) =>
       process(init)
       process(region)
       process(body)
