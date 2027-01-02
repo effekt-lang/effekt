@@ -41,6 +41,9 @@ class JavaScriptTests extends EffektTests {
 
     // a local definition in a loop capturing a block parameter of the loop
     examplesDir / "pos" / "loop_block_parameter.effekt",
+
+    // a boxed block in a loop capturing parameters of the loop
+    examplesDir / "pos" / "loop_boxed_block.effekt",
   )
 
   override def ignored: Set[File] = super.ignored ++ Set(

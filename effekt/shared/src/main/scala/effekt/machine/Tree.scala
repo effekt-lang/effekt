@@ -38,8 +38,8 @@ case class Program(declarations: List[Declaration], program: List[Definition], e
  * Toplevel declarations for FFI
  */
 enum Declaration {
-  /** `borrowed`: for each parameter, whether the caller keeps its argument alive during the call (see [[ReferenceCounting]]) */
-  case Extern(name: String, parameters: Environment, borrowed: List[Boolean], returnType: Type, async: Boolean, body: ExternBody[ExternSplice])
+  /** `borrows`: the names of the parameters whose arguments the caller keeps alive during the call (see [[ReferenceCounting]]) */
+  case Extern(name: String, parameters: Environment, returnType: Type, borrows: List[String], async: Boolean, body: ExternBody[ExternSplice])
   case ExternType(name: String, tparams: List[String], body: ExternBody[Nothing])
   case ExternInterface(name: String, tparams: List[String], body: ExternBody[Nothing])
   case Include(featureFlag: FeatureFlag, contents: String)
@@ -108,7 +108,6 @@ case class Definition(label: Label, body: Statement)
  *     │─ [[ Hole ]]
  *     │─ [[ Share ]]
  *     │─ [[ Erase ]]
- *     │─ [[ Consume ]]
  *
  * --------------------------------------------------
  */
@@ -127,8 +126,8 @@ enum Statement {
   /**
    * e.g. switch v { (x1, ...) => s1; ... }
    *
-   * The switch inspects `v` without consuming it: the clauses bind its fields, which stay owned by `v`
-   * (see [[Consume]]).
+   * The switch inspects `v` without consuming it: the clauses bind its fields, which stay owned by `v`.
+   * A clause that needs a field after erasing `v` shares it before.
    */
   case Switch(scrutinee: Variable, clauses: List[(Int, Clause)], default: Option[Clause])
 
@@ -220,6 +219,11 @@ enum Statement {
   case LiteralBool(name: Variable, value: Boolean, rest: Statement)
 
   /**
+   * let x = (); s
+   */
+  case LiteralUnit(name: Variable, rest: Statement)
+
+  /**
    * let x = "hello"; s
    */
   case LiteralUTF8String(name: Variable, utf8: Array[Byte], rest: Statement)
@@ -247,15 +251,6 @@ enum Statement {
    * e.g. erase v; s
    */
   case Erase(value: Variable, rest: Statement)
-
-  /**
-   * e.g. consume v (x1, ...); s
-   *
-   * In a clause of a switch on `v` that binds the fields `x1, ...`: consumes `v`, after which the
-   * fields that `s` uses are values of their own (the others are erased). Means the same as sharing
-   * the fields that `s` uses and erasing `v`.
-   */
-  case Consume(value: Variable, fields: Environment, rest: Statement)
 }
 export Statement.*
 
@@ -281,6 +276,7 @@ enum Type {
   case Int()
   case Byte()
   case Bool()
+  case Unit()
   case Double()
   case Reference(tpe: Type)
   case CTpe(tpe: CType)
@@ -293,8 +289,6 @@ object builtins {
    * Blocks types are interfaces with a single operation.
    */
   val Apply: Tag = 0
-
-  val Unit: Tag = 0
 
   val True: Tag = 1
   val False: Tag = 0

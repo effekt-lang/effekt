@@ -1,0 +1,7 @@
+// `default` is an opt-in, so there are no warnings
+extern default ""
+
+extern def unused(): Int = default "1"
+extern type Unused = default "unused"
+
+def main() = println("ok")

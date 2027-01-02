@@ -35,7 +35,7 @@ object ExplicitCapabilities extends Phase[Typechecked, Typechecked], Rewrite {
       val capabilities = Context.annotation(Annotations.BoundCapabilities, f)
       val capParams = capabilities.map(definitionFor)
       f.copy(bparams = (bps.unspan ++ capParams).spanned(bps.span), body = rewrite(body))
-    case extDef @ ExternDef(capture, id, tparams, vparams, bparams, ret, bodies, doc, span) =>
+    case extDef @ ExternDef(capture, id, tparams, vparams, _, bparams, ret, bodies, doc, span) =>
       val rewrittenBodies = bodies.map { rewrite }
       extDef.copy(bodies = rewrittenBodies)
   }

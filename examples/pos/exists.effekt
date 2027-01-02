@@ -8,7 +8,7 @@ def test1() = {
   val stringBox = Op("hello!", box { (x, y) => x ++ y }, box { e => e});
 
   def combineAndPrint(op: Exists): Unit = op match {
-    case Op(el, combine, show) => println(show(combine(el, el)))
+    case Op[A](el, combine, show) => println(show(combine(el, el)))
   }
 
   combineAndPrint(intBox)
@@ -20,11 +20,11 @@ def test2() = {
   val stringBox = Op("hello!", box { (x, y) => x ++ y }, box { e => e });
 
   def repack(op: Exists): Exists = op match {
-    case Op(el, combine, show) => Op(el, combine, show)
+    case Op[A](el, combine, show) => Op(el, combine, show)
   }
 
   def combineAndPrint(op: Exists): Unit = op match {
-    case Op(el, combine, show) => println(show(combine(el, el)))
+    case Op[A](el, combine, show) => println(show(combine(el, el)))
   }
 
   combineAndPrint(repack(intBox))

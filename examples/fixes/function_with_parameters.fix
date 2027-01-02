@@ -1,0 +1,7 @@
+def increment(x: Int): Int = x + 1
+def main() = { val f = increment; () }
+                       ↑       ↑
+
+/// FIX(0, 1): Use `box increment` to pass it as a value.
+def increment(x: Int): Int = x + 1
+def main() = { val f = box increment; () }

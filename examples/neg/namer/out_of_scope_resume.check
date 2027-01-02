@@ -1,0 +1,7 @@
+[error] examples/neg/namer/out_of_scope_resume.effekt:4:9: Cannot find a function named `resume`. [namer]
+4    try { resume(1) } with Cell { def get() = resume(1) }
+           ^^^^^^
+
+   * note: There is a `resume` bound here, but not in the current scope.
+4  |    try { resume(1) } with Cell { def get() = resume(1) }
+   |                                  ^^^^^^^^^^^^^^^^^^^^^

@@ -130,10 +130,8 @@ def primNot(b: Bool) = if (b) false else true
 extern def not(b: Bool) at {}: Bool =
   js "!${b}"
   llvm """
-    %p = extractvalue %Pos ${b}, 0
-    %q = xor i64 1, %p
-    %adt_q = insertvalue %Pos zeroinitializer, i64 %q, 0
-    ret %Pos %adt_q
+    %q = xor %Bool ${b}, true
+    ret %Bool %q
   """
   default { primNot(b) }
 ```

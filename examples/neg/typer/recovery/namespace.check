@@ -1,0 +1,12 @@
+[error] examples/neg/typer/recovery/namespace.effekt:6:3: Unhandled control effects on extern defs not allowed [typer]
+6    extern def bad(): Int / boom = js "1"
+     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[error] examples/neg/typer/recovery/namespace.effekt:7:22: Expected Bool but got Int. [typer]
+7    def next(): Bool = 4
+                        ^
+[error] examples/neg/typer/recovery/namespace.effekt:9:24: Expected Bool but got Int. [typer]
+9      def last(): Bool = 5
+                          ^
+[error] examples/neg/typer/recovery/namespace.effekt:13:21: Expected Bool but got Int. [typer]
+13  def after(): Bool = 6
+                        ^

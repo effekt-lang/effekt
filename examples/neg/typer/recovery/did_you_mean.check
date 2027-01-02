@@ -1,0 +1,8 @@
+[error] examples/neg/typer/recovery/did_you_mean.effekt:4:20: Wrong number of arguments to one: expected 1 value argument, but got 2 value arguments [typer]
+4  def size(x: Int) = one(1, 2)
+                      ^^^^^^^^^
+[error] examples/neg/typer/recovery/did_you_mean.effekt:7:11: Cannot typecheck call to sizze. Does a function/method with that name exist? [typer]
+7    val x = 1.sizze()
+             ^^^^^^^^^
+
+   * help: Did you mean size?

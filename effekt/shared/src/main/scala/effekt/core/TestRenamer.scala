@@ -114,8 +114,8 @@ class TestRenamer(names: Names = Names(Map.empty), prefix: String = "$", preserv
 
     case core.Var(ref, init, capt, body) =>
       val resolvedInit = rewrite(init)
-      val resolvedCapt = rewrite(capt)
-      withBinding(ref) { core.Var(rewrite(ref), resolvedInit, resolvedCapt, rewrite(body)) }
+      // binds the variable and its capture
+      withBindings(List(ref, capt)) { core.Var(rewrite(ref), resolvedInit, rewrite(capt), rewrite(body)) }
 
     case core.Get(id, tpe, ref, capt, body) =>
       val resolvedRef = rewrite(ref)
@@ -186,7 +186,7 @@ class TestRenamer(names: Names = Names(Map.empty), prefix: String = "$", preserv
   }
 
   override def rewrite(e: Extern): Extern = e match {
-    case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, borrowed, bparams, ret, annotatedCapture, body) => {
+    case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, bparams, ret, annotatedCapture, borrows, body) => {
       // We don't use withBinding(id) here, because top-level ids are pre-collected.
       withBindings(tparams ++ cparams ++ vparams.map(_.id) ++ bparams.map(_.id)) {
           Extern.Def(
@@ -195,10 +195,10 @@ class TestRenamer(names: Names = Names(Map.empty), prefix: String = "$", preserv
             tparams map rewrite,
             cparams map rewrite,
             vparams map rewrite,
-            borrowed,
             bparams map rewrite,
             rewrite(ret),
             rewrite(annotatedCapture),
+            borrows map rewrite,
             rewrite(body)
           )
         }

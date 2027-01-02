@@ -32,7 +32,7 @@ import scala.annotation.tailrec
  * All trees will be annotated with intermediate types (and effects). This is useful for
  * IDE support.
  * Also, after type checking, all definitions of the file will be annotated with their type.
- * On errors, only the annotations produced before the failure are guaranteed to be available.
+ * If a toplevel definition fails, only its annotations produced before the failure are guaranteed to be available.
  *
  * Invariants:
  * -----------
@@ -70,14 +70,16 @@ object Typer extends Phase[NameResolved, Typechecked] {
               flowingInto(builtins.toplevelCaptures) {
                 // We split the type-checking of definitions into "pre-check" and "check"
                 // to allow mutually recursive defs
-                tree.defs.foreach { d => precheckDef(d) }
-                tree.defs.foreach { d =>
-                  val Result(_, effs) = synthDef(d)
-                  val unhandled = effs.toEffects
-                  if (unhandled.nonEmpty)
-                    Context.at(d) {
-                      Context.error(pretty"Unhandled effects ${unhandled}")
-                    }
+                tree.toplevel.foreach { d => Context.recovering(d) { precheckDef(d) } }
+                tree.toplevel.foreach { d =>
+                  Context.recovering(d) {
+                    val Result(_, effs) = synthDef(d)
+                    val unhandled = effs.toEffects
+                    if (unhandled.nonEmpty)
+                      Context.at(d) {
+                        Context.error(pretty"Unhandled effects ${unhandled}")
+                      }
+                  }
                 }
               }
             }
@@ -450,8 +452,6 @@ object Typer extends Phase[NameResolved, Typechecked] {
           }
           val existentials = existentialParams.map(ValueTypeRef.apply)
 
-          Context.annotateTypeParameters(d, existentialParams)
-
           // the captures of this clause's capabilities, in the order the declared effects are passed
           def freshCparamsForEffects() = declared.effects.toList.map { tpe => CaptureParam(tpe.name) }
 
@@ -646,7 +646,7 @@ object Typer extends Phase[NameResolved, Typechecked] {
     case p @ source.LiteralPattern(lit, _) =>
       Context.requireSubtype(sc, lit.tpe, ErrorContext.PatternMatch(sc, lit.tpe, p))
       Map.empty
-    case p @ source.TagPattern(id, patterns, _) =>
+    case p @ source.TagPattern(id, tparams, patterns, _) =>
 
       // symbol of the constructor we match against
       val sym: Constructor = p.definition
@@ -656,12 +656,20 @@ object Typer extends Phase[NameResolved, Typechecked] {
 
       // create fresh unification variables
       val freshUniversals   = universals.map { t => Context.freshTypeVar(t, pattern) }
-      // create fresh **bound** variables
-      val freshExistentials = existentials.map { t => TypeVar.TypeParam(t.name, t.decl) }
 
-      Context.annotateTypeParameters(p, freshExistentials)
+      if (tparams.size != existentials.size) {
+        if (existentials.isEmpty)
+          Context.abort(pretty"Constructor ${sym.name} does not have existential type parameters, but the pattern binds ${tparams.size}.")
+        else {
+          val expected = existentials.map(t => util.show(t)).mkString("[", ", ", "]")
+          Context.abort(pretty"Pattern needs to bind the existential type parameters ${expected} of constructor ${sym.name}, but it binds ${tparams.size}.")
+        }
+      }
 
-      val targs = (freshUniversals ++ freshExistentials).map { t => ValueTypeRef(t) }
+      // the existentials are **bound** by the pattern
+      val boundExistentials = tparams.map { tparam => tparam.symbol.asTypeParam }
+
+      val targs = (freshUniversals ++ boundExistentials).map { t => ValueTypeRef(t) }
 
       // (4) Compute blocktype of this constructor with rigid type vars
       // i.e. Cons : `(?t1, List[?t1]) => List[?t1]`
@@ -766,7 +774,7 @@ object Typer extends Phase[NameResolved, Typechecked] {
           Context.bind(obj, cap)
       }
 
-    case d @ source.ExternDef(cap, id, tps, vps, bps, tpe, body, doc, span) =>
+    case d @ source.ExternDef(cap, id, tps, vps, _, bps, tpe, body, doc, span) =>
       val fun = d.symbol
 
       Context.bind(fun, fun.toType, fun.capture)
@@ -806,9 +814,6 @@ object Typer extends Phase[NameResolved, Typechecked] {
         wellformed(tpe)
         Context.bind(field, tpe, CaptureSet())
       }
-
-    case d @ source.NamespaceDef(name, defs, doc, span) =>
-      defs.map(precheckDef)
 
     case d: source.TypeDef => wellformed(d.symbol.tpe)
     case d: source.EffectDef => d.symbol.effs.foreach { wellformed }
@@ -950,7 +955,7 @@ object Typer extends Phase[NameResolved, Typechecked] {
           }
         }
 
-      case d @ source.ExternDef(captures, id, tps, vps, bps, tpe, bodies, doc, span) => Context.withUnificationScope {
+      case d @ source.ExternDef(captures, id, tps, vps, _, bps, tpe, bodies, doc, span) => Context.withUnificationScope {
         val sym = d.symbol
         sym.vparams foreach Context.bind
         sym.bparams foreach Context.bind
@@ -981,13 +986,6 @@ object Typer extends Phase[NameResolved, Typechecked] {
         Result((), Pure)
       }
 
-      case d @ source.NamespaceDef(name, defs, doc, span) =>
-        defs
-          .map(synthDef)
-          .foldLeft(Result((), Pure)) {
-            case (Result(_, acc), Result(_, effs)) => Result((), effs ++ acc)
-          }
-
       // all other definitions have already been prechecked
       case d =>
         Result((), Pure)
@@ -1014,6 +1012,11 @@ object Typer extends Phase[NameResolved, Typechecked] {
 
       // (2) Check wellformedness (that type, value, block params and args align)
       assertArgsParamsAlign(name = None, Aligned(tparams, tps), Aligned(vparams, vps), Aligned(bparams, bps.map(_.tpe)))
+
+      if (tparams.isEmpty && tps.nonEmpty) {
+        val missing = tps.map(t => util.show(t)).mkString("[", ", ", "]")
+        Context.abort(pretty"Block argument needs to bind the type parameters ${missing}.")
+      }
 
       // (3) Substitute type parameters
       val typeParams = tparams.map { p => p.symbol.asTypeParam }
@@ -1362,7 +1365,7 @@ object Typer extends Phase[NameResolved, Typechecked] {
   )(check: TermSymbol => Result[ValueType])(using Context): Result[ValueType] = {
 
     def candidate(sym: TermSymbol, failure: Option[Failure]) =
-      Candidate(sym, candidateType(sym), failure, Context.definitionTreeOption(sym))
+      Candidate(sym, Try { candidateType(sym) }.toOption, failure, Context.definitionTreeOption(sym))
 
     resolveOverloaded(scopes.iterator.map(inReportedOrder))(sym => tryCandidate(check(sym))) match {
       case Outcome.Resolved(sym, (tpe, st)) =>
@@ -1864,6 +1867,44 @@ trait TyperOps extends ContextOps { self: Context =>
    */
   private [typer] var annotations: Annotations = Annotations.empty
 
+  //<editor-fold desc="(0) Recovery">
+
+  // the toplevel definitions that failed so far
+  private var failed: Set[Symbol] = Set.empty
+
+  /**
+   * Checks a toplevel definition on its own, so that the others can still be checked if it fails.
+   *
+   * What was inferred before the failure is only kept for the IDE: the others start from the typer state before.
+   */
+  private[typer] def recovering(d: source.Def)(check: => Unit): Unit = {
+    val before = backupTyperstate()
+    try { check } catch {
+      case FatalPhaseError(msg) =>
+        if (!msg.reason.isCascade) report(msg)
+        commitTypeAnnotations()
+        restoreTyperstate(before)
+        symbolOption(d.id).foreach { sym =>
+          failed += sym
+          solveCapture(sym)
+        }
+    }
+  }
+
+  // usually solved when leaving the scope of the definition, but checking a failed one does not get there
+  private def solveCapture(s: Symbol): Unit = s match {
+    case s: BlockSymbol => annotations.get(Annotations.Captures, s) match {
+      case Some(capt: CaptUnificationVar) => forceSolve(List(capt))
+      case _ => ()
+    }
+    case _ => ()
+  }
+
+  private def noTypeFor(s: Symbol)(otherwise: => Nothing): Nothing =
+    if (failed contains s) abort(UnavailableType(s)) else otherwise
+
+  //</editor-fold>
+
   //<editor-fold desc="(1) Unification">
 
   /**
@@ -1961,7 +2002,9 @@ trait TyperOps extends ContextOps { self: Context =>
   // first tries to find the type in the local typing context
   // if not found, it tries the global DB, since it might be a symbol of an already checked dependency
   private[typer] def lookup(s: ValueSymbol) =
-    annotations.getOrElse(Annotations.ValueType, s, valueTypeOf(s))
+    annotations.get(Annotations.ValueType, s).orElse(valueTypeOption(s)).getOrElse {
+      noTypeFor(s) { panic(pretty"Cannot find value type for ${s}") }
+    }
 
   private[typer] def lookup(s: BlockSymbol) = (lookupBlockType(s), lookupCapture(s))
 
@@ -1977,18 +2020,21 @@ trait TyperOps extends ContextOps { self: Context =>
         abort(pretty"Cannot find `resume`.") {
           help(pretty"Maybe you are trying to resume inside of an object literal and not as part of `try { ... } with ...`?")
         }
-       else
+       else noTypeFor(s) {
         abort(pretty"Cannot find type for ${s.name} -- forward uses and recursive functions need annotated return types.")
+       }
      }
 
   private[typer] def lookupBlockType(s: BlockSymbol): BlockType =
-    annotations.get(Annotations.BlockType, s).orElse(blockTypeOption(s)).getOrElse(abort(pretty"Cannot find type for ${s.name}."))
+    annotations.get(Annotations.BlockType, s).orElse(blockTypeOption(s)).getOrElse {
+      noTypeFor(s) { abort(pretty"Cannot find type for ${s.name}.") }
+    }
 
   private[typer] def lookupCapture(s: BlockSymbol) =
     annotations.get(Annotations.Captures, s).orElse(captureOfOption(s)).getOrElse {
       s match {
         case b: TrackedParam => CaptureSet(b.capture)
-        case _ => panic(pretty"Shouldn't happen: we do not have a capture for ${s}, yet.")
+        case _ => noTypeFor(s) { panic(pretty"Shouldn't happen: we do not have a capture for ${s}, yet.") }
       }
     }
 
@@ -2047,9 +2093,6 @@ trait TyperOps extends ContextOps { self: Context =>
   private[typer] def annotateInferredEffects(t: Tree, e: Effects) =
     annotations.update(Annotations.InferredEffect, t, e)
 
-  private[typer] def annotateTypeParameters(t: source.TagPattern | source.OpClause, tparams: List[TypeVar]): Unit =
-    annotations.update(Annotations.TypeParameters, t, tparams)
-
   private[typer] def annotateTypeArgs(call: source.CallLike, targs: List[symbols.ValueType]): Unit = {
     // apply what we know before saving
     annotations.update(Annotations.TypeArguments, call, targs map this.unification)
@@ -2074,6 +2117,7 @@ trait TyperOps extends ContextOps { self: Context =>
   private[typer] def initTyperstate(): Unit = {
     annotations = Annotations.empty
     capabilityScope = GlobalCapabilityScope
+    failed = Set.empty
     this.init()
   }
 
@@ -2097,7 +2141,6 @@ trait TyperOps extends ContextOps { self: Context =>
     annotations.updateAndCommit(Annotations.BlockType) { case (t, tpe) => subst.substitute(tpe) }
     annotations.updateAndCommit(Annotations.Captures) { case (t, capt) => subst.substitute(capt) }
     annotations.updateAndCommit(Annotations.ShouldCoerce) { case (t, coercion) => coercion }
-    annotations.updateAndCommit(Annotations.TypeParameters) { case (t, tparams) => tparams }
 
     // Update and write out all inferred types and captures for LSP support
     // This info is currently also used by Transformer!

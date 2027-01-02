@@ -1,0 +1,6 @@
+[error] examples/neg/typer/mismatch/issue1197.effekt:10:12: Expected type [typer]
+  T
+but got type
+  Unit => TypeWrapper[T] at ?C
+10      typeOf(box resume)
+               ^^^^^^^^^^

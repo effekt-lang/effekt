@@ -96,7 +96,7 @@ case class ModuleDecl(
    */
   def typecheck()(using ErrorReporter): Unit =
     Type.typecheck(this)
-    freeVariables.assertClosed(this)
+    checkNames(this)
 
   lazy val size: Int = sizes.size(this)
 }
@@ -122,8 +122,7 @@ case class Property(id: Id, tpe: BlockType) extends Tree
 enum Extern extends Tree {
   case Data(id: Id, tparams: List[Id], body: ExternBody[Nothing])
   case Interface(id: Id, tparams: List[Id], body: ExternBody[Nothing])
-  /** `borrowed`: for each value parameter, whether it is marked `borrow` (see [[effekt.machine.ReferenceCounting]]) */
-  case Def(id: Id, qualifiedSignature: QualifiedSignature, tparams: List[Id], cparams: List[Id], vparams: List[ValueParam], borrowed: List[Boolean], bparams: List[BlockParam], ret: ValueType, annotatedCapture: Captures, body: ExternBody[ExternSplice])
+  case Def(id: Id, qualifiedSignature: QualifiedSignature, tparams: List[Id], cparams: List[Id], vparams: List[ValueParam], bparams: List[BlockParam], ret: ValueType, annotatedCapture: Captures, borrows: List[Id], body: ExternBody[ExternSplice])
   case Include(featureFlag: FeatureFlag, contents: String)
 }
 
@@ -577,8 +576,8 @@ object Tree {
     }
     def rewrite(e: Extern): Extern = e match {
       case e @ (Extern.Data(_,_,_) | Extern.Include(_,_) | Extern.Interface(_,_,_)) => e
-      case Extern.Def(id, qualifiedSignature, tps, cps, vps, borrowed, bps, ret, capts, body) =>
-        Extern.Def(rewrite(id), qualifiedSignature, tps map rewrite, cps map rewrite, vps map rewrite, borrowed, bps map rewrite, rewrite(ret), rewrite(capts), rewrite(body))
+      case Extern.Def(id, qualifiedSignature, tps, cps, vps, bps, ret, capts, borrows, body) =>
+        Extern.Def(rewrite(id), qualifiedSignature, tps map rewrite, cps map rewrite, vps map rewrite, bps map rewrite, rewrite(ret), rewrite(capts), borrows map rewrite, rewrite(body))
     }
     def rewrite(d: Declaration): Declaration = d match {
       case Declaration.Data(id, tparams, constructors) =>
@@ -835,9 +834,9 @@ object Tree {
     }
 
     def rewrite(e: Extern): Extern = e match {
-      case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, borrowed, bparams, ret, annotatedCapture, body) =>
-        Extern.Def(rewrite(id), qualifiedSignature, tparams.map(rewrite), cparams.map(rewrite), vparams.map(rewrite), borrowed, bparams.map(rewrite),
-          rewrite(ret), rewrite(annotatedCapture), rewrite(body).run())
+      case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, bparams, ret, annotatedCapture, borrows, body) =>
+        Extern.Def(rewrite(id), qualifiedSignature, tparams.map(rewrite), cparams.map(rewrite), vparams.map(rewrite), bparams.map(rewrite),
+          rewrite(ret), rewrite(annotatedCapture), borrows.map(rewrite), rewrite(body).run())
       case Extern.Include(featureFlag, contents) => e
       case Extern.Data(id, tparams, body) => Extern.Data(rewrite(id), tparams.map(rewrite), body)
       case Extern.Interface(id, tparams, body) => Extern.Interface(rewrite(id), tparams.map(rewrite), body)
@@ -991,8 +990,8 @@ object Tree {
     }
     def rewrite(e: Extern)(using Ctx): Extern = e match {
       case e @ (Extern.Data(_,_,_) | Extern.Include(_,_) | Extern.Interface(_,_,_)) => e
-      case Extern.Def(id, qualifiedSignature, tps, cps, vps, borrowed, bps, ret, capts, body) =>
-        Extern.Def(rewrite(id), qualifiedSignature, tps map rewrite, cps map rewrite, vps map rewrite, borrowed, bps map rewrite, rewrite(ret), rewrite(capts), rewrite(body))
+      case Extern.Def(id, qualifiedSignature, tps, cps, vps, bps, ret, capts, borrows, body) =>
+        Extern.Def(rewrite(id), qualifiedSignature, tps map rewrite, cps map rewrite, vps map rewrite, bps map rewrite, rewrite(ret), rewrite(capts), borrows map rewrite, rewrite(body))
     }
     def rewrite(d: Declaration)(using Ctx): Declaration = d match {
       case Declaration.Data(id, tparams, constructors) =>
@@ -1486,48 +1485,85 @@ object freeVariables {
     case Toplevel.Def(id, block) => block.free
     case Toplevel.Val(id, binding) => binding.free
   }
+}
 
-  def assertClosed(m: ModuleDecl): Unit = m match {
-    // TODO check that all free variables are bound in the module after subtracting
-    //   bound toplevel ids
-    case ModuleDecl(path, includes, declarations, externs, definitions, exports) =>
-      val boundBlocks = definitions.collect {
-        case Toplevel.Def(id, block) => BlockParam(id, block.tpe, block.capt)
-      } ++ externs.collect {
-        case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, _, bparams, ret, capt, _) =>
-          BlockParam(id, BlockType.Function(tparams, cparams, vparams.map(_.tpe), bparams.map(_.tpe), List(ret)), capt)
-      }
+/**
+ * Checks that every name is bound, and that it is used with the type of its binder.
+ *
+ * Like in the rest of the type checker, captures are ignored.
+ */
+object checkNames extends Tree.Query[checkNames.Scope, Unit] {
 
-      val boundValues = definitions.collect {
-        case Toplevel.Val(id, expr) => ValueParam(id, Type.single(expr.tpe))
-      }
+  case class Scope(values: Map[Id, ValueType], blocks: Map[Id, BlockType]) {
+    def value(id: Id, tpe: ValueType): Scope = copy(values = values.updated(id, tpe))
+    def block(id: Id, tpe: BlockType): Scope = copy(blocks = blocks.updated(id, tpe))
+    def params(vparams: List[ValueParam], bparams: List[BlockParam]): Scope =
+      Scope(values ++ vparams.map(p => p.id -> p.tpe), blocks ++ bparams.map(p => p.id -> p.tpe))
+  }
 
-      def assertClosed(free: Free): Unit =
-        val toplevel = free.without(boundValues, boundBlocks)
+  def empty = ()
+  def combine = (_, _) => ()
 
-        assert(toplevel.freeIds.isEmpty, {
-          val freeBlocks = toplevel.blocks.toMap.map { case (id, (tpe, capt)) => s"${util.show(id)}: ${util.show(tpe)} @ ${capt.map(util.show).mkString("{", ", ", "}")}" }
-          val freeValues = toplevel.values.toMap.map { case (id, tpe) => s"${util.show(id)}: ${util.show(tpe)}" }
-          s"Toplevel program should be closed, but got:\n${ freeBlocks.mkString("\n") }\n\n${freeValues.mkString("\n")}"
-        })
+  def apply(m: ModuleDecl): Unit = {
+    val values = m.definitions.collect { case Toplevel.Val(id, binding) => id -> Type.single(binding.tpe) }
+    val blocks = m.definitions.collect { case Toplevel.Def(id, block) => id -> block.tpe }
+    val externs = m.externs.collect {
+      case Extern.Def(id, _, tparams, cparams, vparams, bparams, ret, _, _, _) =>
+        id -> BlockType.Function(tparams, cparams, vparams.map(_.tpe), bparams.map(_.tpe), List(ret))
+    }
+    given toplevel: Scope = Scope(values.toMap, (blocks ++ externs).toMap)
+    m.definitions.foreach(query)
+    m.externs.foreach {
+      case d: Extern.Def => query(d.body)(using toplevel.params(d.vparams, d.bparams))
+      case _ => ()
+    }
+  }
 
-      definitions.foreach {
-        case Toplevel.Def(id, block) => assertClosed(block.free)
-        case Toplevel.Val(id, binding) => assertClosed(binding.free)
-      }
+  private def used(id: Id, tpe: ValueType)(using scope: Scope): Unit =
+    val bound = scope.values.get(id)
+    if !bound.exists(Type.equals(_, tpe)) then mismatch(id, tpe, bound)
 
-      externs.foreach {
-        case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, _, bparams, ret, annotatedCapture, body) =>
-          val splices = body match {
-            case ExternBody.StringExternBody(featureFlag, contents) => contents.args
-            case ExternBody.Unsupported(_) => Nil
-          }
-          val exprs = splices.collect { case ExternSplice.Value(e) => e }
-          assertClosed(all(exprs, (splice: Expr) => splice.free).without(vparams, bparams))
+  private def used(id: Id, tpe: BlockType)(using scope: Scope): Unit =
+    val bound = scope.blocks.get(id)
+    if !bound.exists(Type.equals(_, tpe)) then mismatch(id, tpe, bound)
 
-        case Extern.Include(featureFlag, contents) => ()
-        case Extern.Data(id, tparams, body) => ()
-        case Extern.Interface(id, tparams, body) => ()
-      }
+  private def mismatch(id: Id, used: Type, bound: Option[Type]) =
+    val binder = bound.fold("is not bound") { tpe => s"is bound with type ${util.show(tpe)}" }
+    throw TypeError(s"${util.show(id)} is used with type ${util.show(used)}, but ${binder}", Nil)
+
+  override def pure(using Scope) = {
+    case Expr.ValueVar(id, tpe) => used(id, tpe)
+  }
+
+  override def block(using scope: Scope) = {
+    case Block.BlockVar(id, tpe, _) => used(id, tpe)
+    case Block.BlockLit(_, _, vparams, bparams, body) => query(body)(using scope.params(vparams, bparams))
+  }
+
+  override def operation(using scope: Scope) = {
+    case Operation(_, _, _, vparams, bparams, body) => query(body)(using scope.params(vparams, bparams))
+  }
+
+  override def stmt(using scope: Scope) = {
+    case Stmt.Def(id, block, body) =>
+      given Scope = scope.block(id, block.tpe)
+      query(block); query(body)
+    case Stmt.Let(id, binding, body) =>
+      query(binding); query(body)(using scope.value(id, binding.tpe))
+    case s @ Stmt.ImpureApp(id, callee, _, vargs, bargs, body) =>
+      query(callee); vargs.foreach(query); bargs.foreach(query)
+      query(body)(using scope.value(id, Type.bindingType(s)))
+    case Stmt.Val(ids, binding, body) =>
+      query(binding); query(body)(using scope.params(ids.zip(binding.tpe).map(ValueParam.apply), Nil))
+    case Stmt.Alloc(id, init, region, body) =>
+      query(init); used(region, Type.TRegion); query(body)(using scope.block(id, Type.TState(init.tpe)))
+    case Stmt.Var(ref, init, _, body) =>
+      query(init); query(body)(using scope.block(ref, Type.TState(init.tpe)))
+    case Stmt.Get(id, tpe, ref, _, body) =>
+      used(ref, Type.TState(tpe)); query(body)(using scope.value(id, tpe))
+    case Stmt.Put(ref, _, value, body) =>
+      used(ref, Type.TState(value.tpe)); query(value); query(body)
+    case Stmt.Shift(prompt, k, body) =>
+      query(prompt); query(body)(using scope.block(k.id, k.tpe))
   }
 }

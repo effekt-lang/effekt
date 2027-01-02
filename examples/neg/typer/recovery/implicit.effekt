@@ -1,0 +1,11 @@
+// An implicit argument that failed itself is not reported at every call
+
+type T { MkT() }
+def one(x: Int): Int = x
+
+def shown(t: T) = one(1, 2)
+def useShown(t: T) { ?shown: T => String }: String = shown(t)
+
+def uses() = useShown(MkT())
+
+def main() = ()

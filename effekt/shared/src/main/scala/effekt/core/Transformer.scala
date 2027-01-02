@@ -88,7 +88,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
       List(core.Interface(interface, interface.tparams,
         interface.operations.map { op => core.Property(op, operationAtDeclaration(interface.tparams, op)) }))
 
-    case f @ source.ExternDef(id, _, vps, bps, _, _, bodies, doc, span) =>
+    case f @ source.ExternDef(id, _, vps, bps, borrows, _, _, bodies, doc, span) =>
       val sym@ExternFunction(name, tps, _, _, ret, effects, capt, _, _) = f.symbol
       util.assert(effects.isEmpty)
       val moduleName = Context.module.name
@@ -98,14 +98,14 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
         case source.ExternBody.StringExternBody(ff, body, span) :: Nil =>
           ExternBody.StringExternBody(ff, Template(body.strings, body.args.map {
             case source.ExternSplice.Value(arg) => ExternSplice.Value(transformAsExpr(arg))
-            case source.ExternSplice.TypeArg(tpe) => ExternSplice.TypeArg(transform(Context.resolvedType(tpe).asInstanceOf[ValueType]))
+            case source.ExternSplice.TypeArg(id) => ExternSplice.TypeArg(core.ValueType.Var(Context.symbolOf(id)))
           }))
         case source.ExternBody.Unsupported(missing) :: Nil =>
           ExternBody.Unsupported(missing)
         case _ =>
           Context.abort("Externs should be resolved and desugared before core.Transformer")
       }
-      List(Extern.Def(sym, qualifiedSignature, tps, cps.unspan, vps.unspan map transform, vps.unspan.map(_.isBorrowed), bps.unspan map transform, transform(ret), transform(capt), tBody))
+      List(Extern.Def(sym, qualifiedSignature, tps, cps.unspan, vps.unspan map transform, bps.unspan map transform, transform(ret), transform(capt), borrows.map(_.symbol), tBody))
 
     case e @ source.ExternInclude(ff, path, contents, _, doc, span) =>
       List(Extern.Include(ff, contents.get))
@@ -289,8 +289,16 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
                 Stmt.Return(List(Expr.ValueVar(result, transform(restpe))))))
           }
 
+          // [[ resume ]] = { {h} => resume(k) { h {g} } }
+          def etaExpandResume(k: BlockVar, blocks: List[BlockVar]): BlockLit = {
+            val List(param) = bparamtps.map { t => val id = Id("h"); core.BlockParam(id, transform(t.tpe), Set(id)) } : @unchecked
+            BlockLit(Nil, List(param.id), Nil, List(param),
+              Resume(k, App(core.BlockVar(param.id, param.tpe, param.capt), Nil, Nil, blocks)))
+          }
+
           sym match {
             case _: ValueSymbol => transformUnbox(tree)
+            case f: BlockSymbol if Context.resumptions.isDefinedAt(f) => etaExpandResume.tupled(Context.resumptions(f))
             case cns: Constructor => etaExpandConstructor(cns)
             case f: ExternFunction if callingConvention(f) == CallingConvention.Pure => etaExpandPure(f)
             case f: ExternFunction if callingConvention(f) == CallingConvention.Direct => etaExpandDirect(f)
@@ -328,12 +336,11 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
     // [[ while(cond) { body } ]] =
     //   def loop$13() = if ([[cond]]) { [[ body ]]; loop$13() } else { return () }
     //   loop$13()
-    case source.While(guards, body, default, _) =>
+    case loop @ source.While(guards, body, default, _) =>
       val loopName = TmpBlock("while")
       val loopType = core.BlockType.Function(Nil, Nil, Nil, Nil, List(core.Type.TUnit))
 
-      // TODO double check: probably we are forgetting the capture of the guards!
-      val loopCapt = transform(Context.inferredCapture(body))
+      val loopCapt = transform(Context.inferredCapture(loop))
       val loopCall = Stmt.App(core.BlockVar(loopName, loopType, loopCapt), Nil, Nil, Nil)
 
       val thenBranch = Stmt.Val(List(TmpValue("while_thn")),
@@ -419,10 +426,12 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
         transform(prog)
       }
 
-      // A handler is abortive if no clause resumes: each clause is `shift(p) { k => def resume = ...; s }`
-      // where `resume` does not occur in `s`.
+      // A handler is abortive if no clause uses its continuation `k`. Clauses can start with the definition
+      // `def resume(y) = resume(k) { return y }`, which does not count if `resume` is not used.
       val abortive = implementations.forall { _.operations.forall {
-        case core.Operation(_, _, _, _, _, core.Shift(_, _, core.Stmt.Def(resume, _, rest))) => !rest.free.contains(resume)
+        case core.Operation(_, _, _, _, _, core.Shift(_, k, core.Stmt.Def(id, block, rest))) if !rest.free.contains(id) =>
+          !rest.free.contains(k.id)
+        case core.Operation(_, _, _, _, _, core.Shift(_, k, body)) => !body.free.contains(k.id)
         case _ => false
       }}
 
@@ -594,9 +603,10 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
               // [[ def op(x) = ... resume123 { {f} => ... } ... ]]
               //   =
               // def op(x) {g} = shift(p) { k =>
-              //   def resume123 {h} = resume(k) { h {g} }
-              //   ... resume123 { {f} => ... } ...
+              //   ... resume(k) { def h {f} = ...; h {g} } ...
               // }
+              //
+              // If `resume123` is not called directly, it is eta-expanded to `{ {h} => resume(k) { h {g} } }`.
               //
               // Again the typing is wrong in core now. `g` will be tracked, but resume should subtract it.
               case BlockType.FunctionType(_, _, List(Tracked(_, argTpe @ BlockType.FunctionType(_, _, _, result, _))), answer, _) =>
@@ -612,7 +622,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
                 val bparams: List[core.BlockParam] = (cps zip bps) map { case (capt, tpe) =>
                   core.BlockParam(Id("g"), tpe, Set(capt))
                 }
-                val bvars = bparams.map { b => core.BlockVar(b.id, b.tpe, b.capt) }
+                val bvars: List[core.BlockVar] = bparams.map { b => core.BlockVar(b.id, b.tpe, b.capt) }
 
                 // (1) bind the continuation (k) itself
                 val resumeCapture = transform(Context.captureOf(resumeSymbol))
@@ -621,18 +631,11 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
                 val resumeParam: core.BlockParam = core.BlockParam(resumeId, resumeTpe, resumeCapture)
                 val resumeVar: core.BlockVar = core.BlockVar(resumeId, resumeTpe, resumeCapture)
 
-                // (2) eta-expand and bind continuation as a function
-                val resumeArgId = Id("h")
-                val resumeArgCapture = Id("h")
-                val resumeArgParam: core.BlockParam = core.BlockParam(resumeArgId, resumeArgTpe, Set(resumeArgCapture))
-                val resumeArgVar: core.BlockVar = core.BlockVar(resumeArgId, resumeArgTpe, Set(resumeArgCapture))
-                val resumeFun: core.BlockLit = core.BlockLit(Nil, List(resumeArgCapture), Nil, List(resumeArgParam),
-                  core.Stmt.Resume(resumeVar, core.Stmt.App(resumeArgVar, Nil, Nil, bvars)))
+                // (2) `resume` refers to the continuation
+                Context.resumeWith(resumeSymbol, resumeVar, bvars)
 
                 core.Operation(op.definition, tps, cps, vps, bparams,
-                  core.Shift(prompt, resumeParam,
-                    core.Stmt.Def(resumeSymbol, resumeFun,
-                      insertBindings { transform(body) })))
+                  core.Shift(prompt, resumeParam, insertBindings { transform(body) }))
 
               case _ => ???
             }
@@ -659,7 +662,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
 
     def boundInPattern(p: source.MatchPattern): List[core.ValueParam] = p match {
       case p @ source.AnyPattern(id, _) => List(ValueParam(p.symbol))
-      case source.TagPattern(id, patterns, _) => patterns.flatMap(boundInPattern)
+      case source.TagPattern(id, _, patterns, _) => patterns.flatMap(boundInPattern)
       case _: source.LiteralPattern | _: source.IgnorePattern => Nil
       case source.MultiPattern(patterns, _) => patterns.flatMap(boundInPattern)
     }
@@ -669,7 +672,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
     }
     def boundTypesInPattern(p: source.MatchPattern): List[Id] = p match {
       case source.AnyPattern(id, _) => List()
-      case p @ source.TagPattern(id, patterns, _) => Context.annotation(Annotations.TypeParameters, p) ++ patterns.flatMap(boundTypesInPattern)
+      case source.TagPattern(id, tparams, patterns, _) => tparams.map(_.symbol) ++ patterns.flatMap(boundTypesInPattern)
       case _: source.LiteralPattern | _: source.IgnorePattern => Nil
       case source.MultiPattern(patterns, _) => patterns.flatMap(boundTypesInPattern)
     }
@@ -701,9 +704,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
     def transformPattern(p: source.MatchPattern): Pattern = p match {
       case source.AnyPattern(id, _) =>
         Pattern.Any(id.symbol)
-      case p @ source.TagPattern(id, patterns, _) =>
-        val tparams = Context.annotation(Annotations.TypeParameters, p)
-
+      case source.TagPattern(id, tparams, patterns, _) =>
         val allVariants: List[Id] = id.symbol match {
           case c: symbols.Constructor => c.tpe match {
             case TypeConstructor.DataType(name, tparams, constructors, decl) => constructors
@@ -713,7 +714,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
           case _ => INTERNAL_ERROR("Can only use constructors as tags.")
         }
 
-        Pattern.Tag(id.symbol, tparams, allVariants, patterns.map { p => (transformPattern(p), transform(Context.inferredTypeOf(p))) })
+        Pattern.Tag(id.symbol, tparams.map(_.symbol), allVariants, patterns.map { p => (transformPattern(p), transform(Context.inferredTypeOf(p))) })
       case source.IgnorePattern(_) =>
         Pattern.Ignore()
       case source.LiteralPattern(source.Literal(value, tpe, _), _) =>
@@ -808,6 +809,11 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
         Context.panic("Should have been translated to a method call!")
       case f: Field =>
         Context.panic("Should have been translated to a select!")
+      case f: BlockSymbol if Context.resumptions.isDefinedAt(f) =>
+        val (k, bvars) = Context.resumptions(f)
+        val block = bargsT.head
+        val id = Id("h")
+        Resume(k, core.Def(id, block, App(core.BlockVar(id, block.tpe, block.capt), Nil, Nil, bvars)))
       case f: BlockSymbol =>
         App(BlockVar(f), targs, vargsT, bargsT)
       case f: ValueSymbol =>
@@ -929,10 +935,19 @@ trait TransformerOps extends ContextOps { Context: Context =>
   private var bindings: ListBuffer[Binding] = ListBuffer()
   private var captureSubstitution: Map[Capture, core.Captures] = Map.empty
 
+  /**
+   * The continuation of each bidirectional `resume`, and the blocks that it is resumed with.
+   */
+  private[core] var resumptions: Map[BlockSymbol, (BlockVar, List[BlockVar])] = Map.empty
+
   private[core] def initTransformerState() = {
     bindings = ListBuffer()
     captureSubstitution = Map.empty
+    resumptions = Map.empty
   }
+
+  private[core] def resumeWith(resume: BlockSymbol, k: BlockVar, blocks: List[BlockVar]): Unit =
+    resumptions = resumptions.updated(resume, (k, blocks))
 
   private[core] def substitute(capture: Capture): core.Captures =
     captureSubstitution.getOrElse(capture, Set(capture))

@@ -116,6 +116,7 @@ declare void @llvm.effekt.set.sp(ptr)
 %Double = type double
 %Byte = type i8
 %Bool = type i1
+%Unit = type {}
 %Char = type i64
 
 ; Foreign imports
@@ -154,28 +155,24 @@ define private %Prompt @currentPrompt(%Stack %stack, %StackPointer %stackPointer
 }
 
 define private noalias %Prompt @freshPrompt() {
-    %prompt = call %Prompt @acquireSlotIn(ptr @effekt_stacks, i64 6) ; a 64-byte slot
+    %prompt = call %Prompt @acquireStackSlot(i64 6) ; a 64-byte slot
     store %PromptValue zeroinitializer, %Prompt %prompt, !alias.scope !13, !noalias !23
     ret %Prompt %prompt
 }
 
 ; Garbage collection
 ;
-; Objects, stacks and prompts live in slots of 48, 64 and 128 bytes and of 512 bytes times a power of four (2K, 8K, ...).
-; Stacks and prompts take their slots from one arena, objects from another; main.c maps both (each with a guard page
-; after it). An arena holds where its unused rest starts and a free list for each class of slot, where a slot's
-; class is log_2 of its size, but 3 for 48 bytes. Most objects, such as the cells of a list, fit into 48 bytes, and
-; closer together more of them fit into the cache. A slot goes onto its free list when what it holds dies (an object's eraser erases its
-; fields first) or when an object's fields were moved out (a consumer of a unique object), and is taken from there
-; before the arena's unused rest. Objects allocated from C (effekt_alloc) use malloc.
+; Stacks and prompts live in slots of 64 bytes and of 512 bytes times a power of four (2K, 8K, ...), from an area that
+; main.c maps (with a guard page after it). The area holds where its unused rest starts and a free list for each class
+; of slot, where a slot's class is log_2 of its size. A slot goes onto its free list when the stack or prompt in it
+; dies, and is taken from there before the area's unused rest. For objects, see "Small object allocator" below.
 
 %Arena = type { ptr, [64 x ptr] }
-@effekt_objects = external global %Arena
 @effekt_stacks = external global %Arena
 
-define private noalias ptr @acquireSlotIn(ptr %arena, i64 %class) alwaysinline {
+define private noalias ptr @acquireStackSlot(i64 %class) alwaysinline {
 entry:
-    %list = getelementptr %Arena, ptr %arena, i64 0, i32 1, i64 %class
+    %list = getelementptr %Arena, ptr @effekt_stacks, i64 0, i32 1, i64 %class
     %free = load ptr, ptr %list
     %hasFree = icmp ne ptr %free, null
     br i1 %hasFree, label %reuseFree, label %bump
@@ -186,42 +183,19 @@ reuseFree:
     ret ptr %free
 
 bump:
-    %bump_pointer = getelementptr %Arena, ptr %arena, i64 0, i32 0
-    %fresh = load ptr, ptr %bump_pointer
-    ; the class is a constant or that of a stack, so this costs nothing for objects
-    %isSmall = icmp eq i64 %class, 3
-    %powerOfTwo = shl i64 1, %class
-    %size = select i1 %isSmall, i64 48, i64 %powerOfTwo
+    %fresh = load ptr, ptr @effekt_stacks
+    %size = shl i64 1, %class
     %nextBump = getelementptr i8, ptr %fresh, i64 %size
-    store ptr %nextBump, ptr %bump_pointer
+    store ptr %nextBump, ptr @effekt_stacks
     ret ptr %fresh
 }
 
-define private void @releaseSlotIn(ptr %arena, ptr %slot, i64 %class) alwaysinline {
-    %list = getelementptr %Arena, ptr %arena, i64 0, i32 1, i64 %class
+define private void @releaseStackSlot(ptr %slot, i64 %class) alwaysinline {
+    %list = getelementptr %Arena, ptr @effekt_stacks, i64 0, i32 1, i64 %class
     %head = load ptr, ptr %list
     store ptr %head, ptr %slot
     store ptr %slot, ptr %list
     ret void
-}
-
-; A slot of the given class for an object
-define private noalias ptr @acquireSlot(i64 %class) alwaysinline {
-    %slot = call ptr @acquireSlotIn(ptr @effekt_objects, i64 %class)
-    ret ptr %slot
-}
-
-; A slot of the given class whose object died or whose fields were moved out
-define void @releaseSlot(ptr %slot, i64 %class) alwaysinline {
-    call void @releaseSlotIn(ptr @effekt_objects, ptr %slot, i64 %class)
-    ret void
-}
-
-; An object in a slot of the given class, which the generator chooses: the smallest that holds its header and fields
-define private noalias %Object @newSlotObject(%Eraser %eraser, i64 %class) alwaysinline {
-    %object = call ptr @acquireSlot(i64 %class)
-    call void @initializeObject(%Object %object, %Eraser %eraser)
-    ret %Object %object
 }
 
 define private noalias %Object @newObject(%Eraser %eraser, i64 %environmentSize) alwaysinline {
@@ -232,15 +206,99 @@ define private noalias %Object @newObject(%Eraser %eraser, i64 %environmentSize)
     ret %Object %object
 }
 
+; An object in a slot of the given size (see below)
+define private noalias %Object @newSlotObject(%Eraser %eraser, i64 %slotSize) alwaysinline {
+    %slot = call ptr @acquireSlot(i64 %slotSize)
+    ; the slot may have held an object with another eraser: this object must not be
+    ; the same pointer for LLVM, which considers the eraser at a pointer invariant
+    %object = call ptr @llvm.launder.invariant.group(ptr %slot)
+    call void @initializeObject(%Object %object, %Eraser %eraser)
+    ret %Object %object
+}
+
 define private void @initializeObject(%Object %object, %Eraser %eraser) alwaysinline {
     %objectReferenceCount = getelementptr %Header, ptr %object, i64 0, i32 0
     %objectEraser = getelementptr %Header, ptr %object, i64 0, i32 1
-    ; if malloc happens to give us memory that was used for storing an eraser before,
-    ; we need to make sure that it is no longer considered invariant by llvm
-    %objectEraser_laundered = call ptr @llvm.launder.invariant.group(ptr %objectEraser)
     store %ReferenceCount 0, ptr %objectReferenceCount, !alias.scope !14, !noalias !24
-    store %Eraser %eraser, ptr %objectEraser_laundered, !alias.scope !14, !noalias !24, !invariant.group !60
+    store %Eraser %eraser, ptr %objectEraser, !alias.scope !14, !noalias !24, !invariant.group !60
     ret void
+}
+
+; Small object allocator
+;
+; Objects of at most 128 bytes that the generator allocates live in slots, whose sizes are multiples of 16 bytes.
+; When an object dies, its slot goes onto the free list for its size, linked through the first word, and the next
+; object of that size reuses it. If there is none, a new slot is cut off the current chunk of memory, and when that
+; is used up, off the next one. Slots are never returned to the system allocator. All other objects, such as those
+; that C allocates with `effekt_alloc`, use the system allocator.
+
+; Indexed by size / 16
+@freeSlots = private global [9 x ptr] zeroinitializer
+
+; The unused rest of the current chunk
+@chunk = private global ptr null
+@chunkEnd = private global ptr null
+
+define private ptr @freeSlotList(i64 %size) alwaysinline {
+    %index = lshr exact i64 %size, 4
+    %list = getelementptr [9 x ptr], ptr @freeSlots, i64 0, i64 %index
+    ret ptr %list
+}
+
+define private ptr @acquireSlot(i64 %size) alwaysinline {
+entry:
+    %list = call ptr @freeSlotList(i64 %size)
+    %head = load ptr, ptr %list
+    %isEmpty = icmp eq ptr %head, null
+    br i1 %isEmpty, label %cut, label %reuse
+
+reuse:
+    %next = load ptr, ptr %head, !alias.scope !14, !noalias !24
+    store ptr %next, ptr %list
+    ret ptr %head
+
+cut:
+    %slot = load ptr, ptr @chunk
+    %rest = getelementptr i8, ptr %slot, i64 %size
+    %end = load ptr, ptr @chunkEnd
+    %fits = icmp ule ptr %rest, %end
+    br i1 %fits, label %take, label %fetch
+
+take:
+    store ptr %rest, ptr @chunk
+    ret ptr %slot
+
+fetch:
+    call void @fetchChunk()
+    %first = load ptr, ptr @chunk
+    %firstRest = getelementptr i8, ptr %first, i64 %size
+    store ptr %firstRest, ptr @chunk
+    ret ptr %first
+}
+
+define private void @releaseSlot(%Object %object, i64 %size) alwaysinline {
+    %list = call ptr @freeSlotList(i64 %size)
+    %head = load ptr, ptr %list
+    store ptr %head, ptr %object, !alias.scope !14, !noalias !24
+    store ptr %object, ptr %list
+    ret void
+}
+
+define private void @fetchChunk() noinline cold {
+entry:
+    %chunk = call ptr @malloc(i64 1048576) ; 1 MiB
+    %isNull = icmp eq ptr %chunk, null
+    br i1 %isNull, label %fail, label %use
+
+use:
+    %end = getelementptr i8, ptr %chunk, i64 1048576
+    store ptr %chunk, ptr @chunk
+    store ptr %end, ptr @chunkEnd
+    ret void
+
+fail:
+    call void @out_of_memory()
+    unreachable
 }
 
 define private %Environment @objectEnvironment(%Object %object) alwaysinline {
@@ -353,11 +411,45 @@ define void @"erase.i1"(i1 %value) alwaysinline {
     ret void
 }
 
+define void @"share.%Unit"(%Unit %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.%Unit"(%Unit %value) alwaysinline {
+    ret void
+}
+
 define void @"share.double"(double %value) alwaysinline {
     ret void
 }
 
 define void @"erase.double"(double %value) alwaysinline {
+    ret void
+}
+
+define void @"share.float"(float %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.float"(float %value) alwaysinline {
+    ret void
+}
+
+define void @"share.ptr"(ptr %value) alwaysinline {
+    ret void
+}
+
+define void @"erase.ptr"(ptr %value) alwaysinline {
+    ret void
+}
+
+define void @"share.%CObject"(%CObject %value) alwaysinline {
+    tail call void @effekt_share(%CObject %value)
+    ret void
+}
+
+define void @"erase.%CObject"(%CObject %value) alwaysinline {
+    tail call void @effekt_erase(%CObject %value)
     ret void
 }
 
@@ -551,13 +643,13 @@ define private i64 @grownStackCapacity(i64 %size) alwaysinline {
 
 define private ptr @acquireStack(i64 %capacity) alwaysinline {
     %class = call i64 @llvm.cttz.i64(i64 %capacity, i1 true)
-    %stack = call ptr @acquireSlotIn(ptr @effekt_stacks, i64 %class)
+    %stack = call ptr @acquireStackSlot(i64 %class)
     ret ptr %stack
 }
 
 define private void @releaseStack(ptr %allocation, i64 %capacity) alwaysinline {
     %class = call i64 @llvm.cttz.i64(i64 %capacity, i1 true)
-    call void @releaseSlotIn(ptr @effekt_stacks, ptr %allocation, i64 %class)
+    call void @releaseStackSlot(ptr %allocation, i64 %class)
     ret void
 }
 
@@ -614,9 +706,12 @@ define private preserve_mostcc ptr @growStack(%Stack %stack, i64 %used, i64 %new
 ; stack pointer (x21) and the frame size, and takes the new stack and stack pointer from its result
 ; (see AArch64EffektFrames.cpp).
 
-@llvm.used = appending global [7 x ptr] [ptr @effektGrowStack, ptr @effekt_frame_bottom, ptr @effekt_finish,
+; The routines here are called by code that the backend emits (the prologue, and the sharers and erasers of
+; frames), which LTO does not see: llvm.used keeps them.
+@llvm.used = appending global [9 x ptr] [ptr @effektGrowStack, ptr @effekt_frame_bottom, ptr @effekt_finish,
     ptr @effekt_frame_share_object, ptr @effekt_frame_erase_object,
-    ptr @effekt_frame_share_resumption, ptr @effekt_frame_erase_resumption], section "llvm.metadata"
+    ptr @effekt_frame_share_resumption, ptr @effekt_frame_erase_resumption,
+    ptr @effekt_share, ptr @effekt_erase], section "llvm.metadata"
 
 define { %Stack, %StackPointer } @effektGrowStack(%Stack %stack, %StackPointer %stackPointer, i64 %n) noinline {
     %grown = call {%Stack, %StackPointer} @checkLimit(%Stack %stack, %StackPointer %stackPointer, i64 %n)
@@ -807,7 +902,7 @@ decrement:
     ret void
 
 free:
-    call void @releaseSlotIn(ptr @effekt_stacks, ptr %prompt, i64 6)
+    call void @releaseStackSlot(ptr %prompt, i64 6)
     ret void
 }
 
@@ -1220,6 +1315,10 @@ define private effektcc %Return @enteredResume_Int(%Stack %previous, ptr %self, 
     ret %Return %returned
 }
 
+define private effektcc %Return @enteredResume_Unit(%Stack %previous, ptr %self) {
+    ret %Return poison
+}
+
 define private effektcc %Return @enteredResume_Pos(%Stack %previous, ptr %self, %Pos %argument) {
     %tag = extractvalue %Pos %argument, 0
     %object = extractvalue %Pos %argument, 1
@@ -1260,6 +1359,11 @@ define ccc void @runTopLevel(ptr %entry) noinline {
 
 define ccc void @resume_Int(%Stack %stack, %Int %argument) noinline {
     call void @effekt_enter(%Stack %stack, ptr @enteredResume_Int, %Int %argument)
+    ret void
+}
+
+define ccc void @resume_Unit(%Stack %stack) noinline {
+    call void @effekt_enter(%Stack %stack, ptr @enteredResume_Unit)
     ret void
 }
 
@@ -1333,6 +1437,14 @@ define ccc %Pos @coerceBoolPos(%Bool %input) {
     %boxed1 = insertvalue %Pos zeroinitializer, i64 %extended, 0
     %boxed2 = insertvalue %Pos %boxed1, %Object null, 1
     ret %Pos %boxed2
+}
+
+define ccc %Pos @coerceUnitPos(%Unit %input) {
+    ret %Pos zeroinitializer
+}
+
+define ccc %Unit @coercePosUnit(%Pos %input) {
+    ret %Unit zeroinitializer
 }
 
 define ccc %Bool @coercePosBool(%Pos %input) {

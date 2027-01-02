@@ -4,7 +4,7 @@ extern def exit(errorCode: Int) at io: Unit =
   js   "(function() { process.exit(${errorCode}) })()"
   llvm """
     call void @exit(i64 ${errorCode})
-    ret %Pos zeroinitializer ;
+    ret %Unit zeroinitializer
   """
 
 def main() = {

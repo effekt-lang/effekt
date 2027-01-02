@@ -1,0 +1,46 @@
+import ref
+
+type Get = () => Int at {}
+
+// Boxed blocks in a loop keep the values of the iteration that creates them.
+
+def assigned(): Int = {
+  var saved: Get = box { () => 0 }
+  def go(i: Int, sum: Int): Int =
+    if (i > 5) { sum } else {
+      if (i == 2) { saved = box { () => sum } }
+      go(i + 1, sum + i)
+    }
+  println(go(0, 0))
+  val f = saved
+  f()
+}
+
+def stored(): Int = {
+  val saved: Ref[Get] = ref(box { () => 0 })
+  def go(i: Int, sum: Int): Int =
+    if (i > 5) { sum } else {
+      if (i == 2) { saved.set(box { () => sum }) }
+      go(i + 1, sum + i)
+    }
+  println(go(0, 0))
+  val f = saved.get()
+  f()
+}
+
+def branches(n: Int): List[Get] = {
+  def go(i: Int, acc: List[Get]): List[Get] =
+    if (i > n) { acc } else {
+      val f: Get =
+        if (i.mod(2) == 0) { println("even"); box { () => i } }
+        else { println("odd"); box { () => 0 - i } }
+      go(i + 1, Cons(f, acc))
+    }
+  go(1, Nil())
+}
+
+def main() = {
+  println(assigned())
+  println(stored())
+  branches(3).foreach { f => println(f()) }
+}

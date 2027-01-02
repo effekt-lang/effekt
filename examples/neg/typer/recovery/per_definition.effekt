@@ -1,0 +1,21 @@
+// An error in one definition does not hide the errors in the others
+
+def one(x: Int): Int = x
+
+def broken() = one(1, 2)
+
+// The type of `broken` is unknown, so its uses are not reported again
+def usesBroken() = broken() + 1
+def usesUsesBroken() = one(usesBroken())
+
+// ... but errors that do not depend on it are
+def reportedBefore() = {
+  val x: Int = "before"
+  one(broken())
+}
+
+// The type of `declared` is known, so its uses are checked
+def declared(): Int = one(3, 4)
+def usesDeclared(): String = declared()
+
+def main() = ()

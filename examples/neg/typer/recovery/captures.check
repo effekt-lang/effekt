@@ -1,0 +1,6 @@
+[error] examples/neg/typer/recovery/captures.effekt:5:25: Expected Int but got String. [typer]
+5  def broken(): Int = one("a")
+                           ^^^
+[error] examples/neg/typer/recovery/captures.effekt:10:27: Expected String but got Int. [typer]
+10  def usesBoxed(): String = called()
+                              ^^^^^^^^

@@ -1,8 +1,8 @@
 Test: Default Handling
 hello
 hello
-Error: Invalid index (0)
-Error: Invalid index (-1)
+TestException(Error: Invalid index (0))
+TestException(Error: Invalid index (-1))
 hello
 Test: Finalizer
 hello

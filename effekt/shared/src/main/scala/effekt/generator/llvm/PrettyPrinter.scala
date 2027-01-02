@@ -8,38 +8,21 @@ object PrettyPrinter {
 
   type LLVMString = String
 
-  /**
-   * A module. The functions it defines have the target attributes of the configuration, in the
-   * attribute group `#0`, so that C functions compiled for the same target can be inlined into them.
-   *
-   * Async externs (their `effektcc` wrappers) have none and are not inlined, so no C function is
-   * inlined into them, nor into a function that inlines them: they end in a call to C, and on AArch64,
-   * LLVM turns the calls of C code inlined there into tail calls, which `effektcc` functions must not
-   * make to C (see `notail` in their bodies, #1445).
-   */
-  def show(definitions: List[Definition])(using C: Context): LLVMString = {
-    val target = C.config.llvmTargetAttributes()
-    val group = if (target.isEmpty) Nil
-      else List(s"attributes #0 = { ${ target.map((k, v) => s"\"$k\"=\"$v\"").mkString(" ") } }")
-    (definitions.map(show) ++ group).mkString("\n\n")
-  }
-
-  /** The attributes of a function that the module defines, after its parameters. */
-  def definitionAttributes(callingConvention: CallingConvention)(using C: Context): LLVMString =
-    if (C.config.llvmTargetAttributes().isEmpty) "" else " #0"
+  def show(definitions: List[Definition])(using Context): LLVMString =
+    definitions.map(show).mkString("\n\n")
 
   def show(definition: Definition)(using C: Context): LLVMString = definition match {
-    case Function(linkage, callingConvention, returnType, name, parameters, Nil, _, _) =>
+    case Function(linkage, callingConvention, returnType, name, parameters, Nil, _) =>
       s"declare ${show(linkage)} ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})"
-    case Function(linkage, callingConvention, returnType, name, parameters, basicBlocks, noinline, targetAttributes) =>
+    case Function(linkage, callingConvention, returnType, name, parameters, basicBlocks, noinline) =>
       s"""
-define ${show(linkage)} ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})${if noinline then " noinline" else ""}${if targetAttributes then definitionAttributes(callingConvention) else ""} {
+define ${show(linkage)} ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})${if noinline then " noinline" else ""} {
     ${indentedLines(basicBlocks.map(show).mkString)}
 }
 """
     case VerbatimFunction(callingConvention, returnType, name, parameters, body) =>
       s"""
-define ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})${definitionAttributes(callingConvention)} {
+define ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))}) {
     $body
 }
 """

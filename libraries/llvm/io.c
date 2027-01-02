@@ -2,20 +2,27 @@
 #define EFFEKT_IO_C
 
 #include <uv.h>
+#include <signal.h>
 #include <string.h> // to compare flag names
 
 // Println and Readln and Random
 // -----------------------------
 
+// Printing has no error channel, so once the reader of standard output is gone, the program ends as by `SIGPIPE` (which `main` ignores)
+static void c_io_print_failed() {
+    if (errno == EPIPE) {
+        signal(SIGPIPE, SIG_DFL);
+        raise(SIGPIPE);
+    }
+}
+
 void c_io_print(String text) {
-    for (uint64_t j = 0; j < text.tag; ++j) {
-        putchar(c_bytearray_data(text)[j]);
-    };
+    if (fwrite(c_bytearray_data(text), 1, text.tag, stdout) < text.tag) c_io_print_failed();
 }
 
 void c_io_println(String text) {
     c_io_print(text);
-    putchar('\n');
+    if (putchar('\n') == EOF) c_io_print_failed();
 }
 
 String c_io_readln() {
@@ -64,11 +71,6 @@ double c_io_random(void) {
 //
 // TODO
 // - pooling of request objects (benchmark first!)
-
-// `c_fs_cb`'s data: the stack to resume in.
-typedef struct {
-    Stack stack;
-} io_closure_t;
 
 void c_resume_int_fs(uv_fs_t* request) {
     int64_t result = (int64_t)request->result;
@@ -183,17 +185,6 @@ void c_fs_open_appending(String path, Stack stack) {
     c_fs_open(path, UV_FS_O_WRONLY | UV_FS_O_CREAT | UV_FS_O_APPEND, stack);
 }
 
-void c_fs_cb(uv_fs_t* request) {
-    io_closure_t* closure = (io_closure_t*)request->data;
-    Stack stack = closure->stack;
-    int64_t result = (int64_t)request->result;
-
-    uv_fs_req_cleanup(request);
-    free(request);
-    free(closure);
-    resume_Int(stack, result);
-}
-
 void c_fs_read(Int file, struct Pos buffer, Int offset, Int size, Int position, Stack stack) {
     io_slot_t* open = io_handle_slot(file);
     if (open == NULL) {
@@ -204,18 +195,14 @@ void c_fs_read(Int file, struct Pos buffer, Int offset, Int size, Int position, 
 
     uv_buf_t buf = uv_buf_init((char*)(c_bytearray_data(buffer) + offset), size);
 
-    io_closure_t* read_closure = malloc(sizeof(io_closure_t));
-    read_closure->stack = stack;
-
     uv_fs_t* request = malloc(sizeof(uv_fs_t));
-    request->data = read_closure;
+    request->data = stack;
 
-    int result = uv_fs_read(uv_default_loop(), request, open->value, &buf, 1, position, c_fs_cb);
+    int result = uv_fs_read(uv_default_loop(), request, open->value, &buf, 1, position, c_resume_int_fs);
 
     if (result < 0) {
         uv_fs_req_cleanup(request);
         free(request);
-        free(read_closure);
         resume_Int(stack, result);
     }
 }
@@ -231,18 +218,14 @@ void c_fs_write(Int file, struct Pos buffer, Int offset, Int size, Int position,
 
     uv_buf_t buf = uv_buf_init((char*)(c_bytearray_data(buffer) + offset), size);
 
-    io_closure_t* write_closure = malloc(sizeof(io_closure_t));
-    write_closure->stack = stack;
-
     uv_fs_t* request = malloc(sizeof(uv_fs_t));
-    request->data = write_closure;
+    request->data = stack;
 
-    int result = uv_fs_write(uv_default_loop(), request, open->value, &buf, 1, position, c_fs_cb);
+    int result = uv_fs_write(uv_default_loop(), request, open->value, &buf, 1, position, c_resume_int_fs);
 
     if (result < 0) {
         uv_fs_req_cleanup(request);
         free(request);
-        free(write_closure);
         resume_Int(stack, result);
     }
 }
@@ -542,13 +525,13 @@ void c_tcp_write(Int handle, struct Pos buffer, Int offset, Int size, Stack stac
 void c_tcp_close_cb(uv_handle_t* handle) {
     Stack stack = (Stack)handle->data;
     free(handle);
-    resume_Pos(stack, Unit);
+    resume_Unit(stack);
 }
 
 void c_tcp_close(Int handle, Stack stack) {
     intptr_t value;
     if (!io_handle_close(handle, &value)) {
-        resume_Pos(stack, Unit);
+        resume_Unit(stack);
         return;
     }
     uv_handle_t* uv_handle = (uv_handle_t*)value;
@@ -675,7 +658,7 @@ void c_tcp_listen(Int listener, struct Neg handler, Stack stack) {
 void c_tcp_shutdown(Int handle, Stack stack) {
     intptr_t value;
     if (!io_handle_close(handle, &value)) {
-        resume_Pos(stack, Unit);
+        resume_Unit(stack);
         return;
     }
     uv_handle_t* uv_handle = (uv_handle_t*)value;
@@ -795,7 +778,7 @@ void c_resume_unit_timer(uv_timer_t* handle) {
     uv_timer_stop(handle);
     uv_close((uv_handle_t*)handle, (uv_close_cb)free);
 
-    resume_Pos(stack, Unit);
+    resume_Unit(stack);
 }
 
 void c_timer_start(Int millis, Stack stack) {

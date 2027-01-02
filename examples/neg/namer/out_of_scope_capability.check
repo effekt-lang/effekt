@@ -1,0 +1,7 @@
+[error] examples/neg/namer/out_of_scope_capability.effekt:5:20: Could not resolve term c [namer]
+5    val leaked = box c
+                      ^
+
+   * note: There is a `c` bound here, but not in the current scope.
+4  |    val x = try { c.get() } with c: Cell { def get() = resume(1) }
+   |                                 ^

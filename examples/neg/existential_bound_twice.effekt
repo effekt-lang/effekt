@@ -1,0 +1,9 @@
+type Dynamic {
+  Wrap[A](x: A)
+}
+
+def f(d1: Dynamic, d2: Dynamic) = (d1, d2) match {
+  case (Wrap[A](x), Wrap[A](y)) => ()
+}
+
+def main() = f(Wrap(1), Wrap(2))

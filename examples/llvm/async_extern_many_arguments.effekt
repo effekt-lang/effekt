@@ -2,7 +2,7 @@ import io
 
 // An async extern with more arguments than fit in registers (26 words): it receives all of them, before and after
 // it hands the stack on.
-extern def digits(borrow s1: String, borrow s2: String, borrow s3: String, borrow s4: String, borrow s5: String, borrow s6: String, borrow s7: String, borrow s8: String, borrow s9: String, borrow s10: String, borrow s11: String, borrow s12: String, borrow s13: String) at async: Int =
+extern def digits(s1: String, s2: String, s3: String, s4: String, s5: String, s6: String, s7: String, s8: String, s9: String, s10: String, s11: String, s12: String, s13: String) borrows {s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13} at async: Int =
   llvm """
     %r0 = add %Int 0, 0
     %n1 = call %Int @c_bytearray_size(%Pos ${s1})
@@ -48,10 +48,10 @@ extern def digits(borrow s1: String, borrow s2: String, borrow s3: String, borro
     ret { i1, %Int } %result.0
   """
 
-extern def yielding(borrow s1: String, borrow s2: String, borrow s3: String, borrow s4: String, borrow s5: String, borrow s6: String, borrow s7: String, borrow s8: String, borrow s9: String, borrow s10: String, borrow s11: String, borrow s12: String, borrow s13: String) at async: Unit =
+extern def yielding(s1: String, s2: String, s3: String, s4: String, s5: String, s6: String, s7: String, s8: String, s9: String, s10: String, s11: String, s12: String, s13: String) borrows {s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13} at async: Unit =
   llvm """
     notail call void @c_yield(%Stack %stack)
-    ret { i1, %Pos } { i1 0, %Pos poison }
+    ret { i1, %Unit } { i1 0, %Unit poison }
   """
 
 def text(n: Int): String = if (n == 0) "" else "x" ++ text(n - 1)

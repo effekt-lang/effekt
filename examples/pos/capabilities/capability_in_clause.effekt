@@ -1,0 +1,11 @@
+// in the clauses of a `try`, `c` is the capability around it, not the one it binds
+interface Cell { def get(): Int }
+interface Other { def other(): Int }
+
+def main() = println(
+  try {
+    try { c.get() + d.other() }
+    with c: Cell { def get() = resume(1) }
+    with d: Other { def other() = resume(c.get()) }
+  } with c: Cell { def get() = resume(10) }
+)

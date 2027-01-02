@@ -1,0 +1,23 @@
+[error] examples/neg/typer/recovery/overloads.effekt:4:16: Wrong number of arguments to one: expected 1 value argument, but got 2 value arguments [typer]
+4  def broken() = one(1, 2)
+                  ^^^^^^^^^
+[error] examples/neg/typer/recovery/overloads.effekt:13:19: Cannot typecheck call. [typer]
+13  def cannotFit() = both(true, broken())
+                      ^^^^^^^^^^^^^^^^^^^^
+
+    There are multiple overloads, which all fail to check:
+ 6  * def both(x: Int, y: Int): Int = x
+          ^^^^
+13  |  def cannotFit() = both(true, broken())
+    |                         ^^^^ Expected Int but got Bool.
+
+ 7  * def both(x: String, y: String): Int = 1
+          ^^^^
+13  |  def cannotFit() = both(true, broken())
+    |                         ^^^^ Expected String but got Bool.
+[error] examples/neg/typer/recovery/overloads.effekt:15:20: Wrong number of arguments to one: expected 1 value argument, but got 2 value arguments [typer]
+15  def pick(x: Int) = one(3, 4)
+                       ^^^^^^^^^
+[error] examples/neg/typer/recovery/overloads.effekt:25:17: Expected Bool but got Int. [typer]
+25    val y: Bool = x
+                    ^

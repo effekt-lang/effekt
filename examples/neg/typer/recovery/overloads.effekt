@@ -1,0 +1,26 @@
+// Whether a candidate fits is undecided, if that depends on a definition that failed
+
+def one(x: Int): Int = x
+def broken() = one(1, 2)
+
+def both(x: Int, y: Int): Int = x
+def both(x: String, y: String): Int = 1
+
+// `both(Int, Int)` is rejected, `both(String, String)` could fit: not reported
+def couldFit() = both("a", broken())
+
+// Every candidate is rejected, whatever `broken` is: reported
+def cannotFit() = both(true, broken())
+
+def pick(x: Int) = one(3, 4)
+def pick[A](x: A): A = x
+
+// `pick(Int)` could fit as well: not resolved to `pick[A]`, but not reported either
+def notDecided(): Bool = pick(1)
+
+def main() = {
+  // An inner scope decides before the failed `pick` is considered
+  def pick(x: Int): Int = x
+  val x = pick(1)
+  val y: Bool = x
+}

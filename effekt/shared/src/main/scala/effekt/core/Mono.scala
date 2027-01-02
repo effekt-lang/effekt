@@ -585,7 +585,7 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
     }
 
     private def extern(extern: Extern, env: Environment)(using Context): Flows = extern match {
-      case Extern.Def(id, _, tparams, cparams, vparams, _, bparams, result, _, body) =>
+      case Extern.Def(id, _, tparams, cparams, vparams, bparams, result, _, _, body) =>
         val local = env.bind(id, tparams)
         vparams.flatMap(param => valueType(param.tpe, local)._2) ++
           bparams.flatMap(param => blockType(param.tpe, local)._2) ++
@@ -971,10 +971,6 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
       case MonoBlockType.Resume(result, answer) =>
         s"(${result.map(typeKey).mkString(",")})~>(${answer.map(typeKey).mkString(",")})"
 
-    def fresh(initial: String): Id = {
-      Id(initial)
-    }
-
     case class State(
       solution: Solution,
       funNames: FunctionNames,
@@ -1004,10 +1000,15 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
     def apply(module: ModuleDecl, solution: Solution)(using Context): ModuleDecl = module match
       case ModuleDecl(path, includes, declarations, externs, definitions, exports) =>
         val dctx = DeclarationContext(declarations, externs)
+        // Externs stay polymorphic, unless their signature mentions a type that is specialized.
+        val polyExternDefs: Set[Id] = externs.collect {
+          case Extern.Def(id, _, tparams, cparams, vparams, bparams, ret, _, _, _) if tparams.nonEmpty &&
+            !isSpecialized(BlockType.Function(tparams, cparams, vparams.map(_.tpe), bparams.map(_.tpe), List(ret)))(using dctx) => id
+        }.toSet
         var monoFunNames: FunctionNames = Map.empty
         val monoTpeNames: MutableTypeNames = collection.mutable.Map.empty
         solution.toList.sortBy((id, _) => id.name.name).foreach((id, targs) =>
-          if (dctx.findExternDef(id).isDefined) {
+          if (polyExternDefs.contains(id)) {
             targs.toList.sortBy(variantKey).foreach(vb => monoFunNames += ((id, vb) -> id))
           } else if (dctx.findData(id).isDefined) {
             val data = dctx.findData(id).get
@@ -1016,7 +1017,7 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
             targs.toList.sortBy(variantKey).foreach { variant =>
               val name =
                 if variant.isEmpty || id.isInstanceOf[symbols.ExternInterface] then id
-                else fresh(preferredMonoName(id, variant))
+                else Id(id)
               monoFunNames += ((id, variant) -> name)
             }
           }
@@ -1028,13 +1029,45 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
           case _ => ()
         }
 
-        val polyExternDefs: Set[Id] = externs.collect {
-          case Extern.Def(id, _, tparams, _, _, _, _, _, _, _) if tparams.nonEmpty => id
-        }.toSet
         val monoContext = State(solution, monoFunNames, monoTpeNames.toMap, polyExternDefs)
         val monoDecls = declarations.flatMap(monomorphize(_)(using monoContext)(using dctx))
         val monoDefs = monomorphize(definitions)(using monoContext)(using Context, dctx)
-        ModuleDecl(path, includes, monoDecls, externs, monoDefs, exports)
+        val monoExterns = externs.flatMap(monomorphize(_)(using monoContext)(using Context, dctx))
+        ModuleDecl(path, includes, monoDecls, monoExterns, monoDefs, exports)
+
+    /** Does the type mention an instance of a generic data type or interface? */
+    private def isSpecialized(tpe: ValueType)(using dctx: DeclarationContext): Boolean = tpe match
+      case ValueType.Var(_) => false
+      case ValueType.Data(name, targs) => targs.nonEmpty && dctx.findData(name).isDefined || targs.exists(isSpecialized)
+      case ValueType.Boxed(tpe, _) => isSpecialized(tpe)
+
+    private def isSpecialized(tpe: BlockType)(using dctx: DeclarationContext): Boolean = tpe match
+      case BlockType.Function(_, _, vparams, bparams, result) => (vparams ++ result).exists(isSpecialized) || bparams.exists(isSpecialized)
+      case BlockType.Interface(name, targs) => targs.nonEmpty && dctx.findInterface(name).isDefined || targs.exists(isSpecialized)
+      case BlockType.Prompt(answer) => answer.exists(isSpecialized)
+      case BlockType.Resume(result, answer) => (result ++ answer).exists(isSpecialized)
+
+    def monomorphize(extern: Extern)(using ctx: State)(using Context, DeclarationContext): List[Extern] = extern match
+      case d: Extern.Def if d.tparams.isEmpty => List(instantiate(d, d.id))
+      case d: Extern.Def if !ctx.isPolyExtern(d.id) =>
+        ctx.variants(d.id).map { variant =>
+          val instance = instantiate(d, ctx.funNames(d.id, variant))(using ctx.bind(d.tparams, variant.toList))
+          val renamer = Renamer()
+          renamer.withBindings(d.cparams ++ d.vparams.map(_.id) ++ d.bparams.map(_.id)) { renamer.rewrite(instance) }
+        }
+      case other => List(other)
+
+    private def instantiate(extern: Extern.Def, name: Id)(using ctx: State)(using Context, DeclarationContext): Extern.Def = extern match
+      case Extern.Def(_, signature, _, cparams, vparams, bparams, ret, capture, borrows, body) =>
+        Extern.Def(name, signature, Nil, cparams, vparams map monomorphize, bparams map monomorphize, monomorphize(ret), capture, borrows, monomorphize(body))
+
+    def monomorphize(body: ExternBody[ExternSplice])(using ctx: State)(using Context, DeclarationContext): ExternBody[ExternSplice] = body match
+      case ExternBody.StringExternBody(featureFlag, template) =>
+        ExternBody.StringExternBody(featureFlag, template.map {
+          case ExternSplice.Value(expr) => ExternSplice.Value(monomorphize(expr))
+          case ExternSplice.TypeArg(tpe) => ExternSplice.TypeArg(monomorphize(tpe))
+        })
+      case unsupported => unsupported
 
     def monomorphize(definitions: List[Toplevel])(using ctx: State)(using Context, DeclarationContext): List[Toplevel] =
       definitions.flatMap(monomorphize)
@@ -1375,32 +1408,11 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
       monoTypeNames: MutableTypeNames
     ): ValueType.Data = {
       monoTypeNames.getOrElse((dataName, tpes), {
-        val monoData: ValueType.Data = ValueType.Data(fresh(preferredMonoName(dataName, tpes)), List.empty)
+        val monoData: ValueType.Data = ValueType.Data(Id(dataName), List.empty)
         monoTypeNames += ((dataName, tpes) -> monoData)
         monoData
       })
     }
-
-    private def preferredMonoName(baseId: Id, tpes: Vector[GroundType]): String =
-      baseId.name.name + util.debug(tpes.map(typeName).mkString)("")
-
-    private def typeName(tpe: GroundType): String = tpe match
-      case MonoValueType.Var(impossible) => impossible
-      case MonoValueType.Bound(_, _) =>
-        throw new IllegalArgumentException("A free bound variable cannot name a specialization")
-      case MonoValueType.Data(name, Nil) => name.name.name
-      case MonoValueType.Data(name, targs) =>
-        name.name.name + targs.map(typeName).mkString("_", "_", "")
-      case MonoValueType.Boxed(tpe, _) => s"Boxed${resultName(tpe)}"
-
-    private def resultName(tpe: MonoBlockType[Nothing]): String = tpe match
-      case MonoBlockType.Function(_, _, _, _, result) => result.map(typeName).mkString("_")
-      case MonoBlockType.Interface(name, targs) =>
-        name.name.name + targs.map(typeName).mkString("_", "_", "")
-      case MonoBlockType.Prompt(answer) =>
-        "Prompt" + answer.map(typeName).mkString("_", "_", "")
-      case MonoBlockType.Resume(result, answer) =>
-        "Resume" + (result ++ answer).map(typeName).mkString("_", "_", "")
 
     def replacementFun(id: FlowVar, targs: List[ValueType])(using ctx: State): Id = {
       if (targs.isEmpty) return id

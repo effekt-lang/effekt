@@ -204,9 +204,10 @@ enum FeatureFlag extends Tree {
     case Default(span) => matchDefault
     case _ => false
   }
-  def isDefault: Boolean = this match {
-    case Default(_) => true
-    case _          => false
+  // neither a flag nor an explicit `default`
+  def isOmitted: Boolean = this match {
+    case Default(span) => span.from == span.to
+    case _             => false
   }
 
   def matches(names: List[String]): Boolean = this match {
@@ -236,7 +237,7 @@ object FeatureFlag {
 
 enum ExternSplice {
   case Value(term: Term)
-  case TypeArg(tpe: Type)
+  case TypeArg(id: IdRef)
 }
 
 sealed trait ExternBody[+S, +E] extends Tree {
@@ -253,6 +254,8 @@ object ExternBody {
 
 /** An extern without a matching body for the current backend, being defined only for `definedFor`. */
 case class MissingExternBody(name: String, definedFor: List[FeatureFlag], span: Span) {
+  import MissingExternBody.listed
+
   def explanation(supported: List[String]): String = definedFor match {
     case Nil => s"Extern `${name}` has no body."
     case List(flag) => s"Extern `${name}` has no body for feature flag ${listed(supported, "or")}. It has a body only for `${flag}`."
@@ -263,8 +266,9 @@ case class MissingExternBody(name: String, definedFor: List[FeatureFlag], span: 
     val text = s"${explanation(supported)} A call to `${name}` stops the program."
     E.report(E.diagnostic(util.messages.Message(text), util.messages.Severity.Warning, Some(span)))
   }
-
-  private def listed(items: List[String], conjunction: String): String = items.map(i => s"`${i}`") match {
+}
+object MissingExternBody {
+  private[source] def listed(items: List[String], conjunction: String): String = items.map(i => s"`${i}`") match {
     case init :+ last if init.nonEmpty => s"${init.mkString(", ")} ${conjunction} ${last}"
     case items => items.mkString
   }
@@ -316,15 +320,23 @@ sealed trait Reference extends Named {
  * A module declaration, the path should be an Effekt include path, not a system dependent file path
  *
  */
-case class ModuleDecl(path: String, includes: List[Include], defs: List[Def], doc: Doc, span: Span) extends Tree
+case class ModuleDecl(path: String, includes: List[Include], defs: List[Def], doc: Doc, span: Span) extends Tree {
+  /** All definitions, including those in (nested) namespaces */
+  def toplevel: List[Def] = {
+    def open(d: Def): List[Def] = d match {
+      case NamespaceDef(id, defs, info, span) => defs.flatMap(open)
+      case d => List(d)
+    }
+    defs.flatMap(open)
+  }
+}
 case class Include(path: String, span: Span) extends Tree
 
 /**
  * Parameters and arguments
  */
 enum Param extends Definition {
-  /** `isBorrowed`: a parameter of an extern definition marked `borrow`, see [[effekt.machine.ReferenceCounting]] */
-  case ValueParam(id: IdDef, tpe: Option[ValueType], isImplicit: Boolean, span: Span, isBorrowed: Boolean = false)
+  case ValueParam(id: IdDef, tpe: Option[ValueType], isImplicit: Boolean, span: Span)
   case BlockParam(id: IdDef, tpe: Option[BlockType], isImplicit: Boolean, span: Span)
 }
 export Param.*
@@ -457,7 +469,7 @@ enum Def extends Definition {
   case ExternType(id: IdDef, tparams: Many[Id], body: Many[ExternBody[Nothing, Nothing]], info: Info, span: Span)
 
   case ExternDef(id: IdDef,
-                 tparams: Many[Id], vparams: Many[ValueParam], bparams: Many[BlockParam], captures: CaptureSet, ret: Effectful,
+                 tparams: Many[Id], vparams: Many[ValueParam], bparams: Many[BlockParam], borrows: List[IdRef], captures: CaptureSet, ret: Effectful,
                  bodies: Many[ExternBody[ExternSplice, Stmt]], info: Info, span: Span) extends Def
 
   case ExternResource(id: IdDef, tpe: BlockType, info: Info, span: Span)
@@ -698,8 +710,12 @@ enum MatchPattern extends Tree {
    * Pattern matching on a constructor
    *
    *   case Cons(a, as) => ...
+   *
+   * Existential type parameters of the constructor have to be bound explicitly
+   *
+   *   case Wrap[A](a) => ...
    */
-  case TagPattern(id: IdRef, patterns: List[MatchPattern], span: Span) extends MatchPattern, Reference
+  case TagPattern(id: IdRef, tparams: List[Id], patterns: List[MatchPattern], span: Span) extends MatchPattern, Reference
 
   /**
    * A wildcard pattern ignoring the matched value
@@ -912,15 +928,26 @@ extension [T](positioned: T) def sourceOf: String =
 
 object Tree {
 
-  // Generic traversal of trees, applying the partial function `f` to every contained
-  // element of type Tree.
-  def visit(obj: Any)(f: PartialFunction[Tree, Unit]): Unit = obj match {
-    case t: Iterable[t] => t.foreach { t => visit(t)(f) }
-    case p: Product => p.productIterator.foreach {
-      case t: Tree => f(t)
-      case other   => ()
+  /** All trees in `tree`, starting with itself, so each one comes after those around it. */
+  def subtrees(tree: Tree): Vector[Tree] = {
+    // desugared programs can contain the same tree more than once
+    val seen = new java.util.IdentityHashMap[Tree, Unit]
+    val trees = Vector.newBuilder[Tree]
+
+    def visit(x: Any): Unit = x match {
+      case t: Tree if seen.containsKey(t) => ()
+      case t: Tree =>
+        seen.put(t, ())
+        trees += t
+        t.productIterator.foreach(visit)
+      case _: Span | _: symbols.Type => ()
+      case xs: Iterable[?] => xs.foreach(visit)
+      case p: Product => p.productIterator.foreach(visit)
+      case _ => ()
     }
-    case leaf => ()
+
+    visit(tree)
+    trees.result()
   }
 
   // This solution is between a fine-grained visitor and a untyped and unsafe traversal.

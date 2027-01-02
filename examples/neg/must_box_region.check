@@ -3,3 +3,5 @@
      ^
 
    * help: Use `box r` to pass it as a value.
+4  |  -   r
+4  |  +   box r

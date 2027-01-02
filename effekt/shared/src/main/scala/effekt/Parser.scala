@@ -766,27 +766,28 @@ class Parser(tokens: Seq[Token], source: Source) {
       case Str(contents, _) => ExternInclude(ff, "", Some(contents), IdDef("", Span(source, posAfterExtern, posAfterExtern, Synthesized)), info, span())
     }
 
-  /** Whether value parameters may be marked `borrow`, which only those of an extern definition can. */
-  var inExternParams: Boolean = false
-
-  def externParams() =
-    inExternParams = true
-    try params() finally inExternParams = false
-
   def externFun(info: Info): Def =
-    (`def` ~> idDef() ~ externParams() ~ maybeCaptureSet() ~ returnAnnotation()) match {
-      case id ~ (tps, vps, bps) ~ cpt ~ ret =>
+    (`def` ~> idDef() ~ params() ~ maybeBorrows() ~ maybeCaptureSet() ~ returnAnnotation()) match {
+      case id ~ (tps, vps, bps) ~ borrows ~ cpt ~ ret =>
         val typeParams = tps.unspan.map(_.name).toSet
         val bodies = maybeExternBodies{ externSplice(typeParams) }{ stmts(inBraces = true) }
         val captures = cpt.getOrElse(defaultCapture(cpt.span.synthesized))
-        ExternDef(id, tps, vps, bps, captures, ret, bodies, info, span())
+        ExternDef(id, tps, vps, bps, borrows, captures, ret, bodies, info, span())
     }
+
+  /** `borrows x` or `borrows {x, y}`: the parameters that an extern definition does not own, see [[effekt.machine.ReferenceCounting]] */
+  def maybeBorrows(): List[IdRef] =
+    nonterminal:
+      if !peek(Ident("borrows")) then Nil else {
+        next()
+        if peek(`{`) then many(idRef, `{`, `,`, `}`).unspan else List(idRef())
+      }
 
   /** `${T}` for a type parameter `T` of the extern definition is a type splice, anything else a term. */
   def externSplice(typeParams: Set[String]): ExternSplice =
     nonterminal:
       peek.kind match {
-        case Ident(name) if typeParams.contains(name) && peek(1, `}$`) => ExternSplice.TypeArg(refType())
+        case Ident(name) if typeParams.contains(name) && peek(1, `}$`) => ExternSplice.TypeArg(idRef())
         case _ => ExternSplice.Value(expr())
       }
 
@@ -1059,7 +1060,7 @@ class Parser(tokens: Seq[Token], source: Source) {
 
   def implicitResume: IdDef =
     nonterminal:
-      IdDef("resume", span())
+      IdDef("resume", span().synthesized)
 
   def matchClause(): MatchClause =
     nonterminal:
@@ -1092,7 +1093,7 @@ class Parser(tokens: Seq[Token], source: Source) {
         case `__` => skip(); IgnorePattern(span())
         case _ if isVariable  =>
           idRef() match {
-            case id if peek(`(`) => TagPattern(id, many(matchPattern, `(`, `,`, `)`).unspan, span())
+            case id if peek(`(`) || peek(`[`) => TagPattern(id, maybeTypeParams().unspan, many(matchPattern, `(`, `,`, `)`).unspan, span())
             case IdRef(Nil, name, span) => AnyPattern(IdDef(name, span), span)
             case IdRef(_, name, _) => fail("Cannot use qualified names to bind a pattern variable")
           }
@@ -1101,7 +1102,7 @@ class Parser(tokens: Seq[Token], source: Source) {
         case _ if isLiteral => LiteralPattern(literal(), span())
         case `(` => some(matchPattern, `(`, `,`, `)`) match {
           case Many(p :: Nil , _) => fail("Pattern matching on tuples requires more than one element")
-          case Many(ps, _) => TagPattern(IdRef(List("effekt"), s"Tuple${ps.size}", span().synthesized), ps, span())
+          case Many(ps, _) => TagPattern(IdRef(List("effekt"), s"Tuple${ps.size}", span().synthesized), Nil, ps, span())
         }
         case k => fail("pattern", k)
       }
@@ -1437,7 +1438,7 @@ class Parser(tokens: Seq[Token], source: Source) {
       many(() => spanned(expr()), `[`, `,`, `]`).unspan.foldRight(NilTree) { ConsTree }
 
   private def NilTree: Term =
-    Call(IdTarget(IdRef(List(), "Nil", span())), Nil, Many.empty(span().emptyAfter), Many.empty(span().emptyAfter), span())
+    Call(IdTarget(IdRef(List(), "Nil", span().synthesized)), Nil, Many.empty(span().emptyAfter), Many.empty(span().emptyAfter), span())
 
   private def ConsTree(el: Spanned[Term], rest: Term): Term =
     Call(
@@ -1776,8 +1777,7 @@ class Parser(tokens: Seq[Token], source: Source) {
   def valueParam(): ValueParam =
     nonterminal:
       val isImplicit = skipIf(`?`)
-      val isBorrowed = inExternParams && peek.kind == Ident("borrow") && peek(1).kind.isInstanceOf[Ident] && { next(); true }
-      ValueParam(idDef(), Some(valueTypeAnnotation()), isImplicit, span(), isBorrowed)
+      ValueParam(idDef(), Some(valueTypeAnnotation()), isImplicit, span())
 
   def valueParamOpt(): ValueParam =
     nonterminal:

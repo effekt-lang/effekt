@@ -2,9 +2,11 @@
 5    val c: Color = Red
                     ^^^
 
-   * help: Did you mean to call the constructor using `Red()`?
+   * help: Use `Red()` to call the constructor.
+5  |  -   val c: Color = Red
+5  |  +   val c: Color = Red()
 [error] examples/neg/constructor_as_value.effekt:6:11: Expected a value, but MkBox is a computation. [unbox]
 6    val b = MkBox
              ^^^^^
 
-   * help: Did you mean to call the constructor using `MkBox(...)`?
+   * help: Use `MkBox(...)` to call the constructor.

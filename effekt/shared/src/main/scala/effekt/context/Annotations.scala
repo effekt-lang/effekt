@@ -157,14 +157,6 @@ object Annotations {
   )
 
   /**
-   * Existential type parameters inferred by the typer when type-checking pattern matches.
-   */
-  val TypeParameters = TreeAnnotation[source.TagPattern | source.OpClause, List[symbols.TypeVar]](
-    "TypeParameters",
-    "the existentials of the constructor pattern or operation clause"
-  )
-
-  /**
    * Coercions inferred by typer and applied by core.Transformer
    */
   val ShouldCoerce = TreeAnnotation[source.Tree, typer.Coercion](

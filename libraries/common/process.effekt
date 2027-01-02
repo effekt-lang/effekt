@@ -50,18 +50,18 @@ def onStderr(opts: SpawnOptions, callback: String => Unit at {io, global}): Spaw
 def withStdin(opts: SpawnOptions, callback: WritableStream => Unit at {io, global}): SpawnOptions =
   SpawnOptions(Some(internal::chain(opts.stdin, callback)), opts.stdout, opts.stderr)
 
-extern def write(borrow to: WritableStream, s: String) at io: Unit =
+extern def write(to: WritableStream, s: String) borrows to at io: Unit =
   jsNode """${to}.write(${s})"""
   llvm """
     call void @c_write_stream(%Pos ${to}, %Pos ${s})
-    ret %Pos zeroinitializer
+    ret %Unit zeroinitializer
   """
 
-extern def close(borrow to: WritableStream) at io: Unit =
+extern def close(to: WritableStream) borrows to at io: Unit =
   jsNode """${to}.end()"""
   llvm """
     call void @c_close_stream(%Pos ${to})
-    ret %Pos zeroinitializer
+    ret %Unit zeroinitializer
   """
 
 /// How a process ended:
@@ -75,7 +75,7 @@ type ExitStatus {
 /// Runs `cmd` with `args`, connecting its standard streams as per `options`.
 /// Returns an `ExitStatus` once it has exited and its piped output has ended, so that every callback for that output has run.
 /// Raises `IOError` if it cannot be started, such as `ENOENT` for a missing command.
-def spawn(cmd: String, args: Array[String], options: SpawnOptions): ExitStatus / Exception[IOError] = {
+def spawn(cmd: String, args: Array[String], options: SpawnOptions): ExitStatus / throw[IOError] = {
   val stdin: WritableStream => Unit at {io, global} = options.stdin.getOrElse  { box { _ => () } }
   val stdout: String => Unit at {io, global}        = options.stdout.getOrElse { box { _ => () } }
   val stderr: String => Unit at {io, global}        = options.stderr.getOrElse { box { _ => () } }
@@ -136,10 +136,10 @@ namespace internal {
     declare void @c_close_stream(%Pos)
   """
 
-  extern def spawn(borrow cmd: String, borrow args: Array[String],
+  extern def spawn(cmd: String, args: Array[String],
       pipeStdin: Int, stdin: WritableStream => Unit at {io, global},
       pipeStdout: Int, stdout: String => Unit at {io, global},
-      pipeStderr: Int, stderr: String => Unit at {io, global}) at async: Int =
+      pipeStderr: Int, stderr: String => Unit at {io, global}) borrows {cmd, args} at async: Int =
     jsNode "$effekt.capture(k => process$spawn(${cmd}, ${args}, ${pipeStdin}, ${stdin}, ${pipeStdout}, ${stdout}, ${pipeStderr}, ${stderr}, k))"
     llvm """
       notail call void @c_spawn(%Pos ${cmd}, %Pos ${args}, %Neg ${stdin}, %Neg ${stdout}, %Neg ${stderr}, %Int ${pipeStdin}, %Int ${pipeStdout}, %Int ${pipeStderr}, %Stack %stack)

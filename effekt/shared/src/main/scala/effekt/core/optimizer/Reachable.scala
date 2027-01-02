@@ -66,7 +66,7 @@ class Reachable(
 
   def process(e: Extern.Def)(using defs: Definitions): Unit =
     e match {
-      case Extern.Def(_, _, tps, cps, vps, _, bps, ret, capts, body) =>
+      case Extern.Def(_, _, tps, cps, vps, bps, ret, capts, _, body) =>
         vps.foreach(process)
         bps.foreach(process)
         process(ret)

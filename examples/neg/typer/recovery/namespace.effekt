@@ -1,0 +1,15 @@
+// The definitions in a namespace are checked on their own, too
+
+effect boom(): Int
+
+namespace inner {
+  extern def bad(): Int / boom = js "1"
+  def next(): Bool = 4
+  namespace innermost {
+    def last(): Bool = 5
+  }
+}
+
+def after(): Bool = 6
+
+def main() = ()

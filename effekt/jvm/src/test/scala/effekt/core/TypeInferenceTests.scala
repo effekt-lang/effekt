@@ -35,6 +35,26 @@ class TypeInferenceTests extends CoreTests {
     assertEquals(option.tpe, expected)
   }
 
+  test("names are used with the type of their binder") {
+    def thunk(result: ValueType) = BlockType.Function(Nil, Nil, Nil, Nil, List(result))
+    def check(block: Block) = checkNames(ModuleDecl("test", Nil, Nil, Nil, List(Toplevel.Def(Id("main"), block)), Nil))
+
+    // { (x: Int) => return x }
+    def value(used: ValueType) =
+      Block.BlockLit(Nil, Nil, List(ValueParam(x, TInt)), Nil, Stmt.Return(List(ValueVar(x, used))))
+    // { () {f: () => Int} => f() }
+    def block(used: ValueType) =
+      Block.BlockLit(Nil, List(f), Nil, List(BlockParam(f, thunk(TInt), Set(f))),
+        Stmt.App(Block.BlockVar(f, thunk(used), Set(f)), Nil, Nil, Nil))
+
+    check(value(TInt))
+    check(block(TInt))
+    intercept[TypeError] { check(value(TString)) }
+    intercept[TypeError] { check(block(TString)) }
+    // not bound
+    intercept[TypeError] { check(Block.BlockLit(Nil, Nil, Nil, Nil, Stmt.Return(List(ValueVar(y, TInt))))) }
+  }
+
   test("shift and resume with multiple values") {
     val p = Id("p")
     val k = Id("k")

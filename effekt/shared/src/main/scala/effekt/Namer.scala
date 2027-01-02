@@ -261,7 +261,7 @@ object Namer extends Phase[Parsed, NameResolved] {
         ExternInterface(name, tps, decl)
       })
 
-    case d @ source.ExternDef(id, tparams, vparams, bparams, captures, ret, bodies, doc, span) =>
+    case d @ source.ExternDef(id, tparams, vparams, bparams, borrows, captures, ret, bodies, doc, span) =>
       Context.requireToplevel("Extern definition")
       val name = Context.nameFor(id)
       val capt = resolve(captures)
@@ -407,17 +407,22 @@ object Namer extends Phase[Parsed, NameResolved] {
         resolve(body)
       }
 
-    case f @ source.ExternDef(id, tparams, vparams, bparams, captures, ret, bodies, doc, span) =>
+    case f @ source.ExternDef(id, tparams, vparams, bparams, borrows, captures, ret, bodies, doc, span) =>
       checkImplicitParams(vparams.unspan); checkImplicitParams(bparams.unspan)
       val sym = f.symbol
       Context.scopedWithName(id.name) {
         sym.tparams.foreach { p => Context.bind(p) }
         Context.bindValues(sym.vparams)
         Context.bindBlocks(sym.bparams)
+        borrows.foreach { id =>
+          if (!sym.vparams.contains(Context.resolveVar(id))) Context.at(id) {
+            Context.error(pretty"Only value parameters can be borrowed, but ${id} is not a value parameter of ${sym.name}.")
+          }
+        }
         bodies.foreach {
           case source.ExternBody.StringExternBody(ff, body, span) => body.args.foreach {
             case source.ExternSplice.Value(arg) => resolve(arg)
-            case source.ExternSplice.TypeArg(tpe) => resolveValueType(tpe)
+            case source.ExternSplice.TypeArg(id) => Context.resolveAny(id)
           }
           case source.ExternBody.EffektExternBody(ff, body, span) => resolve(body)
           case u: source.ExternBody.Unsupported => u
@@ -520,15 +525,15 @@ object Namer extends Phase[Parsed, NameResolved] {
    */
   @tailrec
   def checkImplicitParams(l: List[source.Param], implicitsAllowed: RequirementLevel = RequirementLevel.Optional)(using Context): Unit = (l, implicitsAllowed) match {
-    case ((p@(source.ValueParam(_, _, true, _, _) | source.BlockParam(_, _, true, _))) :: tl, RequirementLevel.Forbidden) =>
+    case ((p@(source.ValueParam(_, _, true, _) | source.BlockParam(_, _, true, _))) :: tl, RequirementLevel.Forbidden) =>
       Context.at(p) {
         Context.error(pretty"Implicit parameter ${l.head.span.text.getOrElse(l.head.id.name)} can never be passed implicitly to here.")
       }
-    case ((p@(source.ValueParam(_, _, false, _, _) | source.BlockParam(_, _, false, _))) :: tl, RequirementLevel.Required) =>
+    case ((p@(source.ValueParam(_, _, false, _) | source.BlockParam(_, _, false, _))) :: tl, RequirementLevel.Required) =>
       Context.at(p) {
         Context.error(pretty"Parameter ${l.head.span.text.getOrElse(l.head.id.name)} needs to be implicit so earlier implicit parameters can be passed implicitly.")
       }
-    case ((source.ValueParam(_, _, true, _, _) | source.BlockParam(_, _, true, _)) :: tl, RequirementLevel.Optional) =>
+    case ((source.ValueParam(_, _, true, _) | source.BlockParam(_, _, true, _)) :: tl, RequirementLevel.Optional) =>
       checkImplicitParams(tl, RequirementLevel.Required) // require all arguments after an implicit one to be implicit
     case (_ :: tl, _) =>
       checkImplicitParams(tl, implicitsAllowed)
@@ -565,17 +570,14 @@ object Namer extends Phase[Parsed, NameResolved] {
       Context scoped { default foreach resolve }
 
     case tree @ source.TryHandle(body, handlers, _) =>
+      val capabilities = handlers.flatMap(_.capability).map { p => resolve(p) }
+
+      // a clause cannot use the capabilities, but gets a note if it does
+      Context scoped { Context.bindBlocks(capabilities) }
       handlers.foreach(resolve)
 
       Context scoped {
-
-        // bind all annotated capabilities
-        handlers.foreach { handler =>
-          handler.capability.foreach { p =>
-            Context.bindBlock(resolve(p))
-          }
-        }
-
+        Context.bindBlocks(capabilities)
         resolve(body)
       }
 
@@ -677,13 +679,8 @@ object Namer extends Phase[Parsed, NameResolved] {
     }
   }
 
-  def resolve(h: source.Handler)(using Context): Unit = h match {
-    case source.Handler(capability, impl, _) =>
-      resolve(impl)
-      capability.foreach { param =>
-        Context.bind(resolve(param))
-      }
-  }
+  // the capability is only bound in the handled program
+  def resolve(h: source.Handler)(using Context): Unit = resolve(h.impl)
 
   def resolve(i: source.Implementation)(using Context): Unit = Context.focusing(i) {
     case source.Implementation(interface, clauses, _) =>
@@ -757,8 +754,8 @@ object Namer extends Phase[Parsed, NameResolved] {
 
   def resolve(m: source.MatchClause)(using Context): Unit = Context.focusing(m) {
     case source.MatchClause(pattern, guards, body, _) =>
-      val ps = resolve(pattern)
       Context scoped {
+        val ps = resolve(pattern)
         // variables bound by patterns are available in the guards.
         ps.foreach { Context.bind }
         guards.foreach { resolve }
@@ -787,7 +784,7 @@ object Namer extends Phase[Parsed, NameResolved] {
   /**
    * Resolve pattern matching
    *
-   * Returns the value params it binds
+   * Returns the value params it binds, type params are directly defined in the current scope
    */
   def resolve(p: source.MatchPattern)(using Context): List[ValueParam] = p match {
     case source.IgnorePattern(_)     => Nil
@@ -796,13 +793,14 @@ object Namer extends Phase[Parsed, NameResolved] {
       val p = ValueParam(Name(id), None, isImplicit = false, decl = id)
       Context.assignSymbol(id, p)
       List(p)
-    case source.TagPattern(id, patterns, _) =>
+    case source.TagPattern(id, tparams, patterns, _) =>
       Context.resolveTerm(id) match {
         case symbol: Constructor => ()
         case _ => Context.at(id) {
           Context.error("Can only pattern match on constructors of data types.")
         }
       }
+      tparams.foreach { resolve }
       patterns.flatMap { resolve }
     case source.MultiPattern(patterns, _) =>
       patterns.flatMap { resolve }

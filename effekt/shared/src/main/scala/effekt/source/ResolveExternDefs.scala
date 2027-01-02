@@ -4,6 +4,7 @@ import effekt.Phase
 import effekt.PhaseResult.Typechecked
 import effekt.context.{ Context, Annotations }
 import effekt.source.SpannedOps._
+import effekt.util.messages.{ note, ErrorMessageReifier, StructuredMessage }
 
 object ResolveExternDefs extends Phase[Typechecked, Typechecked] {
 
@@ -33,16 +34,24 @@ object ResolveExternDefs extends Phase[Typechecked, Typechecked] {
       }
   }
 
+  private def checkFeatureFlag(id: IdDef, body: ExternBody.StringExternBody[?])(using Context): Unit =
+    Context.at(body) {
+      checkFeatureFlag(body.featureFlag, pretty"Extern `${id.name}` has a body without a feature flag, so backends without their own body use it.")
+    }
+
+  private def checkFeatureFlag(featureFlag: FeatureFlag, warning: StructuredMessage)(using Context): Unit =
+    if (featureFlag.isOmitted) Context.warning(warning) {
+      val flags = if (supported.size == 1) "feature flag" else "feature flags"
+      note(pretty"The current backend supports the ${flags} ${MissingExternBody.listed(supported, "and")}.")
+    }
+
   def rewrite(defn: Def)(using Context): Option[Def] = Context.focusing(defn) {
-      case Def.ExternDef(id, tparams, vparams, bparams, capture, ret, bodies, doc, span) =>
+      case Def.ExternDef(id, tparams, vparams, bparams, borrows, capture, ret, bodies, doc, span) =>
         findPreferred(bodies.unspan, id.name, span) match {
           case body@ExternBody.StringExternBody(featureFlag, template, span) =>
-            if (featureFlag.isDefault) {
-              Context.warning(s"Extern definition ${id} contains extern string without feature flag. This will likely not work in other backends, "
-                + s"please annotate it with a feature flag (Supported by the current backend: ${Context.compiler.supportedFeatureFlags.mkString(", ")})")
-            }
+            checkFeatureFlag(id, body)
 
-            val d = Def.ExternDef(id, tparams, vparams, bparams, capture, ret, Many(List(body), bodies.span), doc, span)
+            val d = Def.ExternDef(id, tparams, vparams, bparams, borrows, capture, ret, Many(List(body), bodies.span), doc, span)
             Context.copyAnnotations(defn, d)
             Some(d)
           case ExternBody.EffektExternBody(featureFlag, body, span) =>
@@ -51,7 +60,7 @@ object ResolveExternDefs extends Phase[Typechecked, Typechecked] {
             Context.annotate(Annotations.BoundCapabilities, d, Nil) // TODO ??
             Some(d)
           case u: ExternBody.Unsupported =>
-            val d = Def.ExternDef(id, tparams, vparams, bparams, capture, ret, Many(List(u), bodies.span), doc, span)
+            val d = Def.ExternDef(id, tparams, vparams, bparams, borrows, capture, ret, Many(List(u), bodies.span), doc, span)
             Context.copyAnnotations(defn, d)
             Some(d)
         }
@@ -59,10 +68,7 @@ object ResolveExternDefs extends Phase[Typechecked, Typechecked] {
       case Def.ExternType(id, tparams, bodies, info, span) =>
         findPreferred(bodies.unspan, id.name, span) match {
           case body@ExternBody.StringExternBody(featureFlag, template, span) =>
-            if (featureFlag.isDefault) {
-              Context.warning(s"Extern definition ${id} contains extern string without feature flag. This will likely not work in other backends, "
-                + s"please annotate it with a feature flag (Supported by the current backend: ${Context.compiler.supportedFeatureFlags.mkString(", ")})")
-            }
+            checkFeatureFlag(id, body)
 
             val d = Def.ExternType(id, tparams, Many(List(body), bodies.span), info, span)
             Context.copyAnnotations(defn, d)
@@ -76,10 +82,7 @@ object ResolveExternDefs extends Phase[Typechecked, Typechecked] {
       case Def.ExternInterface(id, tparams, bodies, info, span) =>
         findPreferred(bodies.unspan, id.name, span) match {
           case body@ExternBody.StringExternBody(featureFlag, template, span) =>
-            if (featureFlag.isDefault) {
-              Context.warning(s"Extern definition ${id} contains extern string without feature flag. This will likely not work in other backends, "
-                + s"please annotate it with a feature flag (Supported by the current backend: ${Context.compiler.supportedFeatureFlags.mkString(", ")})")
-            }
+            checkFeatureFlag(id, body)
 
             val d = Def.ExternInterface(id, tparams, Many(List(body), bodies.span), info, span)
             Context.copyAnnotations(defn, d)
@@ -91,11 +94,9 @@ object ResolveExternDefs extends Phase[Typechecked, Typechecked] {
         }
 
       case Def.ExternInclude(featureFlag, path, contents, id, doc, span) if featureFlag.matches(supported) =>
-        if (featureFlag.isDefault) {
-          val supported = Context.compiler.supportedFeatureFlags.mkString(", ")
-          Context.warning("Found extern include without feature flag. It is likely that this will fail in other backends, "
-            + s"please annotate it with a feature flag (Supported in current backend: ${supported})")
-        }
+        checkFeatureFlag(featureFlag,
+          if (path.isEmpty) pretty"Extern string has no feature flag, so every backend uses it."
+          else pretty"Extern include of `${path}` has no feature flag, so every backend uses it.")
 
         Some(defn)
       case Def.ExternInclude(_, _, _, _, _, _) => None // Drop, not for this backend

@@ -587,6 +587,7 @@ class ParserTests extends munit.FunSuite {
           MatchClause(
             TagPattern(
               IdRef(List("effekt"),"Tuple2",Span(source,pos(0),pos(5),Synthesized)),
+              Nil,
               List(AnyPattern(IdDef("left", Span(source,pos(1),pos(2))), Span(source,pos(1),pos(2))),
                 AnyPattern(IdDef("right",Span(source,pos(3),pos(4))), Span(source,pos(3),pos(4)))),
               Span(source,pos(0),pos(5))
@@ -621,6 +622,7 @@ class ParserTests extends munit.FunSuite {
           MatchClause(
             TagPattern(
               IdRef(List("effekt"), "Tuple2", Span(source, pos(0), pos(5), Synthesized)),
+              Nil,
               List(
                 AnyPattern(IdDef("left", Span(source, pos(1), pos(2))), Span(source, pos(1), pos(2))),
                 AnyPattern(IdDef("right", Span(source, pos(3), pos(4))), Span(source, pos(3), pos(4)))
@@ -701,9 +703,11 @@ class ParserTests extends munit.FunSuite {
       assertEquals(
         parseMatchPattern(source.content),
         TagPattern(IdRef(List("effekt"), "Tuple2", Span(source, pos(0), pos.last, Synthesized)),
+          Nil,
           List(AnyPattern(IdDef("left", Span(source, pos(1), pos(2))), Span(source, pos(1), pos(2))),
             TagPattern(
               IdRef(List(), "Cons", Span(source, pos(3), pos(4))),
+              Nil,
               List(AnyPattern(IdDef("x", Span(source, pos(5), pos(6))), Span(source, pos(5), pos(6))),
                 AnyPattern(IdDef("right", Span(source, pos(7), pos(8))), Span(source, pos(7), pos(8)))),
               Span(source, pos(3), pos(9))
@@ -712,6 +716,17 @@ class ParserTests extends munit.FunSuite {
         )
       )
     }
+  }
+
+  test("Pattern matching with existential type parameters") {
+    parseMatchPattern("Wrap[A](x)")
+    parseMatchPattern("Pair[A, B](x, y)")
+    parseMatchPattern("dynamic::Wrap[A](x)")
+    parseMatchPattern("(Wrap[A](x), Wrap[B](_))")
+
+    intercept[Throwable] { parseMatchPattern("Wrap[A]") }
+    intercept[Throwable] { parseMatchPattern("Wrap[](x)") }
+    intercept[Throwable] { parseMatchPattern("Wrap[List[A]](x)") }
   }
 
   test("Block arguments") {
@@ -925,7 +940,7 @@ class ParserTests extends munit.FunSuite {
         Implementation(
           TypeRef(IdRef(Nil, "Foo", Span(source, pos(0), pos(1))), Many.empty(Span(source, pos(1), pos(1))), Span(source, pos(0), pos(1), Synthesized)),
           List(OpClause(IdRef(Nil, "Foo", Span(source, pos(0), pos(1), Synthesized)), Nil, Nil, Nil, None,
-            Return(Literal(43, symbols.builtins.TInt, Span(source, pos(2), pos(3))), Span(source, pos(2), pos(3))), IdDef("resume", Span(source, pos(1), pos(1))),
+            Return(Literal(43, symbols.builtins.TInt, Span(source, pos(2), pos(3))), Span(source, pos(2), pos(3))), IdDef("resume", Span(source, pos(1), pos(1), Synthesized)),
             Span(source, pos(0), pos(3), Synthesized))
           ),
           Span(source, pos(0), pos.last)
@@ -954,6 +969,26 @@ class ParserTests extends munit.FunSuite {
       with Eff3 { def op(x, y) = { x } def op2() = { () }}
       """
     )
+  }
+
+  test("The name of an operator has the span of the operator") {
+    for (op <- List("+", "--", "..."))
+      parseExpr(s"a ${op} b") match {
+        case Term.Call(IdTarget(id), _, _, _, _) =>
+          assertEquals((id.span.from, id.span.to), (2, 2 + op.length))
+        case other =>
+          fail(s"Expected a call, got $other")
+      }
+  }
+
+  test("Names of list literals are synthesized") {
+    parseExpr("[1]") match {
+      case Term.Call(IdTarget(cons), _, Many(List(_, ValueArg(_, Term.Call(IdTarget(nil), _, _, _, _), _)), _), _, _) =>
+        assertEquals((cons.name, cons.span.origin), ("Cons", Synthesized))
+        assertEquals((nil.name, nil.span.origin), ("Nil", Synthesized))
+      case other =>
+        fail(s"Expected a list, got $other")
+    }
   }
 
   test("Try handler capability parses with correct span") {
@@ -1553,7 +1588,7 @@ class ParserTests extends munit.FunSuite {
     val definition = parseToplevel(source.content)
 
     val extFun = definition match {
-      case ef@ExternDef(capture, id, tparams, vparams, bparams, ret, bodies, doc, span) => ef
+      case ef@ExternDef(capture, id, tparams, vparams, borrows, bparams, ret, bodies, doc, span) => ef
       case other =>
         throw new IllegalArgumentException(s"Expected ExternDef but got ${other.getClass.getSimpleName}")
     }

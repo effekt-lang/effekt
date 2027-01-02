@@ -59,7 +59,7 @@ object Transformer {
   }
 
   def transform(extern: core.Extern)(using BlocksParamsContext, DeclarationContext, ErrorReporter): Declaration = extern match {
-    case core.Extern.Def(name, qualifiedSignature, tps, cparams, vparams, borrowed, bparams, ret, capture, body) =>
+    case core.Extern.Def(name, qualifiedSignature, tps, cparams, vparams, bparams, ret, capture, borrows, body) =>
       // TODO delete, and/or enforce at call site (ImpureApp)
       if bparams.nonEmpty then ErrorReporter.abort("Foreign functions currently cannot take block arguments.")
 
@@ -95,7 +95,7 @@ object Transformer {
         case _ => ()
       }
       noteDefinition(name, transformedParams, Nil, isExternAsync)
-      Extern(transform(name), transformedParams, borrowed, transformedRet, isExternAsync, transform(body))
+      Extern(transform(name), transformedParams, transformedRet, borrows map transform, isExternAsync, transform(body))
 
     case core.Extern.Include(ff, contents) =>
       Include(ff, contents)
@@ -549,9 +549,7 @@ object Transformer {
       ErrorReporter.panic(s"Must not be called on an expression that is a variable $expr.")
 
     case core.Literal((), core.Type.TUnit) =>
-      shift { k =>
-        Construct(variable, builtins.Unit, List(), k(variable))
-      }
+      shift { k => LiteralUnit(variable, k(variable)) }
 
     case core.Literal(value: Boolean, core.Type.TBoolean) =>
       shift { k => LiteralBool(variable, value, k(variable)) }
@@ -627,8 +625,13 @@ object Transformer {
     case core.Type.TChar => Type.Int()
     case core.Type.TByte => Type.Byte()
     case core.Type.TBoolean => Type.Bool()
+    case core.Type.TUnit => Type.Unit()
     case core.Type.TDouble => Type.Double()
-    case core.ValueType.Data(name, _) => parseExternCTpe(name).getOrElse(Positive())
+    case core.ValueType.Data(name, _) => parseExternCTpe(name) match {
+      // C's `void` has no values, so a `C::Void` is represented as `Unit` is (C functions return `void`)
+      case Some(Type.CTpe(CType.Void)) => Type.Unit()
+      case tpe => tpe.getOrElse(Positive())
+    }
     case core.ValueType.Boxed(_, _) => Negative()
     case core.ValueType.Var(name) => ErrorReporter.panic(s"Unexpected type variable ${name} after monomorphization")
   }

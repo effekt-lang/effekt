@@ -104,7 +104,7 @@ object AnnotateCaptures extends Phase[Typechecked, Typechecked], Query[Unit, Cap
       val annotated = sym.caps.getOrElse(inferred)
       Context.annotate(Annotations.Captures, sym, annotated)
       annotated
-    case tree @ ExternDef(id, tparams, vparams, bparams, captures, ret, bodies, info, span) =>
+    case tree @ ExternDef(id, tparams, vparams, bparams, _, captures, ret, bodies, info, span) =>
       val sym = tree.symbol
       val capts = sym.capture
       bodies.foreach { query }

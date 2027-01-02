@@ -23,8 +23,10 @@ import context.Context
  *
  *   let n = size(arr)
  *   def go(i) = if (i < n) { ...; go(i + 1) } else { ... }
+ *
+ * Backends can use `canDrop` to keep the bindings of certain expressions.
  */
-object DropBindings extends Phase[CoreTransformed, CoreTransformed] {
+class DropBindings(canDrop: Expr => Boolean) extends Phase[CoreTransformed, CoreTransformed] {
 
   val phaseName: String = "drop-bindings"
 
@@ -60,7 +62,7 @@ object DropBindings extends Phase[CoreTransformed, CoreTransformed] {
     }
 
     override def rewrite(stmt: Stmt)(using C: DropContext): Stmt = stmt match {
-      case Stmt.Let(id, p: Expr, body) if droppable(id) =>
+      case Stmt.Let(id, p: Expr, body) if droppable(id) && canDrop(p) =>
         val transformed = rewrite(p)
         rewrite(body)(using C.updated(id, transformed))
       case other => super.rewrite(other)
@@ -93,3 +95,5 @@ object DropBindings extends Phase[CoreTransformed, CoreTransformed] {
     }
   }
 }
+
+object DropBindings extends DropBindings(canDrop = _ => true)

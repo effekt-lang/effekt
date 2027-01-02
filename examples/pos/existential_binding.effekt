@@ -1,0 +1,29 @@
+type Dynamic {
+  Wrap[A](x: A, show: A => String at {})
+}
+
+def render(d: Dynamic): String = d match {
+  case Wrap[B](y, show) =>
+    val z: B = y
+    show(z)
+}
+
+def identity[A](x: A): A = x
+
+def isHello(d: Dynamic): Bool =
+  if (d is Wrap[C](x, show) and identity[C](x) is y and show(y) is "hello") true else false
+
+def bind(d: Dynamic): String = {
+  val Wrap[A](x, show) = d
+  val y: A = x
+  show(y)
+}
+
+def main() = {
+  val number = Wrap(42, box { x => x.show })
+  val text = Wrap("hello", box { x => x })
+  println(render(number))
+  println(isHello(text))
+  println(bind(text))
+  println([number, text].map { case Wrap[A](x, show) => show(x) })
+}

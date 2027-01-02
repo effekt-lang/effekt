@@ -1,0 +1,9 @@
+// The missing method is reported, even if the closest name failed itself
+
+def one(x: Int): Int = x
+def size(x: Int) = one(1, 2)
+
+def main() = {
+  val x = 1.sizze()
+  ()
+}

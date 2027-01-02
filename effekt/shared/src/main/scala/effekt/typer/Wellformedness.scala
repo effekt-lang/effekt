@@ -267,7 +267,7 @@ object Wellformedness extends Phase[Typechecked, Typechecked], Visit[WFContext] 
 
   override def query(op: source.OpClause)(using Context, WFContext): Unit = op match {
     case tree @ source.OpClause(id, tps, vps, bps, ret, body, resume, _) =>
-      val boundTypes = Context.annotation(Annotations.TypeParameters, op).toSet
+      val boundTypes = tps.map(_.symbol.asTypeParam).toSet[TypeVar]
       // bound capabilities are ONLY available on New(Implementation(OpClause ... )))
       // but not TryHandle(Implementation(OpClause) since their they are bound by the resumption
       val capabilities = Context.annotationOption(Annotations.BoundCapabilities, tree) match {
@@ -293,8 +293,8 @@ object Wellformedness extends Phase[Typechecked, Typechecked], Visit[WFContext] 
   }
 
   def existentials(p: MatchPattern)(using Context): Set[TypeVar] = p match {
-    case p @ MatchPattern.TagPattern(id, patterns, _) =>
-      Context.annotation(Annotations.TypeParameters, p).toSet ++ patterns.flatMap(existentials)
+    case MatchPattern.TagPattern(id, tparams, patterns, _) =>
+      tparams.map(_.symbol.asTypeParam).toSet[TypeVar] ++ patterns.flatMap(existentials)
     case _ => Set.empty
   }
 
@@ -311,7 +311,7 @@ object Wellformedness extends Phase[Typechecked, Typechecked], Visit[WFContext] 
         wellformed(tpe, body, pp" inferred as return type of ${id}")
       }
 
-    case tree @ source.ExternDef(id, tps, vps, bps, capture, ret, bodies, doc, span) =>
+    case tree @ source.ExternDef(id, tps, vps, bps, _, capture, ret, bodies, doc, span) =>
       val boundTypes = tps.map(_.symbol.asTypeParam).toSet[TypeVar]
       val boundCapts = bps.map(_.id.symbol.asBlockParam.capture).toSet
       binding(types = boundTypes, captures = boundCapts) { bodies.foreach(query) }
