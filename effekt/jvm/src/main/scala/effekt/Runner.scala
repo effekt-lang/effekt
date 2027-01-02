@@ -21,6 +21,17 @@ object Processes {
   def start(process: ProcessBuilder, io: ProcessIO): Process =
     lock.synchronized { process.run(io) }
 
+  /** The exit code of `process`, or `None` if it did not exit within `timeout` seconds and was stopped */
+  def exitValue(process: Process, timeout: Option[Long]): Option[Int] = timeout match {
+    case None => Some(process.exitValue())
+    case Some(seconds) =>
+      import scala.concurrent.{Await, Future, TimeoutException, blocking}
+      import scala.concurrent.ExecutionContext.Implicits.global
+      val exited = Future { blocking { process.exitValue() } }
+      try Some(Await.result(exited, scala.concurrent.duration.Duration(seconds, "s")))
+      catch { case _: TimeoutException => process.destroy(); None }
+  }
+
   /** Like `process.!!`: the result is the stdout, throwing on nonzero exit */
   def output(process: ProcessBuilder): String = {
     val buffer = new StringBuffer
@@ -123,9 +134,9 @@ trait Runner[Executable] {
       Process(execFile, Context.config.runArgs())
 
     // Check if the output is a stdout one. TODO use a different method for tests and remove the default case
-    val exitCode = C.config.output() match {
+    val running = C.config.output() match {
       case _: kiama.util.OutputEmitter =>
-        Processes.start(process, BasicIO.standard(connectInput = true)).exitValue() // we are not capturing the output, so forward directly
+        Processes.start(process, BasicIO.standard(connectInput = true)) // we are not capturing the output, so forward directly
       case outs =>
         Processes.start(process, BasicIO(true, new ProcessLogger {
 
@@ -137,12 +148,16 @@ trait Runner[Executable] {
 
           override def buffer[T](f: => T): T = f
 
-        })).exitValue()
+        }))
     }
 
-    if (exitCode != 0) {
-      C.error(s"Process exited with non-zero exit code ${exitCode}.")
-      if (C.config.valgrind()) C.error(s"Valgrind log:\n" ++ scala.io.Source.fromFile("valgrind.log").mkString)
+    Processes.exitValue(running, C.config.runTimeout.toOption) match {
+      case None =>
+        C.error(s"Process did not exit within ${C.config.runTimeout()} seconds and was stopped.")
+      case Some(exitCode) if exitCode != 0 =>
+        C.error(s"Process exited with non-zero exit code ${exitCode}.")
+        if (C.config.valgrind()) C.error(s"Valgrind log:\n" ++ scala.io.Source.fromFile("valgrind.log").mkString)
+      case Some(_) => ()
     }
   }
 

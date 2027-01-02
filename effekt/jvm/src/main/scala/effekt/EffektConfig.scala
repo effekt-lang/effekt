@@ -197,6 +197,13 @@ class EffektConfig(args: Seq[String]) extends REPLConfig(args.takeWhile(_ != "--
     group = debugging
   )
 
+  val runTimeout: ScallopOption[Long] = opt(
+    "run-timeout",
+    descr = "Stop a program that runs for longer than the given number of seconds",
+    noshort = true,
+    group = debugging
+  )
+
   val time: ScallopOption[String] = choice(
     choices = Seq("text", "json"),
     name = "time",
