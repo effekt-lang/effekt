@@ -105,7 +105,7 @@ extern def ref[T](init: T) at global: Ref[T] =
   """
 
 /// Gets the referenced element of the `ref` in constant time.
-extern def get[T](ref: Ref[T]) at global: T borrows {ref} =
+extern def get[T](ref: Ref[T]) borrows ref at global: T =
   js "${ref}.value"
   chez "(ref-get ${T} ${ref})"
 llvm """
@@ -119,7 +119,7 @@ llvm """
   """
 
 /// Sets the referenced element of the `ref` to `value` in constant time.
-extern def set[T](ref: Ref[T], value: T) at global: Unit borrows {ref} =
+extern def set[T](ref: Ref[T], value: T) borrows ref at global: Unit =
   js "ref$set(${ref}, ${value})"
   chez "(ref-set ${T} ${ref} ${value})"
   llvm """

@@ -469,7 +469,7 @@ enum Def extends Definition {
   case ExternType(id: IdDef, tparams: Many[Id], body: Many[ExternBody[Nothing, Nothing]], info: Info, span: Span)
 
   case ExternDef(id: IdDef,
-                 tparams: Many[Id], vparams: Many[ValueParam], bparams: Many[BlockParam], captures: CaptureSet, ret: Effectful, borrows: List[IdRef],
+                 tparams: Many[Id], vparams: Many[ValueParam], bparams: Many[BlockParam], borrows: List[IdRef], captures: CaptureSet, ret: Effectful,
                  bodies: Many[ExternBody[ExternSplice, Stmt]], info: Info, span: Span) extends Def
 
   case ExternResource(id: IdDef, tpe: BlockType, info: Info, span: Span)

@@ -50,14 +50,14 @@ def onStderr(opts: SpawnOptions, callback: String => Unit at {io, global}): Spaw
 def withStdin(opts: SpawnOptions, callback: WritableStream => Unit at {io, global}): SpawnOptions =
   SpawnOptions(Some(internal::chain(opts.stdin, callback)), opts.stdout, opts.stderr)
 
-extern def write(to: WritableStream, s: String) at io: Unit borrows {to} =
+extern def write(to: WritableStream, s: String) borrows to at io: Unit =
   jsNode """${to}.write(${s})"""
   llvm """
     call void @c_write_stream(%Pos ${to}, %Pos ${s})
     ret %Unit zeroinitializer
   """
 
-extern def close(to: WritableStream) at io: Unit borrows {to} =
+extern def close(to: WritableStream) borrows to at io: Unit =
   jsNode """${to}.end()"""
   llvm """
     call void @c_close_stream(%Pos ${to})
@@ -139,7 +139,7 @@ namespace internal {
   extern def spawn(cmd: String, args: Array[String],
       pipeStdin: Int, stdin: WritableStream => Unit at {io, global},
       pipeStdout: Int, stdout: String => Unit at {io, global},
-      pipeStderr: Int, stderr: String => Unit at {io, global}) at async: Int borrows {cmd, args} =
+      pipeStderr: Int, stderr: String => Unit at {io, global}) borrows {cmd, args} at async: Int =
     jsNode "$effekt.capture(k => process$spawn(${cmd}, ${args}, ${pipeStdin}, ${stdin}, ${pipeStdout}, ${stdout}, ${pipeStderr}, ${stderr}, k))"
     llvm """
       notail call void @c_spawn(%Pos ${cmd}, %Pos ${args}, %Neg ${stdin}, %Neg ${stdout}, %Neg ${stderr}, %Int ${pipeStdin}, %Int ${pipeStdout}, %Int ${pipeStderr}, %Stack %stack)

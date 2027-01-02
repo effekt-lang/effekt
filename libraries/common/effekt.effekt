@@ -38,7 +38,7 @@ namespace llvm {
 // Showing and debugging
 // =====================
 
-extern def print(value: String): Unit borrows {value} =
+extern def print(value: String) borrows value: Unit =
   jsWeb "$effekt.println(${value})"
   jsNode "$effekt.print(${value})"
   chez "(print_impl ${value})"
@@ -47,7 +47,7 @@ extern def print(value: String): Unit borrows {value} =
     ret %Unit zeroinitializer
   """
 
-extern def println(value: String): Unit borrows {value} =
+extern def println(value: String) borrows value: Unit =
   js "$effekt.println(${value})"
   chez "(println_impl ${value})"
   llvm """
@@ -115,7 +115,7 @@ extern def inspect[R](value: R) at io: Unit =
   default { println(show(value)) }
 
 /// A fatal runtime error that cannot be caught
-extern def panic(msg: String) at io: Nothing borrows {msg} =
+extern def panic(msg: String) borrows msg at io: Nothing =
   js "(function() { throw ${msg} })()"
   chez "(raise ${msg})"
   llvm """
@@ -151,7 +151,7 @@ extern def infixPlusPlus(s1: String, s2: String) at {}: String =
 /// Beware that this function is backend-dependent.
 /// If you want to get the number of bytes that a string would take up in a UTF-8 encoding,
 /// use `string::utf8ByteLength` instead.
-extern def length(str: String) at {}: Int borrows {str} =
+extern def length(str: String) borrows str at {}: Int =
   js "${str}.length"
   chez "(string-length ${str})"
   llvm """
@@ -159,7 +159,7 @@ extern def length(str: String) at {}: Int borrows {str} =
     ret %Int %x
   """
 
-extern def unsafeSubstring(str: String, from: Int, to: Int) at {}: String borrows {str} =
+extern def unsafeSubstring(str: String, from: Int, to: Int) borrows str at {}: String =
   js "${str}.substring(${from}, ${to})"
   chez "(substring ${str} ${from} ${to})" // potentially raises: "Exception in substring: ..."
   llvm """
@@ -264,7 +264,7 @@ extern def infixNeq(x: Char, y: Char) at {}: Bool =
     ret %Bool %z
   """
 
-extern def infixEq(x: String, y: String) at {}: Bool borrows {x, y} =
+extern def infixEq(x: String, y: String) borrows {x, y} at {}: Bool =
   js "${x} === ${y}"
   chez "(string=? ${x} ${y})"
   llvm """
@@ -863,7 +863,7 @@ namespace C {
 
   /// Create a NUL-terminated copy of `value` as a `C::String`.
   /// The result has to be freed by the caller with `C::free`.
-  extern def String(value: effekt::String): String borrows {value} = llvm """
+  extern def String(value: effekt::String) borrows value: String = llvm """
       %conv = call ptr @c_bytearray_into_nullterminated_string(%Pos ${value})
       ret ptr %conv
     """

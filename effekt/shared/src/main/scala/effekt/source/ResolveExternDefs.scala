@@ -46,12 +46,12 @@ object ResolveExternDefs extends Phase[Typechecked, Typechecked] {
     }
 
   def rewrite(defn: Def)(using Context): Option[Def] = Context.focusing(defn) {
-      case Def.ExternDef(id, tparams, vparams, bparams, capture, ret, borrows, bodies, doc, span) =>
+      case Def.ExternDef(id, tparams, vparams, bparams, borrows, capture, ret, bodies, doc, span) =>
         findPreferred(bodies.unspan, id.name, span) match {
           case body@ExternBody.StringExternBody(featureFlag, template, span) =>
             checkFeatureFlag(id, body)
 
-            val d = Def.ExternDef(id, tparams, vparams, bparams, capture, ret, borrows, Many(List(body), bodies.span), doc, span)
+            val d = Def.ExternDef(id, tparams, vparams, bparams, borrows, capture, ret, Many(List(body), bodies.span), doc, span)
             Context.copyAnnotations(defn, d)
             Some(d)
           case ExternBody.EffektExternBody(featureFlag, body, span) =>
@@ -60,7 +60,7 @@ object ResolveExternDefs extends Phase[Typechecked, Typechecked] {
             Context.annotate(Annotations.BoundCapabilities, d, Nil) // TODO ??
             Some(d)
           case u: ExternBody.Unsupported =>
-            val d = Def.ExternDef(id, tparams, vparams, bparams, capture, ret, borrows, Many(List(u), bodies.span), doc, span)
+            val d = Def.ExternDef(id, tparams, vparams, bparams, borrows, capture, ret, Many(List(u), bodies.span), doc, span)
             Context.copyAnnotations(defn, d)
             Some(d)
         }

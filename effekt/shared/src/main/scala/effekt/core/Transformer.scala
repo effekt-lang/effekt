@@ -88,7 +88,7 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
       List(core.Interface(interface, interface.tparams,
         interface.operations.map { op => core.Property(op, operationAtDeclaration(interface.tparams, op)) }))
 
-    case f @ source.ExternDef(id, _, vps, bps, _, _, borrows, bodies, doc, span) =>
+    case f @ source.ExternDef(id, _, vps, bps, borrows, _, _, bodies, doc, span) =>
       val sym@ExternFunction(name, tps, _, _, ret, effects, capt, _, _) = f.symbol
       util.assert(effects.isEmpty)
       val moduleName = Context.module.name

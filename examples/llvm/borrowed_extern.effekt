@@ -1,12 +1,12 @@
 // A borrowed parameter stays with the caller: the extern neither erases it nor needs it shared.
-extern def byteLength(s: String): Int borrows {s} =
+extern def byteLength(s: String) borrows s: Int =
   llvm """
     %n = call %Int @c_bytearray_size(%Pos ${s})
     ret %Int %n
   """
 
 // owns `s` (and erases it), borrows `t`
-extern def lengthDifference(s: String, t: String): Int borrows {t} =
+extern def lengthDifference(s: String, t: String) borrows t: Int =
   llvm """
     %m = call %Int @c_bytearray_size(%Pos ${s})
     %n = call %Int @c_bytearray_size(%Pos ${t})

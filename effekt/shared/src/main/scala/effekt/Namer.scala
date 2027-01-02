@@ -261,7 +261,7 @@ object Namer extends Phase[Parsed, NameResolved] {
         ExternInterface(name, tps, decl)
       })
 
-    case d @ source.ExternDef(id, tparams, vparams, bparams, captures, ret, borrows, bodies, doc, span) =>
+    case d @ source.ExternDef(id, tparams, vparams, bparams, borrows, captures, ret, bodies, doc, span) =>
       Context.requireToplevel("Extern definition")
       val name = Context.nameFor(id)
       val capt = resolve(captures)
@@ -407,7 +407,7 @@ object Namer extends Phase[Parsed, NameResolved] {
         resolve(body)
       }
 
-    case f @ source.ExternDef(id, tparams, vparams, bparams, captures, ret, borrows, bodies, doc, span) =>
+    case f @ source.ExternDef(id, tparams, vparams, bparams, borrows, captures, ret, bodies, doc, span) =>
       checkImplicitParams(vparams.unspan); checkImplicitParams(bparams.unspan)
       val sym = f.symbol
       Context.scopedWithName(id.name) {

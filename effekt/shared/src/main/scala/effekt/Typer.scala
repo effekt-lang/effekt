@@ -774,7 +774,7 @@ object Typer extends Phase[NameResolved, Typechecked] {
           Context.bind(obj, cap)
       }
 
-    case d @ source.ExternDef(cap, id, tps, vps, bps, tpe, _, body, doc, span) =>
+    case d @ source.ExternDef(cap, id, tps, vps, _, bps, tpe, body, doc, span) =>
       val fun = d.symbol
 
       Context.bind(fun, fun.toType, fun.capture)
@@ -955,7 +955,7 @@ object Typer extends Phase[NameResolved, Typechecked] {
           }
         }
 
-      case d @ source.ExternDef(captures, id, tps, vps, bps, tpe, _, bodies, doc, span) => Context.withUnificationScope {
+      case d @ source.ExternDef(captures, id, tps, vps, _, bps, tpe, bodies, doc, span) => Context.withUnificationScope {
         val sym = d.symbol
         sym.vparams foreach Context.bind
         sym.bparams foreach Context.bind
