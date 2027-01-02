@@ -1,0 +1,12 @@
+// names that only look like the ones we generate
+def early() = resume(1)
+def resume(x: Int) = x
+
+record TupleOfFriends[A, B](a: A, b: B)
+def friends(t: TupleOfFriends[Int, Int]) = 1
+def notATuple() = friends(1, 2)
+
+def both { k: (Int, Int) => Int } = k(1, 2)
+def notACase() = both { __arg0 => 1 }
+
+def main() = ()
