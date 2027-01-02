@@ -2520,6 +2520,33 @@ class LSPTests extends FunSuite {
     }
   }
 
+  test("Server only publishes an interface as an effect if it is written as one") {
+    withClientAndServer { (client, server) =>
+      val initializeParams = new InitializeParams()
+      initializeParams.setInitializationOptions(JsonParser.parseString("""{"effekt": {"showHoles": true}}"""))
+      server.initialize(initializeParams).get()
+
+      val source =
+        """effect ask(): Int
+          |interface same { def same(): Int }
+          |interface One { def other(): Int }
+          |def main() = <>
+          |""".textDocument
+      server.didOpen(new DidOpenTextDocumentParams(source))
+
+      def bindings(scope: Intelligence.ScopeInfo): List[Intelligence.BindingInfo] =
+        scope.bindings ++ scope.outer.toList.flatMap(bindings)
+      val types = bindings(client.receivedHoles().head.holes.head.scope).collect {
+        case t: Intelligence.TypeBinding if Set("ask", "same", "One").contains(t.name) => t.name -> t.signature
+      }
+      assertEquals(types.toMap, Map(
+        "ask" -> Some("effect ask(): Int / {}"),
+        "same" -> Some("interface same"),
+        "One" -> Some("interface One")
+      ))
+    }
+  }
+
   test("Server publishes holes for literate Effekt") {
     withClientAndServer { (client, server) =>
       val source = new TextDocumentItem("file://path/to/test.effekt.md", "literate effekt", 0,

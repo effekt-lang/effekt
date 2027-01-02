@@ -15,7 +15,7 @@ object SignaturePrinter extends ParenPrettyPrinter {
     pretty(toDoc(t)).layout
 
   def toDoc(t: Symbol)(using context: Context): Doc = t match {
-    case e @ Interface(name, tparams, List(op), _) if op.name.name == name.name =>
+    case e @ Interface(name, tparams, List(op), _) if e.isOperationDef =>
       format("effect", op, op.annotatedResult, op.annotatedEffects)
 
     case e @ Interface(name, tparams, ops, _) =>

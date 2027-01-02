@@ -17,13 +17,13 @@ object DeclPrinter extends ParenPrettyPrinter {
 
   def toDoc(t: Symbol, context: Context): Doc = t match {
 
-    case e @ Interface(name, tparams, List(op), _) =>
+    case e @ Interface(name, tparams, List(op), _) if e.isOperationDef =>
       format("effect", op, op.annotatedResult, op.annotatedEffects)
 
     case e @ Interface(name, tparams, ops, _) =>
       val tps = show(tparams)
       val effs = ops.map { op => format("def", op, op.annotatedResult, op.annotatedEffects) }
-      "effect" <+> name.toString <> tps <+> braces(nest(line <> vsep(effs)) <> line)
+      "interface" <+> name.toString <> tps <+> braces(nest(line <> vsep(effs)) <> line)
 
     case b @ ValBinder(name, tps, decl) =>
       val tpe = context.valueTypeOption(b).getOrElse { b.tpe.get }

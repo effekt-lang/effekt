@@ -429,8 +429,7 @@ object Namer extends Phase[Parsed, NameResolved] {
       val interface = Context.symbolOf(interfaceId).asInterface
       interface.operations = operations.map {
         case op @ source.Operation(id, tparams, vparams, bparams, ret, doc, span) => Context.at(op) {
-          // `effect op()` only names the operation
-          if (interfaceId.span.origin == source.Origin.Synthesized) { Context.declares(id, interface) }
+          if (interface.isOperationDef) { Context.declares(id, interface) }
 
           checkImplicitParams(vparams); checkImplicitParams(bparams)
           val name = Context.nameFor(id)

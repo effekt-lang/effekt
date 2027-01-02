@@ -287,7 +287,7 @@ trait Intelligence {
         case sym: BlockSymbol => List(TermBinding(path, name, origin, signature, signatureHtml, definitionLocation = definitionLocation))
       }
       sym match {
-        case Interface(name, tparams, ops, decl) if !(ops.length == 1 && ops.head.name.name == name.name) => {
+        case i @ Interface(name, tparams, ops, decl) if !i.isOperationDef => {
           val opsInfos = ops.map { op =>
             val signature = Some(SignaturePrinter(op))
             val signatureHtml = signature.map(sig => HtmlHighlight(sig))
