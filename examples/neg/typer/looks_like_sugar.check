@@ -1,0 +1,9 @@
+[error] examples/neg/typer/looks_like_sugar.effekt:2:15: Cannot find type for resume -- forward uses and recursive functions need annotated return types. [typer]
+2  def early() = resume(1)
+                 ^^^^^^^^^
+[error] examples/neg/typer/looks_like_sugar.effekt:7:19: Wrong number of arguments to friends: expected 1 value argument, but got 2 value arguments [typer]
+7  def notATuple() = friends(1, 2)
+                     ^^^^^^^^^^^^^
+[error] examples/neg/typer/looks_like_sugar.effekt:10:25: Wrong number of arguments to function: expected 2 value arguments, but got 1 value argument [typer]
+10  def notACase() = both { __arg0 => 1 }
+                            ^^^^^^^^^^^

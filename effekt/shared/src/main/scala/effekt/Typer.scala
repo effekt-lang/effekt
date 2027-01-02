@@ -1453,11 +1453,10 @@ object Typer extends Phase[NameResolved, Typechecked] {
       // Hint: Tuple vs arg-list confusion (also covers lambda case)
       if (!values.isAligned) {
         // 1. User wrote `case (x, y) => ...` but function expects multiple arguments
-        // => Did we match exactly 1 value param with `__arg... ` name, and have multiple args missing
-        // HACK: Hardcoded '__arg' to recognize lambda case
+        // => Did we match exactly 1 value param generated for a lambda case, and have multiple args missing
         (values.matched, values.extra, values.missing) match {
           case (List((param: source.ValueParam, _)), Nil, _ :: _)
-            if param.id.name.startsWith("__arg") =>
+            if param.id.span.origin == source.Origin.Synthesized && param.id.name.startsWith("__arg") =>
             help(pretty"Did you mean to use `(x, y) => ...` instead of `case (x, y) => ...`?")
           case _ => ()
         }
@@ -1465,10 +1464,9 @@ object Typer extends Phase[NameResolved, Typechecked] {
         // 2a. User wrote `(x, y) => ... ` but function expects a single tuple
         // 2b. User wrote `foo(x, y)` but the function expects a single tuple
         // => Multiple extra value args, exactly 1 missing that's a tuple matching the count
-        // HACK: Hardcoded "tuple is a type whose name starts with 'Tuple'"
         (values.matched, values.extra, values.missing) match {
           case (List((_, tupleTpe @ ValueTypeApp(TypeConstructor.Record(tupleName, _, _, _), args))), extras, Nil)
-            if tupleName.name.startsWith("Tuple") && args.size == 1 + extras.size =>
+            if tupleName == QualifiedName(List("effekt"), s"Tuple${args.size}") && args.size == 1 + extras.size =>
             name match {
               case None            => help(pretty"Did you mean to use `case (x, y) => ...` to pattern match on the tuple ${tupleTpe}?")
               case Some(givenName) => help(pretty"Did you mean to call ${givenName} with a single tuple argument instead of separate arguments?")
@@ -2016,12 +2014,13 @@ trait TyperOps extends ContextOps { self: Context =>
      }
      .orElse(functionTypeOption(s))
      .getOrElse {
-       if (s.name.name == "resume")
-        abort(pretty"Cannot find `resume`.") {
-          help(pretty"Maybe you are trying to resume inside of an object literal and not as part of `try { ... } with ...`?")
-        }
-       else noTypeFor(s) {
-        abort(pretty"Cannot find type for ${s.name} -- forward uses and recursive functions need annotated return types.")
+       s match {
+         case _: ResumeParam => abort(pretty"Cannot find `resume`.") {
+           help(pretty"Maybe you are trying to resume inside of an object literal and not as part of `try { ... } with ...`?")
+         }
+         case _ => noTypeFor(s) {
+           abort(pretty"Cannot find type for ${s.name} -- forward uses and recursive functions need annotated return types.")
+         }
        }
      }
 
