@@ -8,6 +8,9 @@ import effekt.source.Tree
 import effekt.util.messages.{EffektMessages, ErrorReporter}
 import effekt.util.Timers
 import effekt.symbols.Module
+import kiama.util.Source
+
+import scala.collection.mutable
 
 /**
  * Phases like Typer can add operations to the context by extending this trait
@@ -29,6 +32,13 @@ trait ContextOps
    * should call `super.in(block)`.
    */
   def in[T](block: => T): T = block
+}
+
+/** What a run of `target` annotated: the trees and symbols that had no annotations before, and sources */
+class Writes(val target: util.Task.Target[?, ?]) {
+  val trees = mutable.ArrayBuffer.empty[Tree]
+  val symbols = mutable.ArrayBuffer.empty[effekt.symbols.Symbol]
+  val sources = mutable.HashSet.empty[(SourceAnnotation[?, ?], Source)]
 }
 
 /**
@@ -62,6 +72,12 @@ abstract class Context
 
   // the targets computed by the task currently running, per context (or `None` if no task is running)
   var trace: Option[List[util.Task.Info]] = None
+
+  // what the last run of each task annotated, also if it was aborted
+  private val writes: mutable.HashMap[(util.Task[?, ?], Any), Writes] = mutable.HashMap.empty
+
+  // the task currently running
+  private[context] var writing: Option[Writes] = None
 
   // We assume the backend never changes
   lazy val backend = config.backend()
@@ -119,6 +135,26 @@ abstract class Context
     } finally {
       trace = traceBefore
     }
+  }
+
+  /**
+   * Records what `block` annotates, and forgets the last run of the same task on the same file or document:
+   * its result, and everything it annotated
+   */
+  def withWrites[T](target: util.Task.Target[?, ?])(block: => T): T = {
+    val current = new Writes(target)
+    writes.put((target.task, util.Task.subject(target.key)), current).foreach(forget)
+
+    val before = writing
+    writing = Some(current)
+    try block finally writing = before
+  }
+
+  private def forget(old: Writes): Unit = {
+    util.Task.remove(old.target)
+    old.trees.foreach(db.remove)
+    old.symbols.foreach(removeAnnotations)
+    old.sources.foreach(removeAnnotation)
   }
 
   /**

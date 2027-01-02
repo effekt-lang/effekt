@@ -2993,6 +2993,55 @@ class LSPTests extends FunSuite {
     }
   }
 
+  // LSP: memory
+  //
+  //
+
+  test("Only the last version of a document is kept") {
+    withClientAndServer { (client, server) =>
+      val textDoc = helloWorld
+      def open(text: String): Unit = {
+        textDoc.setText(text)
+        server.didOpen(new DidOpenTextDocumentParams(textDoc))
+      }
+      def edit(text: String): Unit =
+        server.didChange(new DidChangeTextDocumentParams(textDoc.versionedTextDocumentIdentifier, util.List.of(new TextDocumentContentChangeEvent(text))))
+      def kept = (server.context.db.size, server.context.cache.size)
+
+      val text = textDoc.getText
+      open(text)
+      val once = kept
+
+      (1 to 10).foreach { i => edit(text + s"// ${i}") }
+      assertEquals(kept, once)
+
+      // undo
+      edit(text)
+      assertEquals(kept, once)
+      val hover = server.hover(new HoverParams(textDoc.versionedTextDocumentIdentifier, new Position(1, 4))).get()
+      assertNoDiff(hover.getContents.getRight.getValue, "#### Function\n```effekt\ndef main(): Unit / {}\n```")
+
+      server.didClose(new DidCloseTextDocumentParams(textDoc.versionedTextDocumentIdentifier))
+      open("\n" + text)
+      assertEquals(kept, once)
+    }
+  }
+
+  test("Requests do not keep anything, even if Namer aborts") {
+    withClientAndServer { (client, server) =>
+      val textDoc = "def foo(x: Int) = x\ndef bar(l: List[Int, Int]) = 1".textDocument
+      server.didOpen(new DidOpenTextDocumentParams(textDoc))
+      assertEquals(client.receivedDiagnostics().flatMap(_.getDiagnostics.asScala).map(_.getSeverity).toList, List(DiagnosticSeverity.Error))
+
+      def hover() = server.hover(new HoverParams(textDoc.versionedTextDocumentIdentifier, new Position(0, 4))).get()
+      def symbols() = server.documentSymbol(new DocumentSymbolParams(textDoc.versionedTextDocumentIdentifier)).get().asScala.map(_.getRight.getName).toList
+      hover()
+      val once = (symbols(), server.context.db.size)
+      hover()
+      assertEquals((symbols(), server.context.db.size), once)
+    }
+  }
+
   // Tests for hole URI feature (for "Jump to definition" support)
   //
   //

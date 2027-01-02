@@ -1,7 +1,9 @@
 package effekt
 package util
 
-import effekt.context.Context
+import effekt.context.{Annotations, Context}
+import effekt.source.Span
+import effekt.symbols.builtins
 
 class TaskTests extends munit.FunSuite {
   // like modules, which have fresh symbols each time we check them
@@ -63,5 +65,29 @@ class TaskTests extends munit.FunSuite {
     results.whileRunning = name => if (name == "a") results.timestamps += "a" -> 1
     val main = results("main")
     assert(results("main") ne main)
+  }
+
+  test("only the annotations of the last run are kept") {
+    val driver = new Driver {}
+    given C: Context = driver.context
+    var timestamp = 0L
+
+    object annotate extends Task[String, source.Tree] {
+      val taskName = "annotate"
+      def run(input: String)(implicit C: Context) = {
+        val tree = source.UnitLit(Span.missing)
+        C.annotate(Annotations.InferredValueType, tree, builtins.TUnit)
+        Some(tree)
+      }
+      def fingerprint(key: String) = timestamp
+    }
+
+    val List(a, b) = List("a", "b").map { name => annotate(name).get }: @unchecked
+    timestamp = 1
+    val again = annotate("a").get
+
+    assertEquals(C.inferredTypeOption(a), None)
+    assertEquals(C.inferredTypeOption(b), Some(builtins.TUnit))
+    assertEquals(C.inferredTypeOption(again), Some(builtins.TUnit))
   }
 }
