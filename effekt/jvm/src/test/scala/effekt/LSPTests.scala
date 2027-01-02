@@ -1517,6 +1517,21 @@ class LSPTests extends FunSuite {
            |"""), List("1: ask", "1: ask", "2: ask"))
   }
 
+  test("references to a capability include its declaration") {
+    val content = raw"""interface Cell { def get(): Int }
+                       |def foo {cell: Cell} = cell.get
+                       |def main() = try { println((foo {c} + c.get).show) } with c: Cell { def get() = resume(1) }
+                       |                                 ↑
+                       |"""
+    withClientAndServer { (client, server) =>
+      val (textDoc, position) = content.textDocumentAndPosition
+      server.didOpen(new DidOpenTextDocumentParams(textDoc))
+      val params = new ReferenceParams(textDoc.versionedTextDocumentIdentifier, position, new ReferenceContext(true))
+      val ranges = server.references(params).get().asScala.map(_.getRange)
+      assertEquals(ranges.map(_.getStart.getCharacter).sorted.toList, List(33, 38, 58))
+    }
+  }
+
   test("references to a record cover its type and constructor") {
     assertEquals(referencesOf(
       raw"""record R(foo: Int)
