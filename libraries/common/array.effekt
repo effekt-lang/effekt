@@ -161,7 +161,7 @@ define void @assertInbounds(i64 %index, %Pos %arr) alwaysinline {
   %in_bounds = icmp ult i64 %index, %size
   br i1 %in_bounds, label %ok, label %out
 out:
-  call void @exit(i32 1) nounwind, !noalias !27
+  call void @exit(i32 1) nounwind, !noalias !28
   unreachable
 ok:
   ret void
@@ -187,7 +187,7 @@ extern def get[T](arr: Array[T], index: Int) borrows arr at global: T =
 
     %data_pointer = getelementptr inbounds %Header, ptr %pos_data, i64 1
     %element_pointer = getelementptr inbounds ${T}, ptr %data_pointer, i64 ${index}
-    %element = load ${T}, ptr %element_pointer, !alias.scope !16, !noalias !26
+    %element = load ${T}, ptr %element_pointer, !alias.scope !17, !noalias !27
 
     tail call void @"share.${T}"(${T} %element)
     ret ${T} %element
@@ -212,9 +212,9 @@ extern def set[T](arr: Array[T], index: Int, value: T) borrows arr at global: Un
 
     %data_pointer = getelementptr inbounds %Header, ptr %array_data, i64 1
     %element_pointer = getelementptr inbounds ${T}, ptr %data_pointer, i64 ${index}
-    %element = load ${T}, ptr %element_pointer, !alias.scope !16, !noalias !26
+    %element = load ${T}, ptr %element_pointer, !alias.scope !17, !noalias !27
     tail call void @"erase.${T}"(${T} %element)
-    store ${T} ${value}, ptr %element_pointer, !alias.scope !16, !noalias !26
+    store ${T} ${value}, ptr %element_pointer, !alias.scope !17, !noalias !27
     ret %Unit zeroinitializer
   """
 

@@ -43,4 +43,7 @@ trait EffektConfig {
   def timed() = false
 
   def debug() = false
+
+  /** The architecture that LLVM code is shown for. */
+  def llvmArchitecture(): generator.llvm.Architecture = generator.llvm.Architecture.AArch64
 }

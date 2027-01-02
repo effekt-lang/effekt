@@ -88,6 +88,9 @@ class EffektConfig(args: Seq[String]) extends REPLConfig(args.takeWhile(_ != "--
     group = advanced
   )
 
+  /** The architecture that LLVM code is generated for. */
+  def llvmArchitecture(): generator.llvm.Architecture = LLVMRunner.target(this).architecture
+
   val native: ScallopOption[Boolean] = toggle(
     "native",
     descrYes = "Optimize the executable for the native CPU. May break executable on other Devices. Only works for the LLVM backend",

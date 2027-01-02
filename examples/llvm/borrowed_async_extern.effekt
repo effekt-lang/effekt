@@ -1,12 +1,12 @@
 import io
 
 
-// An async extern returns to a frame: the borrowed arguments stay in a frame until it returns.
+// An async extern hands the stack on and resumes it later; the arguments it borrows stay alive meanwhile.
 extern def yieldReading(s: String, t: String) borrows {s, t} at async: Unit =
   llvm """
     %n = call %Int @c_bytearray_size(%Pos ${s})
     notail call void @c_yield(%Stack %stack)
-    ret void
+    ret { i1, %Unit } { i1 0, %Unit poison }
   """
 
 def main() = {

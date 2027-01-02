@@ -19,7 +19,9 @@ object Transformer {
   def transform(program: machine.Program)(using C: Context): List[Definition] = program match {
     case machine.Program(declarations, definitions, entry) =>
 
-      given MC: ModuleContext = ModuleContext(debug = C.config.debug());
+      given MC: ModuleContext = ModuleContext(debug = C.config.debug(), C.config.llvmArchitecture());
+      // before the runtime, which uses it (see rts.ll)
+      emit(Verbatim(s"%Return = type { ${List.tabulate(returnedWordCount) { i => if (i % 2 == 0) "i64" else "ptr" }.mkString(", ")} }"))
       declarations.foreach(transform);
       definitions.foreach(transform);
 
@@ -70,8 +72,33 @@ object Transformer {
       case machine.Extern(functionName, parameters, returnType, _, async, body) =>
         val transformedParameters = parameters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
         if (async) {
-          // receives only the stack, its stack pointer saved in it (see `ForeignJump`)
-          emit(VerbatimFunction(Tailcc(), VoidType(), functionName, Parameter(stackType, "stack") :: transformedParameters, transform(body)))
+          // The body runs in C, on the native stack, and receives the current stack, its stack pointer
+          // saved in it. It returns whether it gives a value to the stack now: if not, it has handed the
+          // stack on, to be resumed later (with `resume_Int` and the like), and Effekt code leaves to
+          // the C code that entered it (see `effekt_exit` in rts.ll).
+          val result = transform(returnType)
+          val bodyName = s"${functionName}_body"
+          val bodyType = StructureType(List(IntegerType1(), result), packed = false)
+          emit(VerbatimFunction(Ccc(), bodyType, bodyName, Parameter(stackType, "stack") :: transformedParameters, transform(body)))
+          // not inlined, so that it has a return address of its own to resume at
+          defineLabel(functionName, parametersOf(parameters), noinline = true) {
+            // the stack resumes at the wrapper's return address, so that it returns to the wrapper's caller
+            val returnAddress = LocalReference(PointerType(), freshName("returnAddress"))
+            emit(Call(returnAddress.name, Ccc(), PointerType(), addressOfReturnAddress, Nil))
+            val stack = LocalReference(stackType, freshName("stack"))
+            emit(Call(stack.name, Ccc(), stackType, handOverStack, List(returnAddress)))
+            val result = LocalReference(bodyType, freshName("result"))
+            emit(Call(result.name, Ccc(), bodyType, ConstantGlobal(bodyName), stack :: parameters.map(transform)))
+            val now = LocalReference(IntegerType1(), freshName("now"))
+            emit(ExtractValue(now.name, result, 0))
+            val returnLabel = block {
+              val value = machine.Variable(freshName("value"), returnType)
+              emit(ExtractValue(value.name, result, 1))
+              Ret(returnValues(List(value)))
+            }
+            val leaveLabel = block { tailCall(effektExit, Nil) }
+            CondBr(now, returnLabel, leaveLabel)
+          }
         } else {
           emit(VerbatimFunction(Ccc(), transform(returnType), functionName, transformedParameters, transform(body)))
         }
@@ -119,8 +146,7 @@ object Transformer {
 
   def transform(definition: machine.Definition)(using ModuleContext): Unit = definition match {
    case machine.Definition(machine.Label(name, environment), body) =>
-        val parameters = environment.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
-        defineLabel(name, parameters) {
+        defineLabel(name, parametersOf(environment)) {
           emit(Comment(s"definition $name, environment length ${environment.length}"))
           transform(body)
         }
@@ -131,8 +157,7 @@ object Transformer {
 
      case machine.Jump(label, arguments) =>
         emit(Comment(s"jump ${label.name}"))
-        emit(callLabel(transform(label), arguments.map(transform)))
-        RetVoid()
+        tailCall(transform(label), argumentsOf(arguments))
 
       case machine.Construct(variable, tag, values, rest) =>
         emit(Comment(s"construct ${variable.name}, tag ${tag}, ${values.length} values"))
@@ -170,12 +195,8 @@ object Transformer {
             (LocalReference(IntegerType64(), tagName), Some(LocalReference(objectType, objectName)))
         }
 
-        val stack = getStack()
-        val stackPointer = getStackPointer()
         def labelClause(clause: machine.Clause, isDefault: Boolean): String = {
           implicit val BC = BlockContext()
-          BC.stack = stack
-          BC.stackPointer = stackPointer
 
           val terminator = fields match {
             case Some(fields) =>
@@ -231,8 +252,7 @@ object Transformer {
 
         val clauseNames = clauses.map { clause =>
           val clauseName = freshName(variable.name + "_clause");
-          val parameters = clause.parameters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
-          defineLabel(clauseName, Parameter(objectType, "closure") +: parameters) {
+          defineLabel(clauseName, Parameter(objectType, "closure") +: parametersOf(clause.parameters)) {
             emit(Comment(s"new ${clauseName}, ${clause.parameters.length} parameters"))
             consumeObject(LocalReference(objectType, "closure"), closureEnvironment, freeVariables(clause));
             transform(clause.body);
@@ -252,42 +272,32 @@ object Transformer {
 
       case machine.Invoke(value, tag, values) =>
         emit(Comment(s"invoke ${value.name}, tag ${tag}, ${values.length} values"))
-
-        val vtableName = freshName("vtable");
-        val objectName = freshName("closure");
-        val pointerName = freshName("functionPointer_pointer");
-        val functionName = freshName("functionPointer");
-        val arguments = values.map(transform)
-
-        emit(ExtractValue(vtableName, transform(value), 0));
-        emit(ExtractValue(objectName, transform(value), 1));
-        emit(GetElementPtr(pointerName, methodType, LocalReference(PointerType(), vtableName), List(tag)))
-        emit(Load(functionName, methodType, LocalReference(PointerType(), pointerName), 8, VTable))
-        emit(callLabel(LocalReference(methodType, functionName), LocalReference(objectType, objectName) +: arguments))
-        RetVoid()
+        val (function, closure) = method(value, tag)
+        tailCall(function, closure :: argumentsOf(values))
 
       case machine.Var(ref @ machine.Variable(name, machine.Type.Reference(tpe)), init, returnTypes, rest) =>
-        val environment = List(init)
-        val returnAddressName = freshName("returnAddress")
-        val returnValues = returnTypes.map { returnType => LocalReference(transform(returnType), freshName("returnValue")) }
-        val parameters = returnValues.map { case LocalReference(typ, name) => Parameter(typ, name) }
-        val sharer = getSharer(environment, StackFrameSharer)
-        val eraser = getEraser(environment, StackFrameEraser)
-        defineLabel(returnAddressName, parameters, Some(frameDescriptor(returnAddressName, sharer, eraser))) {
-          emit(Comment(s"var $name / return address"))
-          popEnvironmentFrom(environment)
-          eraseValue(init)
-          val nextReturn = LocalReference(returnAddressType, freshName("returnAddress"))
-          popReturnAddressFrom(nextReturn.name)
-          emit(callLabel(nextReturn, returnValues))
-          RetVoid()
-        }
+        emit(Comment(s"var $name"))
+        // the variable lives in a slot of this function's frame, on Effekt's stack, while `rest` runs
+        val slot = LocalReference(PointerType(), freshName(name + "_slot"))
+        FC.allocas = FC.allocas :+ Alloca(slot.name, transform(init.tpe))
+        emit(Store(slot, transform(init), 1, StackPointer))
+        emit(Call(name, Ccc(), referenceType, newReference, List(slot)))
 
-        emit(Call(name, Ccc(), referenceType, newReference, stackArguments))
+        val returned = callNatively(rest, Nil, List((slot, init.tpe)))
 
-        pushFrameOnto(environment, returnAddressName);
+        // Knowing what `rest` returns, the frame keeps only those words live while it erases the variable.
+        // A variable in a region does not know it, so it keeps every word of `%Return` and `@effekt_arguments`;
+        // so do values that do not fit into `%Return`.
+        val passed = returnTypes.map { types => types.map { t => machine.Variable(freshName("passed"), t) } }
+          .filter(returnedInRegisters)
+        passed.foreach { values => unpackReturned(values, returned) }
 
-        transform(rest)
+        val pointer = LocalReference(PointerType(), freshName(name + "_pointer"))
+        emit(Call(pointer.name, Ccc(), PointerType(), getVarPointer, List(transform(ref))))
+        val last = machine.Variable(freshName(init.name), init.tpe)
+        emit(Load(last.name, transform(last.tpe), pointer, 1, StackPointer))
+        eraseValue(last)
+        Ret(passed.fold(returned)(returnValues))
 
       case machine.Var(_, _, _, _) => ???
 
@@ -296,7 +306,7 @@ object Transformer {
 
         val ptr = freshName(name.name + "_pointer");
         val ptrRef = LocalReference(PointerType(), ptr)
-        emit(Call(ptr, Ccc(), PointerType(), getVarPointer, stackArguments :+ transform(ref)))
+        emit(Call(ptr, Ccc(), PointerType(), getVarPointer, List(transform(ref))))
 
         emit(Load(name.name, transform(name.tpe), ptrRef, 1, StackPointer))
         transform(rest)
@@ -306,7 +316,7 @@ object Transformer {
 
         val ptr = freshName(ref.name + "pointer");
         val ptrRef = LocalReference(PointerType(), ptr)
-        emit(Call(ptr, Ccc(), PointerType(), getVarPointer, stackArguments :+ transform(ref)))
+        emit(Call(ptr, Ccc(), PointerType(), getVarPointer, List(transform(ref))))
 
         val oldVal = machine.Variable(freshName(ref.name + "_old"), value.tpe)
         emit(Load(oldVal.name, transform(oldVal.tpe), ptrRef, 1, StackPointer))
@@ -316,75 +326,97 @@ object Transformer {
         transform(rest)
 
       case machine.PushFrame(frame, rest) =>
-        val frameEnvironment = freeVariables(frame).toList;
-
-        val returnAddressName = freshName("returnAddress");
-        val parameters = frame.parameters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
-        val sharer = getSharer(frameEnvironment, StackFrameSharer)
-        val eraser = getEraser(frameEnvironment, StackFrameEraser)
-        defineLabel(returnAddressName, parameters, Some(frameDescriptor(returnAddressName, sharer, eraser))) {
-          emit(Comment(s"pushFrame / return address, ${frameEnvironment.length} free variables"))
-          emit(Call("", Ccc(), VoidType(), ConstantGlobal("assumeFrameHeaderWasPopped"), stackArguments))
-          popEnvironmentFrom(frameEnvironment);
-
-          transform(frame.body);
-        }
-
-        pushFrameOnto(frameEnvironment, returnAddressName);
-
-        transform(rest)
+        val frameEnvironment = freeVariables(frame).toList
+        emit(Comment(s"call, ${frameEnvironment.length} free variables live across it"))
+        val returned = callNatively(rest, frameEnvironment, Nil)
+        unpackReturned(frame.parameters, returned)
+        transform(frame.body)
 
       case machine.Return(values) =>
         emit(Comment(s"return, ${values.length} values"))
+        Ret(returnValues(values))
 
-        val returnAddress = LocalReference(returnAddressType, freshName("returnAddress"));
-        popReturnAddressFrom(returnAddress.name);
-        emit(callLabel(returnAddress, values.map(transform)))
-        RetVoid()
+      // A stack switch is prepared in the runtime, then this function tail calls `effekt_switch`, which goes
+      // on with the given function on the given stack; its own frame is then gone. The function receives the
+      // previous stack and itself, then the other arguments, in their registers.
 
-      case machine.Reset(prompt, frame, rest) =>
-        emit(Comment(s"Reset ${prompt.name}"))
+      // An abortive reset runs its body on the current stack: effekt_try pushes a frame of its own and jumps
+      // to the body, which takes its delimiter from where that frame is. An abort erases the frames above it
+      // and returns through it to after the call of effekt_try (see `effekt_try` and `abort` in rts.ll).
+      case machine.Reset(prompt, frame, true, rest) =>
+        emit(Comment(s"reset abortive ${prompt.name}"))
+        val frameEnvironment = freeVariables(frame).toList
+        val environment = (freeVariables(rest) - prompt).toList
+        val bodyName = freshName("abortiveBody")
+        defineLabel(bodyName, unused(1) ++: parametersOf(environment)) {
+          emit(Comment(s"reset abortive ${prompt.name} / body"))
+          val returnAddress = LocalReference(PointerType(), freshName("returnAddress"))
+          emit(Call(returnAddress.name, Ccc(), PointerType(), addressOfReturnAddress, Nil))
+          emit(Call(prompt.name, Ccc(), promptType, mark, List(returnAddress)))
+          transform(rest)
+        }
+        val descriptor = frameDescriptor(frameEnvironment, Nil)
+        val returned = call(effektTry, ConstantGlobal(bodyName) :: argumentsOf(environment), descriptor)
+        unpackReturned(frame.parameters, returned)
+        transform(frame.body)
 
-        updateStack(reset, stackArguments)
+      case machine.Reset(prompt, frame, false, rest) =>
+        emit(Comment(s"reset ${prompt.name}"))
+        val frameEnvironment = freeVariables(frame).toList
+        val passed = (frameEnvironment ++ freeVariables(rest).toList).distinct.filterNot(_ == prompt)
 
-        emit(Call(prompt.name, Ccc(), promptType, currentPrompt, stackArguments))
-
-        val frameEnvironment = freeVariables(frame).toList;
-
-        val returnAddressName = freshName("returnAddress");
-        val parameters = frame.parameters.map { case machine.Variable(name, tpe) => Parameter(transform(tpe), name) }
-        val sharer = getSharer(frameEnvironment, StackSharer)
-        val eraser = getEraser(frameEnvironment, StackEraser)
-        defineLabel(returnAddressName, parameters, Some(frameDescriptor(returnAddressName, sharer, eraser))) {
-          emit(Comment(s"Reset / return address, ${frameEnvironment.length} free variables"))
-          popEnvironmentFrom(frameEnvironment);
-
-          updateStack(underflowStack, stackArguments)
-
-          transform(frame.body);
+        // the return clause, on the stack below, which frees the stack of the reset
+        val clauseName = freshName("resetClause")
+        val previous = freshName("previous")
+        defineLabel(clauseName, (Parameter(stackType, previous) :: unused(1)) ++: parametersOf(frame.parameters ++ frameEnvironment)) {
+          emit(Comment(s"reset ${prompt.name} / return clause"))
+          emit(Call(freshName("rest"), Ccc(), stackType, finishStack, List(LocalReference(stackType, previous))))
+          transform(frame.body)
         }
 
-        pushFrameOnto(frameEnvironment, returnAddressName);
+        // the bottom frame of the stack of the reset: runs `rest`, then switches to the stack below
+        val bottomName = freshName("resetBottom")
+        defineLabel(bottomName, unused(2) ++: (Parameter(promptType, prompt.name) +: parametersOf(passed))) {
+          emit(Comment(s"reset ${prompt.name} / bottom frame"))
+          val returned = callNatively(rest, frameEnvironment, Nil)
+          unpackReturned(frame.parameters, returned)
+          val below = LocalReference(stackType, freshName("below"))
+          emit(Call(below.name, Ccc(), stackType, stackRest, Nil))
+          tailCall(effektSwitch, below :: ConstantGlobal(clauseName) :: argumentsOf(frame.parameters ++ frameEnvironment))
+        }
 
-        transform(rest)
+        val prepared = LocalReference(StructureType(List(stackType, promptType), packed = false), freshName("reset"))
+        emit(Call(prepared.name, Ccc(), prepared.tpe, resetPrepare, Nil))
+        val fresh = LocalReference(stackType, freshName("fresh"))
+        emit(ExtractValue(fresh.name, prepared, 0))
+        val freshPrompt = LocalReference(promptType, freshName("prompt"))
+        emit(ExtractValue(freshPrompt.name, prepared, 1))
+        tailCall(effektSwitch, fresh :: ConstantGlobal(bottomName) :: freshPrompt :: argumentsOf(passed))
 
       case machine.Resume(value, rest) =>
-        emit(Comment(s"Resume ${value.name}"))
-        updateStack(resume, stackArguments :+ transform(value))
-        transform(rest)
+        emit(Comment(s"resume ${value.name}"))
+        val environment = freeVariables(rest).toList
+        val bodyName = freshName("resumed")
+        defineLabel(bodyName, unused(2) ++: parametersOf(environment)) {
+          transform(rest)
+        }
+        val start = LocalReference(stackType, freshName("start"))
+        emit(Call(start.name, Ccc(), stackType, resumePrepare, List(transform(value))))
+        tailCall(effektSwitch, start :: ConstantGlobal(bodyName) :: argumentsOf(environment))
+
+      // A shift that erases its continuation right away aborts if the delimiter is one of an abortive reset
+      case machine.Shift(variable, prompt, erased @ machine.Erase(value, rest)) if value == variable =>
+        emit(Comment(s"shift ${variable.name}, prompt ${prompt.name}, continuation erased"))
+        val offset = LocalReference(IntegerType64(), freshName("offset"))
+        emit(ExtractValue(offset.name, transform(prompt), 1))
+        val isAbortive = LocalReference(IntegerType1(), freshName("abortive"))
+        emit(Icmp(isAbortive.name, "ne", IntegerType64(), offset, ConstantInt(0)))
+        val abortLabel = block { abortTo(prompt, rest) }
+        val shiftLabel = block { shift(variable, prompt, erased) }
+        CondBr(isAbortive, abortLabel, shiftLabel)
 
       case machine.Shift(variable, prompt, rest) =>
-        emit(Comment(s"Shift ${variable.name}, prompt=${prompt.name}"))
-        val pair = LocalReference(StructureType(List(resumptionType, stackAndPointerType), packed = false), freshName("pair"));
-        emit(Call(pair.name, Ccc(), pair.tpe, shift, stackArguments :+ transform(prompt)));
-
-        emit(ExtractValue(variable.name, pair, 0))
-
-        val stackAndPointer = LocalReference(stackAndPointerType, freshName("stackAndPointer"));
-        emit(ExtractValue(stackAndPointer.name, pair, 1))
-        setStackFrom(stackAndPointer);
-
-        transform(rest)
+        shift(variable, prompt, rest)
 
       case machine.LiteralInt(machine.Variable(name, _), n, rest) =>
         emit(Comment(s"literalInt $name, n=$n"))
@@ -398,7 +430,7 @@ object Transformer {
 
       case machine.LiteralUnit(machine.Variable(name, _), rest) =>
         emit(Comment(s"literalUnit $name"))
-        emit(ExtractValue(name, ConstantAggregateZero(StructureType(List(unitType), packed = false)), 0))
+        emitUnit(name)
         transform(rest)
 
       case machine.LiteralBool(machine.Variable(name, _), b, rest) =>
@@ -417,24 +449,21 @@ object Transformer {
         val header = ConstantStruct(headerType, List(ConstantInt(0), ConstantGlobal("c_bytearray_erase_noop")))
         val bytes = ConstantArray(IntegerType8(), utf8.map { b => ConstantInteger8(b) }.toList)
         val literalType = StructureType(List(headerType, ArrayType(utf8.size, IntegerType8())), packed = true)
-        emit(GlobalVariable(s"${bind}.lit", ConstantStruct(literalType, List(header, bytes)), 8)) // needs alignment because it's packed
+        val literalName = freshName(bind + "_lit")
+        emit(GlobalVariable(literalName, ConstantStruct(literalType, List(header, bytes)), 8)) // needs alignment because it's packed
 
         val temporaryName = freshName(bind + "_tmp")
         emit(InsertValue(temporaryName, ConstantAggregateZero(positiveType), ConstantInt(utf8.size), 0))
         // FIXME: This is a workaround to a LLVM bug that is fixed in LLVM version >= 24 
         val laundered = LocalReference(PointerType(), freshName(bind + "_laundered"))
-        emit(Call(laundered.name, Ccc(), PointerType(), launder, List(ConstantGlobal(s"$bind.lit"))))
+        emit(Call(laundered.name, Ccc(), PointerType(), launder, List(ConstantGlobal(literalName))))
         emit(InsertValue(bind, LocalReference(positiveType, temporaryName), laundered, 1))
 
         transform(rest)
 
       case machine.ForeignJump(foreign, values) =>
         emit(Comment(s"foreignJump $foreign, ${values.length} values"))
-        // the foreign code receives the stack, so its stack pointer is saved in it
-        val saved = LocalReference(stackType, freshName("saved"))
-        emit(Call(saved.name, Ccc(), stackType, saveStackPointer, stackArguments))
-        emit(Call("_", Tailcc(), VoidType(), ConstantGlobal(foreign), saved :: values.map(transform), musttail = true))
-        RetVoid()
+        tailCall(ConstantGlobal(foreign), argumentsOf(values))
 
       case machine.ForeignCall(variable @ machine.Variable(resultName, resultType), foreign, values, rest) =>
         emit(Comment(s"foreignCall $resultName : $resultType, foreign $foreign, ${values.length} values"))
@@ -486,6 +515,143 @@ object Transformer {
        Unreachable() // hole never returns
     }
 
+  /** A shift: switches to the stack below the delimiter's and goes on with `rest`, given the resumption. */
+  def shift(variable: machine.Variable, prompt: machine.Variable, rest: machine.Statement)(using ModuleContext, FunctionContext, BlockContext): Terminator = {
+    emit(Comment(s"shift ${variable.name}, prompt ${prompt.name}"))
+    val environment = (freeVariables(rest) - variable).toList
+        val bodyName = freshName("shifted")
+        defineLabel(bodyName, unused(2) ++: (Parameter(resumptionType, variable.name) +: parametersOf(environment))) {
+          transform(rest)
+        }
+        val prepared = LocalReference(StructureType(List(resumptionType, stackType), packed = false), freshName("shift"))
+        emit(Call(prepared.name, Ccc(), prepared.tpe, shiftPrepare, List(transform(prompt))))
+        val resumption = LocalReference(resumptionType, freshName("resumption"))
+        emit(ExtractValue(resumption.name, prepared, 0))
+        val next = LocalReference(stackType, freshName("next"))
+        emit(ExtractValue(next.name, prepared, 1))
+        tailCall(effektSwitch, next :: ConstantGlobal(bodyName) :: resumption :: argumentsOf(environment))
+  }
+
+  /**
+   * An abort to the abortive reset of the delimiter `prompt`, which goes on with `rest` where the body of the
+   * reset returns. It tail calls a function that erases the frames above that from where its own return
+   * address is, so that the frames of its callers are erased even if this function is inlined, then
+   * switches to the stack of the reset (see `abort` in rts.ll).
+   */
+  def abortTo(prompt: machine.Variable, rest: machine.Statement)(using ModuleContext, FunctionContext, BlockContext): Terminator = {
+    emit(Comment(s"abort to ${prompt.name}"))
+    val environment = freeVariables(rest).toList
+    val passed = prompt :: environment.filterNot(_ == prompt)
+
+    val bodyName = freshName("aborted")
+    val left = freshName("left")
+    defineLabel(bodyName, (unused(2) ++ List(Parameter(stackType, left)) ++ unused(1)) ++: parametersOf(environment)) {
+      emit(Call("_", Ccc(), VoidType(), freeLeft, List(LocalReference(stackType, left))))
+      transform(rest)
+    }
+
+    val abortName = freshName("abort")
+    defineLabel(abortName, parametersOf(passed), noinline = true) {
+      val returnAddress = LocalReference(PointerType(), freshName("returnAddress"))
+      emit(Call(returnAddress.name, Ccc(), PointerType(), addressOfReturnAddress, Nil))
+      val abortedType = StructureType(List(stackType, PointerType(), stackType), packed = false)
+      val aborted = LocalReference(abortedType, freshName("aborted"))
+      emit(Call(aborted.name, Ccc(), abortedType, abort, List(returnAddress, transform(prompt))))
+      val target = LocalReference(stackType, freshName("target"))
+      emit(ExtractValue(target.name, aborted, 0))
+      val markPointer = LocalReference(PointerType(), freshName("mark"))
+      emit(ExtractValue(markPointer.name, aborted, 1))
+      val leftStack = LocalReference(stackType, freshName("left"))
+      emit(ExtractValue(leftStack.name, aborted, 2))
+      tailCall(effektAbortSwitch, target :: markPointer :: leftStack :: ConstantGlobal(bodyName) :: argumentsOf(environment))
+    }
+    tailCall(ConstantGlobal(abortName), argumentsOf(passed))
+  }
+
+  def notYet(what: String): Nothing =
+    sys.error(s"LLVM with frames on Effekt's stack: ${what} is not supported yet")
+
+  /**
+   * Runs `rest` as a native call and returns what it returns. A jump or an invocation is called
+   * directly; any other statement becomes a function of its free variables.
+   */
+  def callNatively(rest: machine.Statement, frame: machine.Environment, slots: List[(Operand, machine.Type)])(using ModuleContext, FunctionContext, BlockContext): Operand = {
+    val descriptor = frameDescriptor(frame, slots)
+    rest match {
+      case machine.Jump(label, arguments) =>
+        call(transform(label), argumentsOf(arguments), descriptor)
+      case machine.Invoke(value, tag, values) =>
+        val (function, closure) = method(value, tag)
+        call(function, closure :: argumentsOf(values), descriptor)
+      case _ =>
+        val environment = freeVariables(rest).toList
+        val name = freshName("body")
+        defineLabel(name, parametersOf(environment)) {
+          emit(Comment(s"body of a call, ${environment.length} free variables"))
+          transform(rest)
+        }
+        call(ConstantGlobal(name), argumentsOf(environment), descriptor)
+    }
+  }
+
+  /**
+   * What the runtime needs to share or erase the values of a frame (when it copies or erases a stack): the
+   * operands of a "deopt" bundle, in pairs of a constant and a value or slot. The constant is the kind
+   * (1 object, 2 resumption, 3 C object) plus the offset of the value in the slot, shifted left by 2.
+   */
+  def frameDescriptor(frame: machine.Environment, slots: List[(Operand, machine.Type)])(using ModuleContext, FunctionContext, BlockContext): List[Operand] = {
+    def kind(tpe: machine.Type): Option[(Int, Int)] = tpe match {
+      case machine.Positive() | machine.Negative() => Some((1, 8))
+      case machine.Type.Stack() => Some((2, 0))
+      case machine.Type.CTpe(machine.CType.Obj) => Some((3, 0))
+      case _ => None
+    }
+    val values = frame.flatMap { value =>
+      kind(value.tpe).toList.flatMap {
+        case (1, _) =>
+          val obj = LocalReference(PointerType(), freshName(value.name + "_object"))
+          emit(ExtractValue(obj.name, transform(value), 1))
+          List(ConstantInt(1), obj)
+        case (k, _) => List(ConstantInt(k), transform(value))
+      }
+    }
+    val inSlots = slots.flatMap { case (slot, tpe) =>
+      kind(tpe).toList.flatMap { case (k, offset) => List(ConstantInt(k + (offset << 2)), slot) }
+    }
+    values ++ inSlots
+  }
+
+  def unused(n: Int)(using ModuleContext): List[Parameter] =
+    List.fill(n)(Parameter(PointerType(), freshName("unused")))
+
+  val effektSwitch = ConstantGlobal("effekt_switch")
+  val effektExit = ConstantGlobal("effekt_exit")
+  val handOverStack = ConstantGlobal("handOverStack")
+  val effektAbortSwitch = ConstantGlobal("effekt_abort_switch")
+  val effektTry = ConstantGlobal("effekt_try")
+  val addressOfReturnAddress = ConstantGlobal("llvm.addressofreturnaddress.p0")
+  val mark = ConstantGlobal("mark")
+  val abort = ConstantGlobal("abort")
+  val freeLeft = ConstantGlobal("freeLeft")
+  val resetPrepare = ConstantGlobal("resetPrepare")
+  val shiftPrepare = ConstantGlobal("shiftPrepare")
+  val resumePrepare = ConstantGlobal("resumePrepare")
+  val stackRest = ConstantGlobal("stackRest")
+  val finishStack = ConstantGlobal("finishStack")
+
+  /** The function at `tag` in the vtable of `value`, and its closure. */
+  def method(value: machine.Variable, tag: Int)(using ModuleContext, FunctionContext, BlockContext): (Operand, Operand) = {
+    val vtableName = freshName("vtable");
+    val objectName = freshName("closure");
+    val pointerName = freshName("functionPointer_pointer");
+    val functionName = freshName("functionPointer");
+    emit(ExtractValue(vtableName, transform(value), 0));
+    emit(ExtractValue(objectName, transform(value), 1));
+    emit(GetElementPtr(pointerName, methodType, LocalReference(PointerType(), vtableName), List(tag)))
+    emit(Load(functionName, methodType, LocalReference(PointerType(), pointerName), 8, VTable))
+    (LocalReference(methodType, functionName), LocalReference(objectType, objectName))
+  }
+
   def transform(label: machine.Label): ConstantGlobal =
     label match {
       case machine.Label(name, _) => ConstantGlobal(name)
@@ -522,22 +688,16 @@ object Transformer {
   // TODO multiple methods (should be pointer to vtable)
   val negativeType = NamedType("Neg");
   val methodType = PointerType();
-  val returnAddressType = NamedType("ReturnAddress");
-  val sharerType = NamedType("Sharer");
-  val eraserType = NamedType("Eraser");
-  val frameHeaderType = NamedType("FrameHeader");
-  // the size of `%FrameHeader` in rts.ll, being the return address only (sharer and eraser are computed through this)
-  val frameHeaderSize = 8
   val environmentType = NamedType("Environment");
   val unitType = NamedType("Unit");
   val objectType = NamedType("Object");
   val headerType = NamedType("Header");
   val CObjectType = NamedType("CObject");
-  val stackPointerType = NamedType("StackPointer");
   val stackType = NamedType("Stack");
-  val stackAndPointerType = StructureType(List(stackType, stackPointerType), packed = false);
+  // what Effekt functions return (see `%Return` in rts.ll)
+  val returnedType = NamedType("Return");
   val resumptionType = NamedType("Resumption");
-  val promptType = NamedType("Prompt");
+  val promptType = NamedType("Delimiter");
   val referenceType = NamedType("Reference");
 
   def transform(tpe: machine.CType): Type = tpe match {
@@ -578,7 +738,7 @@ object Transformer {
     tpe match {
       case machine.Positive() => 16
       case machine.Negative() => 16
-      case machine.Type.Prompt() => 8
+      case machine.Type.Prompt() => 16
       case machine.Type.Stack() => 8
       case machine.Type.Int() => 8
       case machine.Type.Byte() => 8 // rounded up to full word
@@ -630,32 +790,199 @@ object Transformer {
     emit(function)
   }
 
-  def defineLabel(name: String, parameters: List[Parameter], prefix: Option[Operand] = None)(prog: (FunctionContext, BlockContext) ?=> Terminator): ModuleContext ?=> Unit = {
+  /**
+   * Defines an Effekt function. Its frame, if it needs one, is on Effekt's stack. It reads the current
+   * stack at entry: a side effect, so that LLVM never takes it for a function without side effects
+   * (its prologue may grow and move the stack).
+   */
+  def defineLabel(name: String, parameters: Parameters, noinline: Boolean = false)(prog: (FunctionContext, BlockContext) ?=> Terminator): ModuleContext ?=> Unit = {
     implicit val FC = FunctionContext();
     implicit val BC = BlockContext();
+    parameters.fromWords.foreach {
+      case (machine.Variable(name, _), Nil) => emitUnit(name)
+      case (machine.Variable(name, tpe), words) =>
+        val partial = LocalReference(transform(tpe), freshName("partial"))
+        emit(InsertValue(partial.name, ConstantPoison(transform(tpe)), words(0), 0))
+        emit(InsertValue(name, partial, words(1), 1))
+    }
 
     val terminator = prog;
 
     val basicBlocks = FC.basicBlocks; FC.basicBlocks = null;
     val instructions = BC.instructions; BC.instructions = null;
 
-    val entryBlock = BasicBlock("entry", instructions, terminator);
-    val function = Function(Private(), Tailcc(), VoidType(), name, stackParameters ++ parameters, entryBlock :: basicBlocks, prefix);
+    val entryBlock = BasicBlock("entry", FC.allocas ++ instructions, terminator);
+    val function = Function(Private(), Effektcc(), returnedType, name, parameters.parameters, entryBlock :: basicBlocks, noinline);
 
     emit(function)
   }
 
-  // A sharer/eraser of a frame are stored before the return address's code as offsets from it (see `shareFrames` and `eraseFrames` in rts.ll)
-  def frameDescriptor(returnAddressName: String, sharer: ConstantGlobal, eraser: ConstantGlobal): Operand =
-    ConstantArray(IntegerType64(), List(ConstantOffset(sharer.name, returnAddressName), ConstantOffset(eraser.name, returnAddressName)))
+  /**
+   * What returning these values returns: the words of `%Return` they need, the others poison. Values that
+   * do not fit are stored in `@effekt_arguments`, where `unpackReturned` loads them right after the call.
+   */
+  def returnValues(values: machine.Environment)(using ModuleContext, FunctionContext, BlockContext): Operand = {
+    val (inRegisters, beyond) = splitReturned(values)
+    if (environmentSize(beyond) > argumentsAreaSize) notYet(s"returns beyond the registers taking more than $argumentsAreaSize bytes")
+    if (beyond.nonEmpty) {
+      emit(Comment(s"${beyond.length} values returned beyond the registers"))
+      storeEnvironmentAt(argumentsArea, beyond, Arguments)
+    }
+    val words = returnedWords(inRegisters.flatMap(packValue), inRegisters.flatMap { v => parts(v.tpe).get })
+    words.foldLeft[Operand](ConstantPoison(returnedType)) { case (aggregate, (slot, word)) =>
+      val next = LocalReference(returnedType, freshName("returned"))
+      emit(InsertValue(next.name, aggregate, word, slot))
+      next
+    }
+  }
 
-  def callLabel(name: Operand, arguments: List[Operand])(using BlockContext): Instruction =
-    Call("_", Tailcc(), VoidType(), name, stackArguments ++ arguments, musttail = true)
+  // The results of a native call are returned in the words of `%Return`, pairs of an `i64` and a `ptr`
+  // (in registers, see RetCC_AArch64_Effekt and RetCC_X86_64_Effekt in LLVM). Each value consists of parts that are an `i64` or a
+  // `ptr`; when the words of one kind run out, a part takes one of the other kind and is converted.
 
-  def callLabelTransition(name: Operand, arguments: List[Operand])(using BlockContext): Instruction =
-    Call("_", Tailcc(), VoidType(), name, stackArguments ++ arguments)
+  /** The number of words in `%Return` (emitted before the runtime). */
+  def returnedWordCount(using ModuleContext): Int = architecture.returnedWords
 
-  def initialEnvironmentPointer = LocalReference(environmentType, "environment")
+  def parts(tpe: machine.Type): Option[List[Type]] = tpe match {
+    case machine.Positive() => Some(List(IntegerType64(), PointerType()))
+    case machine.Negative() => Some(List(PointerType(), PointerType()))
+    case machine.Type.Reference(_) => Some(List(PointerType(), IntegerType64()))
+    case machine.Type.Int() | machine.Type.Byte() | machine.Type.Bool() | machine.Type.Double() => Some(List(IntegerType64()))
+    case machine.Type.Unit() => Some(Nil)
+    case machine.Type.Prompt() => Some(List(PointerType(), IntegerType64()))
+    case machine.Type.Stack() => Some(List(PointerType()))
+    case machine.Type.CTpe(machine.CType.Ptr | machine.CType.Obj) => Some(List(PointerType()))
+    case machine.Type.CTpe(machine.CType.Integer(_, _) | machine.CType.Double | machine.CType.Float) => Some(List(IntegerType64()))
+    case machine.Type.CTpe(machine.CType.Void) => None
+  }
+
+  /** The values returned in the words of `%Return`, in order while they fit, and the others. */
+  def splitReturned(values: machine.Environment)(using ModuleContext): (machine.Environment, machine.Environment) = {
+    var words = 0
+    values.partition { value =>
+      val fits = words + parts(value.tpe).get.size <= returnedWordCount
+      if (fits) words += parts(value.tpe).get.size
+      fits
+    }
+  }
+
+  def returnedInRegisters(values: machine.Environment)(using ModuleContext): Boolean =
+    values.map { v => parts(v.tpe) }.foldLeft[Option[Int]](Some(0)) { (n, p) => for { n <- n; p <- p } yield n + p.size }.exists(_ <= returnedWordCount)
+
+  /** The type of a word of `%Return`: `i64` at even indices, `ptr` at odd ones. */
+  def wordType(slot: Int): Type = if (slot % 2 == 0) IntegerType64() else PointerType()
+
+  /** Where each part goes: an index into `%Return`, the next free word of its kind, or else of the other kind. */
+  def slots(kinds: List[Type])(using ModuleContext): List[Int] = {
+    var integers = (0 until returnedWordCount by 2).toList
+    var pointers = (1 until returnedWordCount by 2).toList
+    kinds.map { kind =>
+      val (mine, other) = if (kind == PointerType()) (pointers, integers) else (integers, pointers)
+      val slot = mine.headOption.getOrElse(other.head)
+      integers = integers.filterNot(_ == slot); pointers = pointers.filterNot(_ == slot)
+      slot
+    }
+  }
+
+  def packValue(value: machine.Variable)(using ModuleContext, FunctionContext, BlockContext): List[Operand] = {
+    def cast(operation: String, operand: Operand, tpe: Type): Operand = {
+      val result = LocalReference(tpe, freshName("part")); emit(Cast(result.name, operation, operand, tpe)); result
+    }
+    def bitcast(operand: Operand, tpe: Type): Operand = {
+      val result = LocalReference(tpe, freshName("part")); emit(BitCast(result.name, operand, tpe)); result
+    }
+    def field(i: Int, tpe: Type): Operand = {
+      val result = LocalReference(tpe, freshName("part")); emit(ExtractValue(result.name, transform(value), i)); result
+    }
+    value.tpe match {
+      case machine.Positive() => List(field(0, IntegerType64()), field(1, PointerType()))
+      case machine.Negative() => List(field(0, PointerType()), field(1, PointerType()))
+      case machine.Type.Reference(_) => List(field(0, PointerType()), field(1, IntegerType64()))
+      case machine.Type.Unit() => Nil
+      case machine.Type.Byte() | machine.Type.Bool() => List(cast("zext", transform(value), IntegerType64()))
+      case machine.Type.Double() | machine.Type.CTpe(machine.CType.Double) => List(bitcast(transform(value), IntegerType64()))
+      case machine.Type.CTpe(machine.CType.Float) => List(cast("zext", bitcast(transform(value), IntegerType32()), IntegerType64()))
+      case machine.Type.CTpe(machine.CType.Integer(bits, _)) if bits < 64 => List(cast("zext", transform(value), IntegerType64()))
+      case _ => List(transform(value))
+    }
+  }
+
+  /** The words of `%Return` holding these parts, with their indices. */
+  def returnedWords(parts: List[Operand], kinds: List[Type])(using ModuleContext, FunctionContext, BlockContext): List[(Int, Operand)] =
+    parts.zip(kinds).zip(slots(kinds)).map { case ((part, kind), slot) =>
+      (kind, wordType(slot)) match {
+        case (PointerType(), IntegerType64()) => val r = LocalReference(IntegerType64(), freshName("word")); emit(Cast(r.name, "ptrtoint", part, IntegerType64())); (slot, r)
+        case (IntegerType64(), PointerType()) => val r = LocalReference(PointerType(), freshName("word")); emit(Cast(r.name, "inttoptr", part, PointerType())); (slot, r)
+        case _ => (slot, part)
+      }
+    }
+
+  /** Binds the parameters to what a native call returned. */
+  def unpackReturned(values: machine.Environment, returned: Operand)(using ModuleContext, FunctionContext, BlockContext): Unit = {
+    val (parameters, beyond) = splitReturned(values)
+    if (beyond.nonEmpty) {
+      emit(Comment(s"${beyond.length} values returned beyond the registers"))
+      loadEnvironmentAt(argumentsArea, beyond, Arguments)
+    }
+    val kinds = parameters.flatMap { p => parts(p.tpe).get }
+    val words = slots(kinds).zip(kinds).map { (slot, kind) =>
+      val word = LocalReference(wordType(slot), freshName("word"))
+      emit(ExtractValue(word.name, returned, slot))
+      (wordType(slot), kind) match {
+        case (IntegerType64(), PointerType()) => val r = LocalReference(PointerType(), freshName("part")); emit(Cast(r.name, "inttoptr", word, PointerType())); r
+        case (PointerType(), IntegerType64()) => val r = LocalReference(IntegerType64(), freshName("part")); emit(Cast(r.name, "ptrtoint", word, IntegerType64())); r
+        case _ => word
+      }
+    }
+    var remaining = words
+    parameters.foreach { case machine.Variable(name, tpe) =>
+      val n = parts(tpe).get.size
+      val mine = remaining.take(n); remaining = remaining.drop(n)
+      def aggregate(fields: List[Operand]): Unit = {
+        val partial = LocalReference(transform(tpe), freshName("partial"))
+        emit(InsertValue(partial.name, ConstantAggregateZero(transform(tpe)), fields(0), 0))
+        emit(InsertValue(name, partial, fields(1), 1))
+      }
+      tpe match {
+        case machine.Positive() | machine.Negative() | machine.Type.Reference(_) => aggregate(mine)
+        case machine.Type.Unit() => emitUnit(name)
+        case machine.Type.Byte() => emit(Cast(name, "trunc", mine.head, IntegerType8()))
+        case machine.Type.Bool() => emit(Cast(name, "trunc", mine.head, IntegerType1()))
+        case machine.Type.Double() | machine.Type.CTpe(machine.CType.Double) => emit(BitCast(name, mine.head, DoubleType()))
+        case machine.Type.CTpe(machine.CType.Float) =>
+          val bits = LocalReference(IntegerType32(), freshName("part")); emit(Cast(bits.name, "trunc", mine.head, IntegerType32())); emit(BitCast(name, bits, FloatType()))
+        case machine.Type.CTpe(machine.CType.Integer(bits, _)) if bits < 64 => emit(Cast(name, "trunc", mine.head, transform(tpe)))
+        case machine.Type.Int() | machine.Type.CTpe(machine.CType.Integer(_, _)) => emit(Add(name, mine.head, ConstantInt(0)))
+        case _ => emit(BitCast(name, mine.head, transform(tpe)))
+      }
+    }
+  }
+
+  /** A basic block of the current function, ending in what `prog` returns; returns its label. */
+  def block(prog: BlockContext ?=> Terminator)(using ModuleContext, FunctionContext): String = {
+    implicit val BC = BlockContext()
+    val terminator = prog
+    val instructions = BC.instructions
+    BC.instructions = null
+    val label = freshName("label")
+    emit(BasicBlock(label, instructions, terminator))
+    label
+  }
+
+  /** Calls an Effekt function as a guaranteed tail call, passing on what it returns. */
+  def tailCall(name: Operand, arguments: List[Operand])(using ModuleContext, BlockContext): Terminator = {
+    val returned = LocalReference(returnedType, freshName("returned"))
+    emit(Call(returned.name, Effektcc(), returnedType, name, arguments, musttail = true))
+    Ret(returned)
+  }
+
+  /** Calls an Effekt function natively; it returns to the next instruction. */
+  def call(name: Operand, arguments: List[Operand], frameDescriptor: List[Operand])(using ModuleContext, BlockContext): Operand = {
+    val returned = LocalReference(returnedType, freshName("returned"))
+    emit(Call(returned.name, Effektcc(), returnedType, name, arguments, deopt = frameDescriptor))
+    returned
+  }
+
 
   def loadEnvironment(environmentPointer: Operand, environment: machine.Environment, alias: AliasInfo)(using ModuleContext, FunctionContext, BlockContext): Unit = {
     if (environment.isEmpty) {
@@ -730,82 +1057,39 @@ object Transformer {
     })
   }
 
-  def getEraser(environment: machine.Environment, kind: EraserKind)(using C: ModuleContext): ConstantGlobal = {
+  def getEraser(environment: machine.Environment)(using C: ModuleContext): ConstantGlobal = {
     val types = environment.map{ _.tpe };
     val freshEnvironment = environment.map{
       case machine.Variable(name, tpe) => machine.Variable(freshName(name), tpe)
     };
 
-    C.erasers.getOrElseUpdate((types, kind), {
-      kind match {
-        case ObjectEraser =>
-          val eraser = ConstantGlobal(freshName("eraser"));
-          defineFunction(eraser.name, List(Parameter(positiveType, "value"))) {
-            emit(Comment(s"${kind} eraser, ${freshEnvironment.length} free variables"))
+    C.erasers.getOrElseUpdate(types, {
+      val eraser = ConstantGlobal(freshName("eraser"));
+      defineFunction(eraser.name, List(Parameter(positiveType, "value"))) {
+        emit(Comment(s"eraser, ${freshEnvironment.length} free variables"))
 
-            emit(ExtractValue("object", LocalReference(positiveType, "value"), 1))
-            val environment = LocalReference(environmentType, freshName("environment"))
-            emit(Call(environment.name, Ccc(), environmentType, objectEnvironment, List(LocalReference(objectType, "object"))));
-            // TODO avoid unnecessary loads
-            loadEnvironmentAt(environment, freshEnvironment, Object);
-            releaseObject(LocalReference(objectType, "object"), freshEnvironment)
-            // the last field that holds an object is erased by a guaranteed tail call (see erasePositive in rts.ll)
-            val last = freshEnvironment.findLast { value => value.tpe == machine.Positive() || value.tpe == machine.Negative() }
-            freshEnvironment.filterNot(last.contains).foreach(eraseValue)
-            last.foreach { value =>
-              value.tpe match {
-                case machine.Negative() =>
-                  val boxed = LocalReference(positiveType, freshName("boxed"))
-                  emit(Call(boxed.name, Ccc(), positiveType, ConstantGlobal("coerceNegPos"), List(transform(value))))
-                  emit(Call("_", Ccc(), VoidType(), erasePositive, List(boxed), musttail = true))
-                case _ =>
-                  emit(Call("_", Ccc(), VoidType(), erasePositive, List(transform(value)), musttail = true))
-              }
-            }
-            RetVoid()
-          };
-          eraser
-        case StackEraser | StackFrameEraser =>
-          val eraser = ConstantGlobal(freshName("eraser"));
-          defineFunction(eraser.name, List(Parameter(stackPointerType, "stackPointer"))) {
-            emit(Comment(s"${kind} eraser, ${freshEnvironment.length} free variables"))
-
-            val nextStackPointer = LocalReference(stackPointerType, freshName("stackPointer"));
-            emit(GetElementPtr(nextStackPointer.name, IntegerType8(), LocalReference(stackPointerType, "stackPointer"), List(-environmentSize(freshEnvironment))));
-            loadEnvironmentAt(nextStackPointer, freshEnvironment, StackPointer);
-
-            freshEnvironment.foreach(eraseValue);
-            val next = if (kind == StackEraser) freeStack else eraseFrames // TODO: improve this (in RTS?)
-            emit(Call("_", Ccc(), VoidType(), next, List(nextStackPointer)));
-            RetVoid()
-          };
-          eraser
-      }
-    })
-  }
-
-  def getSharer(environment: machine.Environment, kind: SharerKind)(using C: ModuleContext): ConstantGlobal = {
-    val types = environment.map{ _.tpe };
-    val freshEnvironment = environment.map{
-      case machine.Variable(name, tpe) => machine.Variable(freshName(name), tpe)
-    };
-
-    C.sharers.getOrElseUpdate((types, kind), {
-      val sharer = ConstantGlobal(freshName("sharer"));
-      defineFunction(sharer.name, List(Parameter(stackPointerType, "stackPointer"))) {
-        emit(Comment(s"${kind} sharer, ${freshEnvironment.length} free variables"))
-
-        val nextStackPointer = LocalReference(stackPointerType, freshName("stackPointer"));
-        emit(GetElementPtr(nextStackPointer.name, IntegerType8(), LocalReference(stackPointerType, "stackPointer"), List(-environmentSize(freshEnvironment))));
-        loadEnvironmentAt(nextStackPointer, freshEnvironment, StackPointer);
-
-        freshEnvironment.foreach(shareValue);
-
-        if (kind == StackFrameSharer) // TODO: improve this (in RTS?)
-          emit(Call("_", Ccc(), VoidType(), shareFrames, List(nextStackPointer)));
+        emit(ExtractValue("object", LocalReference(positiveType, "value"), 1))
+        val environment = LocalReference(environmentType, freshName("environment"))
+        emit(Call(environment.name, Ccc(), environmentType, objectEnvironment, List(LocalReference(objectType, "object"))));
+        // TODO avoid unnecessary loads
+        loadEnvironmentAt(environment, freshEnvironment, Object);
+        releaseObject(LocalReference(objectType, "object"), freshEnvironment)
+        // the last field that holds an object is erased by a guaranteed tail call (see erasePositive in rts.ll)
+        val last = freshEnvironment.findLast { value => value.tpe == machine.Positive() || value.tpe == machine.Negative() }
+        freshEnvironment.filterNot(last.contains).foreach(eraseValue)
+        last.foreach { value =>
+          value.tpe match {
+            case machine.Negative() =>
+              val boxed = LocalReference(positiveType, freshName("boxed"))
+              emit(Call(boxed.name, Ccc(), positiveType, ConstantGlobal("coerceNegPos"), List(transform(value))))
+              emit(Call("_", Ccc(), VoidType(), erasePositive, List(boxed), musttail = true))
+            case _ =>
+              emit(Call("_", Ccc(), VoidType(), erasePositive, List(transform(value)), musttail = true))
+          }
+        }
         RetVoid()
-      }
-      sharer
+      };
+      eraser
     })
   }
 
@@ -815,7 +1099,7 @@ object Transformer {
     } else {
       val objectReference = LocalReference(objectType, freshName(role));
       val environmentReference = LocalReference(environmentType, freshName("environment"));
-      val eraser = getEraser(environment, ObjectEraser)
+      val eraser = getEraser(environment)
 
       slotSize(environment) match {
         case Some(size) => emit(Call(objectReference.name, Ccc(), objectType, newSlotObject, List(eraser, ConstantInt(size))))
@@ -857,38 +1141,43 @@ object Transformer {
       emit(Call("_", Ccc(), VoidType(), getConsumer(environment, freeInBody), List(`object`)));
     }
 
-  def pushFrameOnto(environment: machine.Environment, returnAddressName: String)(using ModuleContext, FunctionContext, BlockContext) = {
-    val size = environmentSize(environment);
+  val argumentsArea = ConstantGlobal("effekt_arguments")
+  val argumentsAreaSize = 64 * 8
 
-    updateStack(checkLimit, stackArguments :+ ConstantInt(size + frameHeaderSize))
+  // `effektcc` passes the first arguments in registers, how many depends on the architecture, and LLVM puts the
+  // others in a global (see `effekt_more_arguments` in rts.S). All are ordinary arguments here, so that LLVM
+  // propagates constants into the callee, and removes arguments that it does not need. This is also why the two
+  // words of a value are arguments of their own, such as the size of an array or a vtable. `Unit` has no words,
+  // and is not an argument.
 
-    // the frame starts at the stack pointer: first its environment, then its header
-    val environmentPointer = getStackPointer()
-
-    storeEnvironmentAt(environmentPointer, environment, StackPointer);
-
-    val headerPointer = LocalReference(stackPointerType, freshName("headerPointer"));
-    emit(Call(headerPointer.name, Ccc(), stackPointerType, stackAllocate, List(environmentPointer, ConstantInt(size))));
-    val stackPointer = LocalReference(stackPointerType, freshName("stackPointer"));
-    emit(Call(stackPointer.name, Ccc(), stackPointerType, stackAllocate, List(headerPointer, ConstantInt(frameHeaderSize))));
-    setStackPointer(stackPointer);
-
-    val returnAddressPointer = LocalReference(PointerType(), freshName("returnAddress_pointer"));
-    emit(GetElementPtr(returnAddressPointer.name, frameHeaderType, headerPointer, List(0, 0)));
-
-    emit(Store(returnAddressPointer, ConstantGlobal(returnAddressName), 8, StackPointer));
+  def passesWords(value: machine.Variable): Boolean = value.tpe match {
+    case machine.Positive() | machine.Negative() | machine.Type.Unit() => true
+    case _ => false
   }
 
-  def popEnvironmentFrom(environment: machine.Environment)(using ModuleContext, FunctionContext, BlockContext): Unit = {
-    if (environment.isEmpty) {
-      ()
-    } else {
-      val stackPointer = LocalReference(stackPointerType, freshName("stackPointer"));
-      val size = ConstantInt(environmentSize(environment));
-      emit(Call(stackPointer.name, Ccc(), stackPointer.tpe, stackDeallocate, stackArguments :+ size));
-      setStackPointer(stackPointer);
-      loadEnvironmentAt(stackPointer, environment, StackPointer)
+  def emitUnit(name: String)(using BlockContext): Unit =
+    emit(ExtractValue(name, ConstantAggregateZero(StructureType(List(unitType), packed = false)), 0))
+
+  def argumentsOf(values: machine.Environment)(using ModuleContext, FunctionContext, BlockContext): List[Operand] =
+    values.flatMap { value => if (passesWords(value)) packValue(value) else List(transform(value)) }
+
+  /** A label's parameters, and the values that `defineLabel` puts together from their words. */
+  case class Parameters(parameters: List[Parameter], fromWords: List[(machine.Variable, List[Operand])]) {
+    def +:(parameter: Parameter): Parameters = copy(parameters = parameter :: parameters)
+    def ++:(others: List[Parameter]): Parameters = copy(parameters = others ++ parameters)
+  }
+
+  def parametersOf(values: machine.Environment)(using ModuleContext): Parameters = {
+    val words = values.filter(passesWords).map { value =>
+      value -> parts(value.tpe).get.zipWithIndex.map { (tpe, i) => LocalReference(tpe, s"${value.name}_word${i}") }
     }
+    val wordsOf = words.toMap
+    Parameters(values.flatMap {
+      case value @ machine.Variable(name, tpe) => wordsOf.get(value) match {
+        case Some(words) => words.map { case LocalReference(tpe, name) => Parameter(tpe, name) }
+        case None => List(Parameter(transform(tpe), name))
+      }
+    }, words)
   }
 
   def environmentType(environment: machine.Environment): Type =
@@ -934,17 +1223,6 @@ object Transformer {
     }.map(emit)
   }
 
-  def popReturnAddressFrom(returnAddressName: String)(using ModuleContext, FunctionContext, BlockContext): Unit = {
-
-    val stackPointer = LocalReference(stackPointerType, freshName("stackPointer"));
-    emit(Call(stackPointer.name, Ccc(), stackPointer.tpe, stackDeallocate, stackArguments :+ ConstantInt(frameHeaderSize)));
-    setStackPointer(stackPointer);
-
-    val returnAddressPointer = LocalReference(PointerType(), freshName("returnAddress_pointer"));
-    emit(GetElementPtr(returnAddressPointer.name, frameHeaderType, stackPointer, List(0, 0)));
-
-    emit(Load(returnAddressName, returnAddressType, returnAddressPointer, 8, StackPointer));
-  }
 
   val newObject = ConstantGlobal("newObject");
   val newSlotObject = ConstantGlobal("newSlotObject");
@@ -954,15 +1232,12 @@ object Transformer {
   val shareNegative = ConstantGlobal("shareNegative");
   val shareCObject = ConstantGlobal("effekt_share");
   val shareResumption = ConstantGlobal("shareResumption");
-  val shareFrames = ConstantGlobal("shareFrames");
 
   val eraseCObject = ConstantGlobal("effekt_erase");
   val erasePositive = ConstantGlobal("erasePositive");
   val eraseNegative = ConstantGlobal("eraseNegative");
   val eraseResumption = ConstantGlobal("eraseResumption");
-  val eraseFrames = ConstantGlobal("eraseFrames");
 
-  val freeStack = ConstantGlobal("freeStack")
   val free = ConstantGlobal("free")
   val releaseSlot = ConstantGlobal("releaseSlot")
 
@@ -978,27 +1253,18 @@ object Transformer {
   val newReference = ConstantGlobal("newReference")
   val getVarPointer = ConstantGlobal("getVarPointer")
 
-  val reset = ConstantGlobal("reset");
-  val resume = ConstantGlobal("resume");
-  val shift = ConstantGlobal("shift");
-  val currentPrompt = ConstantGlobal("currentPrompt");
-  val underflowStack = ConstantGlobal("underflowStack");
   val runTopLevel = ConstantGlobal("runTopLevel");
-  val checkLimit = ConstantGlobal("checkLimit")
-  val stackAllocate = ConstantGlobal("stackAllocate");
-  val stackDeallocate = ConstantGlobal("stackDeallocate");
-  val saveStackPointer = ConstantGlobal("saveStackPointer");
-
   /**
    * Extra info in context
    */
-  class ModuleContext(val debug: Boolean) {
+  class ModuleContext(val debug: Boolean, val architecture: Architecture) {
     var counter = 0;
     var definitions: List[Definition] = List();
     val consumers = mutable.HashMap[(List[machine.Type], List[Boolean]), ConstantGlobal]();
-    val erasers = mutable.HashMap[(List[machine.Type], EraserKind), ConstantGlobal]();
-    val sharers = mutable.HashMap[(List[machine.Type], SharerKind), ConstantGlobal]();
+    val erasers = mutable.HashMap[List[machine.Type], ConstantGlobal]();
   }
+
+  def architecture(using C: ModuleContext): Architecture = C.architecture
 
   def emit(definition: Definition)(using C: ModuleContext) =
     C.definitions = C.definitions :+ definition
@@ -1010,61 +1276,17 @@ object Transformer {
 
   class FunctionContext() {
     var basicBlocks: List[BasicBlock] = List();
+    // slots in the frame, allocated in the entry block
+    var allocas: List[Instruction] = List();
   }
 
   def emit(basicBlock: BasicBlock)(using C: FunctionContext) =
     C.basicBlocks = C.basicBlocks :+ basicBlock
 
   class BlockContext() {
-    var stack: Operand = LocalReference(stackType, "stack");
-    var stackPointer: Operand = LocalReference(stackPointerType, "stackPointer");
     var instructions: List[Instruction] = List();
   }
 
   def emit(instruction: Instruction)(using C: BlockContext) =
     C.instructions = C.instructions :+ instruction
-
-  def getStack()(using C: BlockContext) =
-    C.stack
-
-  def getStackPointer()(using C: BlockContext) =
-    C.stackPointer
-
-  def setStack(stack: Operand, stackPointer: Operand)(using C: BlockContext) = {
-    C.stack = stack;
-    C.stackPointer = stackPointer;
-  }
-
-  def setStackPointer(stackPointer: Operand)(using C: BlockContext) =
-    C.stackPointer = stackPointer;
-
-  // Invariant: Effekt functions receive the current stack and its stack pointer as the first two params, so that they always get into registers
-  val stackParameters = List(Parameter(stackType, "stack"), Parameter(stackPointerType, "stackPointer"))
-
-  def stackArguments(using BlockContext): List[Operand] = List(getStack(), getStackPointer())
-
-  /** Calls a runtime operation that returns the new current stack and its stack pointer. */
-  def updateStack(operation: Operand, arguments: List[Operand])(using ModuleContext, BlockContext): Unit = {
-    val stackAndPointer = LocalReference(stackAndPointerType, freshName("stackAndPointer"))
-    emit(Call(stackAndPointer.name, Ccc(), stackAndPointerType, operation, arguments))
-    setStackFrom(stackAndPointer)
-  }
-
-  def setStackFrom(stackAndPointer: Operand)(using ModuleContext, BlockContext): Unit = {
-    val stack = LocalReference(stackType, freshName("stack"))
-    val stackPointer = LocalReference(stackPointerType, freshName("stackPointer"))
-    emit(ExtractValue(stack.name, stackAndPointer, 0))
-    emit(ExtractValue(stackPointer.name, stackAndPointer, 1))
-    setStack(stack, stackPointer)
-  }
-
-  val escapeSeqs: Map[Char, String] = Map('\'' -> raw"'", '\"' -> raw"\"", '\\' -> raw"\\", '\n' -> raw"\n", '\t' -> raw"\t", '\r' -> raw"\r")
-
-  def escape(scalaString: String): String =
-    scalaString.foldLeft(StringBuilder()) { (acc, c) =>
-      escapeSeqs.get(c) match {
-        case Some(s) => acc ++= s
-        case None => acc += c
-      }
-    }.toString()
 }

@@ -27,10 +27,10 @@ class Deadcode(reachable: Map[Id, Usage])
     // Remove local unused 'val's as long as they are pure calls.
     case Stmt.Val(ids, binding, body) if ids.forall(unused) && isPureCall(binding) => rewrite(body)
 
-    case Stmt.Reset(body) =>
+    case Stmt.Reset(body, abortive) =>
       rewrite(body).map {
         case BlockLit(tparams, cparams, vparams, List(prompt), body) if unused(prompt.id) => body
-        case b => Stmt.Reset(b)
+        case b => Stmt.Reset(b, abortive)
       }
 
     // Remove clauses for constructors that are never built

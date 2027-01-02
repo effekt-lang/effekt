@@ -143,8 +143,11 @@ enum Statement {
 
   /**
    * e.g. var x = 42; s
+   *
+   * The variable lives in a frame, which passes on what `rest` returns: values of `returnTypes`, if known.
+   * A variable in a region does not know them: its frame passes on whatever reaches it.
    */
-  case Var(name: Variable, init: Variable, returnTypes: List[Type], rest: Statement)
+  case Var(name: Variable, init: Variable, returnTypes: Option[List[Type]], rest: Statement)
 
   /**
    * e.g. let y = loadVar(x); s
@@ -168,8 +171,10 @@ enum Statement {
 
   /**
    * e.g. let prompt = reset { (x, ...) => s }; s
+   *
+   * An abortive reset delimits on the current stack: no shift to its prompt uses its continuation.
    */
-  case Reset(name: Variable, frame: Clause, rest: Statement)
+  case Reset(name: Variable, frame: Clause, abortive: Boolean, rest: Statement)
 
   /**
    * e.g. resume k; s

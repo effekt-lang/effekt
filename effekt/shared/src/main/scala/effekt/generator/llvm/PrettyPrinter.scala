@@ -12,17 +12,17 @@ object PrettyPrinter {
     definitions.map(show).mkString("\n\n")
 
   def show(definition: Definition)(using C: Context): LLVMString = definition match {
-    case Function(linkage, callingConvention, returnType, name, parameters, Nil, None) =>
-      s"declare ${show(linkage)} ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})${attributes(callingConvention)}"
-    case Function(linkage, callingConvention, returnType, name, parameters, basicBlocks, prefix) =>
+    case Function(linkage, callingConvention, returnType, name, parameters, Nil, _) =>
+      s"declare ${show(linkage)} ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})"
+    case Function(linkage, callingConvention, returnType, name, parameters, basicBlocks, noinline) =>
       s"""
-define ${show(linkage)} ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})${attributes(callingConvention)}${prefix.map(p => s" prefix ${show(p)}").getOrElse("")} {
+define ${show(linkage)} ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})${if noinline then " noinline" else ""} {
     ${indentedLines(basicBlocks.map(show).mkString)}
 }
 """
     case VerbatimFunction(callingConvention, returnType, name, parameters, body) =>
       s"""
-define ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))})${attributes(callingConvention)} {
+define ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${commaSeparated(parameters.map(show))}) {
     $body
 }
 """
@@ -40,14 +40,9 @@ define ${show(callingConvention)} ${show(returnType)} ${globalName(name)}(${comm
     case Private() => "private"
   }
 
-  def attributes(callingConvention: CallingConvention): LLVMString = callingConvention match {
-    case Ccc() => ""
-    case Tailcc() => " \"no_callee_saved_registers\"" // x64 only, other targets ignore it
-  }
-
   def show(callingConvention: CallingConvention): LLVMString = callingConvention match {
     case Ccc() => "ccc"
-    case Tailcc() => "tailcc"
+    case Effektcc() => "effektcc"
   }
 
   def show(basicBlock: BasicBlock)(using Context): LLVMString = basicBlock match {
@@ -61,13 +56,17 @@ ${indentedLines(instructions.map(show).mkString("\n"))}
 
   def show(instruction: Instruction)(using C: Context): LLVMString = instruction match {
 
-    case Call(result, callingConvention, resultType, function, arguments, musttail) =>
+    case Call(result, callingConvention, resultType, function, arguments, musttail, deopt) =>
       val (_, callee) = showOperand(function)
-      val call = s"${if musttail then "musttail " else ""}call ${show(callingConvention)} ${show(resultType)} $callee(${commaSeparated(arguments.map(show))})${attributes(callingConvention)}"
+      val bundles = if (deopt.isEmpty) "" else s" [ \"deopt\"(${commaSeparated(deopt.map(show))}) ]"
+      val call = s"${if musttail then "musttail " else ""}call ${show(callingConvention)} ${show(resultType)} $callee(${commaSeparated(arguments.map(show))})$bundles"
       resultType match {
         case VoidType() => call
         case _ => s"${localName(result)} = $call"
       }
+
+    case Alloca(result, tpe) =>
+      s"${localName(result)} = alloca ${show(tpe)}, align 8"
 
     case Load(result, tpe, LocalReference(PointerType(), name), alignment, alias) =>
       s"${localName(result)} = load ${show(tpe)}, ${show(LocalReference(PointerType(), name))}, align $alignment, !noalias ${alias.noalias}, !alias.scope ${alias.scope}"
@@ -77,12 +76,15 @@ ${indentedLines(instructions.map(show).mkString("\n"))}
     case Store(address, value, alignment, alias) =>
       s"store ${show(value)}, ${show(address)}, align $alignment, !noalias ${alias.noalias}, !alias.scope ${alias.scope}"
 
-    case GetElementPtr(result, tpe, ptr @ LocalReference(_, name), i :: is) =>
+    case GetElementPtr(result, tpe, ptr, i :: is) =>
       s"${localName(result)} = getelementptr ${show(tpe)}, ${show(ptr)}, i64 $i" + is.map(", i32 " + _).mkString
-    case GetElementPtr(_, _, operand, _) => C.abort(s"can only form a pointer to a local reference, not: $operand")
+    case GetElementPtr(_, _, operand, Nil) => C.abort(s"a pointer to $operand without indices")
 
     case BitCast(result, operand, tpe) =>
       s"${localName(result)} = bitcast ${show(operand)} to ${show(tpe)}"
+
+    case Cast(result, operation, operand, tpe) =>
+      s"${localName(result)} = $operation ${show(operand)} to ${show(tpe)}"
 
     case Add(result, operand0, ConstantInt(n)) =>
       s"${localName(result)} = add ${show(operand0)}, $n"
@@ -140,6 +142,7 @@ ${indentedLines(instructions.map(show).mkString("\n"))}
     case ConstantBool(b)                    => (IntegerType1(), s"$b")
     case ConstantDouble(n)                  => (DoubleType(), s"$n")
     case ConstantAggregateZero(tpe)         => (tpe, "zeroinitializer")
+    case ConstantPoison(tpe)                => (tpe, "poison")
     case ConstantNull(tpe)                  => (tpe, "null")
     case ConstantArray(IntegerType8(), members) =>
       val bytes = members.map { ini => ini match {
@@ -152,7 +155,6 @@ ${indentedLines(instructions.map(show).mkString("\n"))}
     case ConstantStruct(tpe: StructureType, members) => (tpe, s"<{${commaSeparated(members.map(show))}}>")
     case ConstantStruct(tpe, members)       => (tpe, s"{${commaSeparated(members.map(show))}}")
     case ConstantInteger8(b)                => (IntegerType8(), s"$b")
-    case ConstantOffset(target, origin)     => (IntegerType64(), s"sub (i64 ptrtoint (ptr ${globalName(target)} to i64), i64 ptrtoint (ptr ${globalName(origin)} to i64))")
   }
 
   def show(operand: Operand): LLVMString = {

@@ -1,0 +1,8 @@
+import string
+
+// The long text is larger than the buffer of standard output.
+def main() = {
+  print("before ")
+  print("0123456789".repeat(1000))
+  println(" after")
+}

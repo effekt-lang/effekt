@@ -7,7 +7,8 @@ package llvm
  *  see: https://hackage.haskell.org/package/llvm-hs-pure-9.0.0/docs/LLVM-AST.html#t:Definition
  */
 enum Definition {
-  case Function(linkage: Linkage, callingConvention: CallingConvention, returnType: Type, name: String, parameters: List[Parameter], basicBlocks: List[BasicBlock], prefix: Option[Operand] = None)
+  // `noinline`: a function that takes the address of its return address (see `Reset` and `Shift` in Transformer)
+  case Function(linkage: Linkage, callingConvention: CallingConvention, returnType: Type, name: String, parameters: List[Parameter], basicBlocks: List[BasicBlock], noinline: Boolean = false)
   case VerbatimFunction(callingConvention: CallingConvention, returnType: Type, name: String, parameters: List[Parameter], body: String)
   case Verbatim(content: String)
   case GlobalConstant(name: String, initializer: Operand) // initializer should be constant
@@ -24,36 +25,36 @@ export Linkage.*
 enum CallingConvention {
   /** Extern / native FFI functions. **/
   case Ccc()
-  /** Effekt functions: entered only by tailcalls, no native caller regains control inbetween, so no callee-saved registers */
-  case Tailcc()
+  /** Effekt functions: the `effektcc` calling convention of our LLVM */
+  case Effektcc()
 }
 export CallingConvention.*
 
 case class BasicBlock(name: String, instructions: List[Instruction], terminator: Terminator)
 
 enum AliasInfo {
-  case StackBase;
   case StackPointer;
   case Object;
   case Prompt;
   case VTable;
+  case Arguments;
 
   def scope = {
     this match {
-      case StackBase => "!11"
       case StackPointer => "!12"
       case Prompt => "!13"
       case Object => "!14"
       case VTable => "!15"
+      case Arguments => "!16"
     }
   }
   def noalias = {
     this match {
-      case StackBase => "!21"
       case StackPointer => "!22"
       case Prompt => "!23"
       case Object => "!24"
       case VTable => "!25"
+      case Arguments => "!26"
     }
   }
 }
@@ -65,11 +66,16 @@ export AliasInfo.*
  *  see: https://hackage.haskell.org/package/llvm-hs-pure-9.0.0/docs/LLVM-AST-Instruction.html#t:Instruction
  */
 enum Instruction {
-  case Call(result: String, callingConvention: CallingConvention, resultType: Type, function: Operand, arguments: List[Operand], musttail: Boolean = false)
+  // `deopt`: the objects of the frame that an `effektcc` call that is no tail call returns to, as the
+  // operands of a "deopt" bundle (none if empty), which LLVM records in the frame descriptor of the call
+  case Call(result: String, callingConvention: CallingConvention, resultType: Type, function: Operand, arguments: List[Operand], musttail: Boolean = false, deopt: List[Operand] = Nil)
+  case Alloca(result: String, tpe: Type)
   case Load(result: String, tpe: Type, address: Operand, alignment: Int, alias: AliasInfo)
   case Store(address: Operand, value: Operand, alignment: Int, alias: AliasInfo)
   case GetElementPtr(result: String, tpe: Type, address: Operand, indices: List[Int])
   case BitCast(result: String, operand: Operand, typ: Type)
+  // a conversion such as `zext`, `trunc`, `ptrtoint` or `inttoptr`
+  case Cast(result: String, operation: String, operand: Operand, typ: Type)
   case Add(result: String, operand0: Operand, operand1: Operand)
   case FAdd(result: String, operand0: Operand, operand1: Operand)
   case InsertValue(result: String, aggregate: Operand, element: Operand, index: Int)
@@ -107,27 +113,14 @@ object Operand {
   case class ConstantBool(b: Boolean) extends Operand
   case class ConstantDouble(x: Double) extends Operand
   case class ConstantAggregateZero(typ: Type) extends Operand
+  case class ConstantPoison(typ: Type) extends Operand
   case class ConstantGlobal(name: String) extends Operand
   case class ConstantNull(tpe: Type) extends Operand
   case class ConstantArray(memberType: Type, members: List[Operand]) extends Operand // members should be homogeneous
   case class ConstantStruct(tpe: Type, members: List[Operand]) extends Operand
   case class ConstantInteger8(b: Byte) extends Operand
-  case class ConstantOffset(target: String, origin: String) extends Operand // distance from global `origin` to global `target` as an `i64`
 }
 export Operand.*
-
-enum EraserKind {
-  case ObjectEraser
-  case StackEraser
-  case StackFrameEraser
-}
-export EraserKind.*
-
-enum SharerKind {
-  case StackSharer
-  case StackFrameSharer
-}
-export SharerKind.*
 
 /**
  *  see: https://hackage.haskell.org/package/llvm-hs-pure-9.0.0/docs/LLVM-AST.html#t:Type

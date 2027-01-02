@@ -416,13 +416,13 @@ class Interpreter(instrumentation: Instrumentation, runtime: Runtime) {
             State.Step(body, env, updated, heap)
           }
 
-        case Stmt.Reset(BlockLit(_, _, _, List(prompt), body)) =>
+        case Stmt.Reset(BlockLit(_, _, _, List(prompt), body), _) =>
           val freshPrompt = freshAddress()
           instrumentation.reset()
           State.Step(body, env.bind(prompt.id, Computation.Prompt(freshPrompt)),
             Stack.Segment(Nil, freshPrompt, stack), heap)
 
-        case Stmt.Reset(b) => ???
+        case Stmt.Reset(b, _) => ???
 
         case Stmt.Shift(prompt, resume, body) =>
           instrumentation.shift()

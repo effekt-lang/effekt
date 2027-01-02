@@ -37,6 +37,12 @@ void c_bytearray_erase(struct Pos value) { free(value.obj); }
 // Therefore, unlike `c_bytearray_erase`, they must not free their object.
 void c_bytearray_erase_noop(struct Pos value) { (void)value; }
 
+// `allocate` (in bytearray.effekt) takes byte arrays of up to 112 bytes from Effekt's allocator, with the eraser
+// `bytearray_erase`; those can't grow in place
+static int c_bytearray_from_malloc(const struct Pos arr) {
+  return ((struct Header*) arr.obj)->eraser == c_bytearray_erase || arr.tag > 112;
+}
+
 struct Pos c_bytearray_new(const Int size) {
   void *objPtr = malloc(sizeof(struct Header) + size);
   struct Header *headerPtr = objPtr;
@@ -165,8 +171,9 @@ struct Pos c_bytearray_show_Double(const Double x) {
 struct Pos c_bytearray_concatenate(const struct Pos left, const struct Pos right) {
     uint64_t left_size = left.tag;
     uint64_t right_size = right.tag;
-    // if we're the only ones holding a reference to the `left` and `|left| >= |right|`, append `right` in place
-    if (left.obj != NULL && ((struct Header*) left.obj)->rc == 0 && left_size >= right_size) {
+    // if we're the only ones holding a reference to the `left`, `|left| >= |right|` and `left` comes from malloc,
+    // append `right` in place
+    if (left.obj != NULL && ((struct Header*) left.obj)->rc == 0 && left_size >= right_size && c_bytearray_from_malloc(left)) {
         size_t needed = sizeof(struct Header) + left_size + right_size;
         void *objPtr = left.obj;
         // double the size if we need to
@@ -223,6 +230,7 @@ Int c_bytearray_compare(const struct Pos left, const struct Pos right) {
     }
 
     int cmp = memcmp(left_data, right_data, min_size);
+
 
     if (cmp < 0) {
         return -1;
