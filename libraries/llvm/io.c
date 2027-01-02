@@ -790,8 +790,46 @@ void c_timer_start(Int millis, Stack stack) {
     uv_timer_start(timer, c_resume_unit_timer, millis, 0);
 }
 
+// Tasks that yielded, resumed in order once per iteration of the loop, after it polled for I/O
+// (modelled for the same interface and use-case as `setImmediate` on Node).
+// The idle handle keeps the loop from blocking in the poll while tasks are ready.
+static struct { Stack* tasks; size_t size; size_t capacity; } ready, running;
+static uv_check_t ready_check;
+static uv_idle_t ready_idle;
+static bool ready_initialized = false;
+
+static void ready_noop(uv_idle_t* handle) { (void)handle; }
+
+static void ready_run(uv_check_t* handle) {
+    // tasks that yield from now on wait for the next iteration, so that I/O and timers get their turn
+    Stack* tasks = running.tasks;
+    size_t capacity = running.capacity;
+    running = ready;
+    ready.tasks = tasks;
+    ready.size = 0;
+    ready.capacity = capacity;
+
+    for (size_t i = 0; i < running.size; i++) { resume_Unit(running.tasks[i]); }
+
+    if (ready.size == 0) {
+        uv_check_stop(handle);
+        uv_idle_stop(&ready_idle);
+    }
+}
+
 void c_yield(Stack stack) {
-    c_timer_start(0, stack);
+    if (!ready_initialized) {
+        uv_check_init(uv_default_loop(), &ready_check);
+        uv_idle_init(uv_default_loop(), &ready_idle);
+        ready_initialized = true;
+    }
+    if (ready.size == ready.capacity) {
+        ready.capacity = ready.capacity == 0 ? 64 : 2 * ready.capacity;
+        ready.tasks = realloc(ready.tasks, ready.capacity * sizeof(Stack));
+    }
+    ready.tasks[ready.size++] = stack;
+    uv_check_start(&ready_check, ready_run);
+    uv_idle_start(&ready_idle, ready_noop);
 }
 
 // Subprocesses
