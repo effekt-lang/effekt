@@ -363,11 +363,13 @@ trait TreeAnnotations { self: Context =>
    */
   def annotate(key: source.Tree, value: AnnotationsMap): Unit = {
     val anns = db.getOrDefault(key, Map.empty)
+    if (anns.isEmpty) writing.foreach { w => w.trees += key }
     db.put(key, anns ++ value)
   }
 
   def annotate[K <: source.Tree, V](ann: TreeAnnotation[K, V], key: source.Tree, value: V): Unit = {
     val anns = db.getOrDefault(key, Map.empty)
+    if (anns.isEmpty) writing.foreach { w => w.trees += key }
     db.put(key, anns + (ann -> value))
   }
 
@@ -520,8 +522,12 @@ trait SourceAnnotations { self: Context =>
 
   def annotate[A](ann: SourceAnnotation[?, A], source: kiama.util.Source, value: A): Unit = {
     val anns = annotationsAt(source)
+    writing.foreach { w => w.sources += (ann -> source) }
     sourceAnnotationsDB.update(source, anns + (ann -> value))
   }
+
+  def removeAnnotation(ann: SourceAnnotation[?, ?], source: kiama.util.Source): Unit =
+    sourceAnnotationsDB.updateWith(source) { anns => anns.map { _ - ann }.filter { _.nonEmpty } }
 
   def annotationOption[A](ann: SourceAnnotation[?, A], source: kiama.util.Source): Option[A] =
     annotationsAt(source).get(ann).asInstanceOf[Option[A]]
@@ -562,8 +568,12 @@ trait SymbolAnnotations { self: Context =>
   def annotate[A](ann: SymbolAnnotation[?, A], sym: symbols.Symbol, value: A): Unit = {
     val key = sym
     val anns = annotationsAt(sym)
+    if (anns.isEmpty) writing.foreach { w => w.symbols += key }
     symbolAnnotationsDB.put(key, anns + (ann -> value))
   }
+
+  def removeAnnotations(sym: symbols.Symbol): Unit =
+    symbolAnnotationsDB.remove(sym)
 
   // Retrieve an optional annotation for a symbol.
   def annotationOption[A](ann: SymbolAnnotation[?, A], sym: symbols.Symbol): Option[A] =

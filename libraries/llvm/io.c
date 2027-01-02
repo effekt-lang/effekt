@@ -17,7 +17,17 @@ static void c_io_print_failed() {
 }
 
 void c_io_print(String text) {
-    if (fwrite(c_bytearray_data(text), 1, text.tag, stdout) < text.tag) c_io_print_failed();
+    if (text.tag < BUFSIZ) {
+        if (fwrite(c_bytearray_data(text), 1, text.tag, stdout) < text.tag) c_io_print_failed();
+        return;
+    }
+    // Standard output is line-buffered: `fwrite` may make a system call for each line of a long text
+    if (fflush(stdout) == EOF) { c_io_print_failed(); return; }
+    for (uint64_t done = 0; done < text.tag;) {
+        ssize_t written = write(STDOUT_FILENO, c_bytearray_data(text) + done, text.tag - done);
+        if (written >= 0) done += written;
+        else if (errno != EINTR) { c_io_print_failed(); return; }
+    }
 }
 
 void c_io_println(String text) {
