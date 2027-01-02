@@ -32,6 +32,11 @@ uint64_t c_get_argc() {
     return program_argc;
 }
 
+static void close_handle(uv_handle_t* handle, void* arg) {
+    (void)arg;
+    if (!uv_is_closing(handle)) uv_close(handle, NULL);
+}
+
 int main(int argc, char *argv[]) {
     program_argc = argc;
     program_argv = argv;
@@ -41,5 +46,10 @@ int main(int argc, char *argv[]) {
     effektMain();
     uv_loop_t *loop = uv_default_loop();
     uv_run(loop, UV_RUN_DEFAULT);
-    return uv_loop_close(loop);
+
+    // nothing left to wait for ~> close all handles left open
+    uv_walk(loop, close_handle, NULL);
+    uv_run(loop, UV_RUN_DEFAULT);
+    uv_loop_close(loop);
+    return 0;
 }
