@@ -36,7 +36,7 @@ object StaticResumptions {
       override def stmt(using Unit) = {
         case shift @ Stmt.Shift(Block.BlockVar(prompt, _, _), BlockParam(k, BlockType.Resume(result, _), _), body) =>
           (if (Shift(shift, k, result).resumesOnly && !escapes(k, body)) Set.empty else Set(prompt)) ++ query(body)
-        case Stmt.Reset(BlockLit(_, _, _, _, body)) => query(body)
+        case Stmt.Reset(BlockLit(_, _, _, _, body), _) => query(body)
       }
       override def block(using Unit) = {
         case Block.BlockVar(id, BlockType.Prompt(_), _) => Set(id)
@@ -74,7 +74,7 @@ object StaticResumptions {
         case Stmt.Def(id, BlockLit(_, _, _, _, body), rest) => query(body) || query(rest)
         case Stmt.App(Block.BlockVar(f, _, _), _, vargs, bargs) => all(vargs, query) || all(bargs, query)
         case Stmt.Resume(Block.BlockVar(_, _, _), resumed) => query(resumed)
-        case Stmt.Reset(BlockLit(_, _, _, _, body)) => query(body)
+        case Stmt.Reset(BlockLit(_, _, _, _, body), _) => query(body)
         case Stmt.Region(BlockLit(_, _, _, _, body)) => query(body)
       }
       override def block(using Unit) = {
@@ -97,10 +97,10 @@ object StaticResumptions {
         val inner = shift.withBody(rewrite(shift.body))
         reuse(inner).getOrElse { inner.stmt }
 
-      case Stmt.Reset(BlockLit(tparams, cparams, vparams, List(prompt), body)) =>
+      case Stmt.Reset(BlockLit(tparams, cparams, vparams, List(prompt), body), abortive) =>
         val inner = rewrite(body)
         Stmt.Reset(BlockLit(tparams, cparams, vparams, List(prompt),
-          if (atPrompt(prompt.id, inner, Set(prompt.id))) erase(prompt.id, Set.empty).rewrite(inner) else inner))
+          if (atPrompt(prompt.id, inner, Set(prompt.id))) erase(prompt.id, Set.empty).rewrite(inner) else inner), abortive)
 
       case other => super.rewrite(other)
     }

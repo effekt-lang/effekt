@@ -1,0 +1,47 @@
+// An abort erases a frame that holds a saved continuation, which contains a copy of the same `try`.
+// The handler of `Next` lies between the two, so the abort crosses a stack.
+
+type Saved {
+  Done()
+  Later(k: Saved => Int at {io, global})
+}
+
+interface Save {
+  def save(): Saved
+}
+
+interface Next {
+  def next(): Int
+}
+
+interface Raise {
+  def raise(): Nothing
+}
+
+def check(n: Int): Int / { Next, Raise } =
+  if (n == 0) do raise() else if (n < 0) { do next() - n } else { check(n - 1) + 1 }
+
+def body(n: Int): Int / { Save, Next, Raise } = {
+  val later = do save()
+  val m = check(n)
+  later match {
+    case Done() => m
+    case Later(k) => m + 1
+  }
+}
+
+def counting { prog: () => Int / Next }: Int =
+  try { prog() } with Next { def next() = resume(10) + 1000 }
+
+def run(n: Int): Int =
+  try {
+    val r = try { counting { body(n) } } with Raise { def raise() = 100 }
+    r + 1
+  } with Save {
+    def save() = resume(Later(box { later => resume(later) }))
+  }
+
+def main() = {
+  println(run(3))
+  println(run(0 - 3))
+}

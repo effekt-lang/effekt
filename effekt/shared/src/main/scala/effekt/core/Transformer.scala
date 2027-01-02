@@ -414,15 +414,28 @@ object Transformer extends Phase[Typechecked, CoreTransformed] {
       val promptVar: core.BlockVar = core.BlockVar(promptId, promptTpe, Set(promptCapt))
       val promptParam: core.BlockParam = core.BlockParam(promptId, promptTpe, Set(promptCapt))
 
-      Reset(BlockLit(Nil, List(promptCapt), Nil, List(promptParam),
-        insertBindings {
-          handlers.foreach {
-            case h @ source.Handler(cap, impl, _) =>
-              val id = h.capability.get.symbol
-              Context.emit(Binding.Def(id, New(transform(impl, Some(promptVar)))))
-          }
-          transform(prog)
-        }))
+      val implementations = scala.collection.mutable.ListBuffer.empty[core.Implementation]
+      val body = insertBindings {
+        handlers.foreach {
+          case h @ source.Handler(cap, impl, _) =>
+            val id = h.capability.get.symbol
+            val implementation = transform(impl, Some(promptVar))
+            implementations += implementation
+            Context.emit(Binding.Def(id, New(implementation)))
+        }
+        transform(prog)
+      }
+
+      // A handler is abortive if no clause uses its continuation `k`. Clauses can start with the definition
+      // `def resume(y) = resume(k) { return y }`, which does not count if `resume` is not used.
+      val abortive = implementations.forall { _.operations.forall {
+        case core.Operation(_, _, _, _, _, core.Shift(_, k, core.Stmt.Def(id, block, rest))) if !rest.free.contains(id) =>
+          !rest.free.contains(k.id)
+        case core.Operation(_, _, _, _, _, core.Shift(_, k, body)) => !body.free.contains(k.id)
+        case _ => false
+      }}
+
+      Reset(BlockLit(Nil, List(promptCapt), Nil, List(promptParam), body), abortive)
 
     case r @ source.Region(name, body, _) =>
       val region = r.symbol
