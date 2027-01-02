@@ -1588,7 +1588,7 @@ class ParserTests extends munit.FunSuite {
     val definition = parseToplevel(source.content)
 
     val extFun = definition match {
-      case ef@ExternDef(capture, id, tparams, vparams, bparams, ret, bodies, doc, span) => ef
+      case ef@ExternDef(capture, id, tparams, vparams, borrows, bparams, ret, bodies, doc, span) => ef
       case other =>
         throw new IllegalArgumentException(s"Expected ExternDef but got ${other.getClass.getSimpleName}")
     }

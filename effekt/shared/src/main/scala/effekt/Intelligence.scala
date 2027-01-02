@@ -321,7 +321,7 @@ trait Intelligence {
         pos <- if !t.span.isMissing then Some(t.annot.span.range.from) else None
       } yield CaptureInfo(pos, c)
       // only show it if it is the default capture inserted by the parser
-      case (t @ source.ExternDef(_, _, _, _, source.CaptureSet(_, Span(_, _, _, source.Origin.Synthesized)), _, _, _, _), c) => for {
+      case (t @ source.ExternDef(_, _, _, _, _, source.CaptureSet(_, Span(_, _, _, source.Origin.Synthesized)), _, _, _, _), c) => for {
         pos <- if !t.span.isMissing then Some(t.captures.span.range.from) else None
       } yield CaptureInfo(pos, c)
       case (source.Box(Maybe(None, span), block, _), _) if C.inferredCaptureOption(block).isDefined => for {

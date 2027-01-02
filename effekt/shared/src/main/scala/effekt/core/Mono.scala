@@ -585,7 +585,7 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
     }
 
     private def extern(extern: Extern, env: Environment)(using Context): Flows = extern match {
-      case Extern.Def(id, _, tparams, cparams, vparams, bparams, result, _, body) =>
+      case Extern.Def(id, _, tparams, cparams, vparams, bparams, result, _, _, body) =>
         val local = env.bind(id, tparams)
         vparams.flatMap(param => valueType(param.tpe, local)._2) ++
           bparams.flatMap(param => blockType(param.tpe, local)._2) ++
@@ -1002,7 +1002,7 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
         val dctx = DeclarationContext(declarations, externs)
         // Externs stay polymorphic, unless their signature mentions a type that is specialized.
         val polyExternDefs: Set[Id] = externs.collect {
-          case Extern.Def(id, _, tparams, cparams, vparams, bparams, ret, _, _) if tparams.nonEmpty &&
+          case Extern.Def(id, _, tparams, cparams, vparams, bparams, ret, _, _, _) if tparams.nonEmpty &&
             !isSpecialized(BlockType.Function(tparams, cparams, vparams.map(_.tpe), bparams.map(_.tpe), List(ret)))(using dctx) => id
         }.toSet
         var monoFunNames: FunctionNames = Map.empty
@@ -1058,8 +1058,8 @@ object Mono extends Phase[CoreTransformed, CoreTransformed] {
       case other => List(other)
 
     private def instantiate(extern: Extern.Def, name: Id)(using ctx: State)(using Context, DeclarationContext): Extern.Def = extern match
-      case Extern.Def(_, signature, _, cparams, vparams, bparams, ret, capture, body) =>
-        Extern.Def(name, signature, Nil, cparams, vparams map monomorphize, bparams map monomorphize, monomorphize(ret), capture, monomorphize(body))
+      case Extern.Def(_, signature, _, cparams, vparams, bparams, ret, capture, borrows, body) =>
+        Extern.Def(name, signature, Nil, cparams, vparams map monomorphize, bparams map monomorphize, monomorphize(ret), capture, borrows, monomorphize(body))
 
     def monomorphize(body: ExternBody[ExternSplice])(using ctx: State)(using Context, DeclarationContext): ExternBody[ExternSplice] = body match
       case ExternBody.StringExternBody(featureFlag, template) =>

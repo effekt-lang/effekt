@@ -303,11 +303,11 @@ class CoreParsers(names: Names) extends EffektLexers {
   // -------
   lazy val externDecl: P[Extern] =
     ( `extern` ~> featureFlag ~ externBody ^^ Extern.Include.apply
-    | `extern` ~> (captures <~ `def`) ~ signature ~ (`=` ~> (featureFlag ~ externBodyTemplate)) ^^ {
-      case captures ~ (id, tparams, cparams, vparams, bparams, result) ~ (ff ~ templ) =>
+    | `extern` ~> (captures <~ `def`) ~ signature ~ maybeBorrows ~ (`=` ~> (featureFlag ~ externBodyTemplate)) ^^ {
+      case captures ~ (id, tparams, cparams, vparams, bparams, result) ~ borrows ~ (ff ~ templ) =>
         val qualifiedSignature = QualifiedSignature("not-yet-implemented")
         Extern.Def(
-          id, qualifiedSignature, tparams, cparams, vparams, bparams, result, captures,
+          id, qualifiedSignature, tparams, cparams, vparams, bparams, result, captures, borrows,
           ExternBody.StringExternBody(ff, templ)
         )
     }
@@ -324,6 +324,9 @@ class CoreParsers(names: Names) extends EffektLexers {
         Extern.Data(id, tparams.getOrElse(Nil),
           ExternBody.Unsupported(source.MissingExternBody(id.name.name, Nil, source.Span.missing)))
     })
+
+  lazy val maybeBorrows: P[List[Id]] =
+    (keyword("borrows") ~> `{` ~> manySep(id, `,`) <~ `}`).? ^^ { _.getOrElse(Nil) }
 
   lazy val externBodyTemplate: P[Template[ExternSplice]] =
     (

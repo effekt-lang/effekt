@@ -261,7 +261,7 @@ object Namer extends Phase[Parsed, NameResolved] {
         ExternInterface(name, tps, decl)
       })
 
-    case d @ source.ExternDef(id, tparams, vparams, bparams, captures, ret, bodies, doc, span) =>
+    case d @ source.ExternDef(id, tparams, vparams, bparams, borrows, captures, ret, bodies, doc, span) =>
       Context.requireToplevel("Extern definition")
       val name = Context.nameFor(id)
       val capt = resolve(captures)
@@ -407,13 +407,18 @@ object Namer extends Phase[Parsed, NameResolved] {
         resolve(body)
       }
 
-    case f @ source.ExternDef(id, tparams, vparams, bparams, captures, ret, bodies, doc, span) =>
+    case f @ source.ExternDef(id, tparams, vparams, bparams, borrows, captures, ret, bodies, doc, span) =>
       checkImplicitParams(vparams.unspan); checkImplicitParams(bparams.unspan)
       val sym = f.symbol
       Context.scopedWithName(id.name) {
         sym.tparams.foreach { p => Context.bind(p) }
         Context.bindValues(sym.vparams)
         Context.bindBlocks(sym.bparams)
+        borrows.foreach { id =>
+          if (!sym.vparams.contains(Context.resolveVar(id))) Context.at(id) {
+            Context.error(pretty"Only value parameters can be borrowed, but ${id} is not a value parameter of ${sym.name}.")
+          }
+        }
         bodies.foreach {
           case source.ExternBody.StringExternBody(ff, body, span) => body.args.foreach {
             case source.ExternSplice.Value(arg) => resolve(arg)

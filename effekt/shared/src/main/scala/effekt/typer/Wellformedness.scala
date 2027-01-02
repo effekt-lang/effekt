@@ -311,7 +311,7 @@ object Wellformedness extends Phase[Typechecked, Typechecked], Visit[WFContext] 
         wellformed(tpe, body, pp" inferred as return type of ${id}")
       }
 
-    case tree @ source.ExternDef(id, tps, vps, bps, capture, ret, bodies, doc, span) =>
+    case tree @ source.ExternDef(id, tps, vps, bps, _, capture, ret, bodies, doc, span) =>
       val boundTypes = tps.map(_.symbol.asTypeParam).toSet[TypeVar]
       val boundCapts = bps.map(_.id.symbol.asBlockParam.capture).toSet
       binding(types = boundTypes, captures = boundCapts) { bodies.foreach(query) }

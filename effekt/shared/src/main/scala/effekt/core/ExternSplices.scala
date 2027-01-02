@@ -26,7 +26,7 @@ object ExternSplices {
     (spliced.map(_._1), unspliced.map(_._1))
 
   def instantiate(extern: Extern.Def, positions: List[Int], spliced: List[ValueType]): Extern.Def = extern match {
-    case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, bparams, ret, capture, body) =>
+    case Extern.Def(id, qualifiedSignature, tparams, cparams, vparams, bparams, ret, capture, borrows, body) =>
       val (splicedTparams, unsplicedTparams) = partitionSpliced(tparams, positions)
       val subst = splicedTparams.zip(spliced).toDB
       def substitute(tpe: ValueType) = Type.substitute(tpe, subst, DB.empty)
@@ -42,7 +42,7 @@ object ExternSplices {
       Extern.Def(Id(id), qualifiedSignature, unsplicedTparams, cparams,
         vparams.map { case ValueParam(id, tpe) => ValueParam(id, substitute(tpe)) },
         bparams.map { case BlockParam(id, tpe, capt) => BlockParam(id, Type.substitute(tpe, subst, DB.empty), capt) },
-        substitute(ret), capture, instanceBody)
+        substitute(ret), capture, borrows, instanceBody)
   }
 
   def specialize(m: ModuleDecl, key: ValueType => String): ModuleDecl = {

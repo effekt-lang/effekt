@@ -258,7 +258,7 @@ trait DocumentationGenerator {
       "span" -> generate(span),
     ))
 
-    case Def.ExternDef(id, tparams, vparams, bparams, captures, ret, bodies, info, span) => obj(HashMap(
+    case Def.ExternDef(id, tparams, vparams, bparams, _, captures, ret, bodies, info, span) => obj(HashMap(
       "kind" -> str("ExternDef"),
       "id" -> generate(id),
       "tparams" -> generateTparams(tparams.unspan),

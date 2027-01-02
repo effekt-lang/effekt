@@ -18,7 +18,6 @@ static void c_io_print_failed() {
 
 void c_io_print(String text) {
     if (fwrite(c_bytearray_data(text), 1, text.tag, stdout) < text.tag) c_io_print_failed();
-    erasePositive(text);
 }
 
 void c_io_println(String text) {
@@ -72,12 +71,6 @@ double c_io_random(void) {
 //
 // TODO
 // - pooling of request objects (benchmark first!)
-
-// `c_fs_cb`'s data: the stack to resume in and the buffer to release.
-typedef struct {
-    Stack stack;
-    struct Pos buffer;
-} io_closure_t;
 
 void c_resume_int_fs(uv_fs_t* request) {
     int64_t result = (int64_t)request->result;
@@ -161,7 +154,6 @@ void c_fs_open(String path, int flags, Stack stack) {
 
     // Convert the Effekt String to a 0-terminated string
     char* path_str = c_bytearray_into_nullterminated_string(path);
-    erasePositive((struct Pos) path);
 
     uv_fs_t* request = malloc(sizeof(uv_fs_t));
     request->data = stack;
@@ -193,22 +185,9 @@ void c_fs_open_appending(String path, Stack stack) {
     c_fs_open(path, UV_FS_O_WRONLY | UV_FS_O_CREAT | UV_FS_O_APPEND, stack);
 }
 
-void c_fs_cb(uv_fs_t* request) {
-    io_closure_t* closure = (io_closure_t*)request->data;
-    Stack stack = closure->stack;
-    int64_t result = (int64_t)request->result;
-
-    uv_fs_req_cleanup(request);
-    free(request);
-    erasePositive(closure->buffer);
-    free(closure);
-    resume_Int(stack, result);
-}
-
 void c_fs_read(Int file, struct Pos buffer, Int offset, Int size, Int position, Stack stack) {
     io_slot_t* open = io_handle_slot(file);
     if (open == NULL) {
-        erasePositive(buffer);
         resume_Int(stack, UV_EBADF);
         return;
     }
@@ -216,19 +195,14 @@ void c_fs_read(Int file, struct Pos buffer, Int offset, Int size, Int position, 
 
     uv_buf_t buf = uv_buf_init((char*)(c_bytearray_data(buffer) + offset), size);
 
-    io_closure_t* read_closure = malloc(sizeof(io_closure_t));
-    read_closure->stack = stack;
-    read_closure->buffer = buffer;
-
     uv_fs_t* request = malloc(sizeof(uv_fs_t));
-    request->data = read_closure;
+    request->data = stack;
 
-    int result = uv_fs_read(uv_default_loop(), request, open->value, &buf, 1, position, c_fs_cb);
+    int result = uv_fs_read(uv_default_loop(), request, open->value, &buf, 1, position, c_resume_int_fs);
 
     if (result < 0) {
         uv_fs_req_cleanup(request);
         free(request);
-        free(read_closure);
         resume_Int(stack, result);
     }
 }
@@ -236,7 +210,6 @@ void c_fs_read(Int file, struct Pos buffer, Int offset, Int size, Int position, 
 void c_fs_write(Int file, struct Pos buffer, Int offset, Int size, Int position, Stack stack) {
     io_slot_t* open = io_handle_slot(file);
     if (open == NULL) {
-        erasePositive(buffer);
         resume_Int(stack, UV_EBADF);
         return;
     }
@@ -245,19 +218,14 @@ void c_fs_write(Int file, struct Pos buffer, Int offset, Int size, Int position,
 
     uv_buf_t buf = uv_buf_init((char*)(c_bytearray_data(buffer) + offset), size);
 
-    io_closure_t* write_closure = malloc(sizeof(io_closure_t));
-    write_closure->stack = stack;
-    write_closure->buffer = buffer;
-
     uv_fs_t* request = malloc(sizeof(uv_fs_t));
-    request->data = write_closure;
+    request->data = stack;
 
-    int result = uv_fs_write(uv_default_loop(), request, open->value, &buf, 1, position, c_fs_cb);
+    int result = uv_fs_write(uv_default_loop(), request, open->value, &buf, 1, position, c_resume_int_fs);
 
     if (result < 0) {
         uv_fs_req_cleanup(request);
         free(request);
-        free(write_closure);
         resume_Int(stack, result);
     }
 }
@@ -286,7 +254,6 @@ void c_fs_mkdir(String path, Stack stack) {
 
     // Convert the Effekt String to a null-terminated string
     char* path_str = c_bytearray_into_nullterminated_string(path);
-    erasePositive((struct Pos) path);
 
     uv_fs_t* request = malloc(sizeof(uv_fs_t));
     request->data = stack;
@@ -334,7 +301,6 @@ void c_tcp_resolve_cb(uv_getaddrinfo_t* request, int status, struct addrinfo* ad
 
 void c_tcp_resolve(String host, Stack stack) {
     char* host_str = c_bytearray_into_nullterminated_string(host);
-    erasePositive(host);
 
     struct addrinfo hints;
     memset(&hints, 0, sizeof(hints));
@@ -412,7 +378,6 @@ void c_tcp_resolution_release(Int resolution) {
 // Parses an `address` as `c_tcp_address` writes it, IPv4 or IPv6, together with the given `port`.
 static int c_tcp_parse(String address, Int port, struct sockaddr_storage* addr) {
     char* text = c_bytearray_into_nullterminated_string(address);
-    erasePositive(address);
 
     int result = uv_ip4_addr(text, port, (struct sockaddr_in*)addr);
     if (result < 0) {
@@ -472,7 +437,6 @@ void c_tcp_read_cb(uv_stream_t* stream, ssize_t bytes_read, const uv_buf_t* buf)
 
     uv_read_stop(stream);
     stream->data = NULL;
-    erasePositive(read_closure->buffer);
     free(read_closure);
 
     // End of file is 0, as the contract in io/network says, but other errors stay negative.
@@ -490,7 +454,6 @@ void c_tcp_read_alloc_cb(uv_handle_t* handle, size_t suggested_size, uv_buf_t* b
 void c_tcp_read(Int handle, struct Pos buffer, Int offset, Int size, Stack stack) {
     io_slot_t* open = io_handle_slot(handle);
     if (open == NULL) {
-        erasePositive(buffer);
         resume_Int(stack, UV_EBADF);
         return;
     }
@@ -498,7 +461,6 @@ void c_tcp_read(Int handle, struct Pos buffer, Int offset, Int size, Stack stack
 
     // At most one read is pending on a connection, its closure is in stream->data.
     if (stream->data != NULL) {
-        erasePositive(buffer);
         resume_Int(stack, UV_EALREADY);
         return;
     }
@@ -514,7 +476,6 @@ void c_tcp_read(Int handle, struct Pos buffer, Int offset, Int size, Stack stack
 
     if (result < 0) {
         stream->data = NULL;
-        erasePositive(buffer);
         free(read_closure);
         resume_Int(stack, result);
     }
@@ -522,14 +483,12 @@ void c_tcp_read(Int handle, struct Pos buffer, Int offset, Int size, Stack stack
 
 typedef struct {
     Stack stack;
-    struct Pos buffer;
     size_t size;
 } tcp_write_closure_t;
 
 void c_tcp_write_cb(uv_write_t* request, int status) {
     tcp_write_closure_t* write_closure = (tcp_write_closure_t*)request->data;
     free(request);
-    erasePositive(write_closure->buffer);
     Stack stack = write_closure->stack;
     // `uv_write` writes everything or fails, but our contract returns the number of bytes written.
     int64_t written = (int64_t)write_closure->size;
@@ -540,7 +499,6 @@ void c_tcp_write_cb(uv_write_t* request, int status) {
 void c_tcp_write(Int handle, struct Pos buffer, Int offset, Int size, Stack stack) {
     io_slot_t* open = io_handle_slot(handle);
     if (open == NULL) {
-        erasePositive(buffer);
         resume_Int(stack, UV_EBADF);
         return;
     }
@@ -550,7 +508,6 @@ void c_tcp_write(Int handle, struct Pos buffer, Int offset, Int size, Stack stac
 
     tcp_write_closure_t* write_closure = malloc(sizeof(tcp_write_closure_t));
     write_closure->stack = stack;
-    write_closure->buffer = buffer;
     write_closure->size = size;
 
     uv_write_t* request = malloc(sizeof(uv_write_t));
@@ -560,7 +517,6 @@ void c_tcp_write(Int handle, struct Pos buffer, Int offset, Int size, Stack stac
 
     if (result < 0) {
         free(request);
-        erasePositive(buffer);
         free(write_closure);
         resume_Int(stack, result);
     }
@@ -586,7 +542,6 @@ void c_tcp_close(Int handle, Stack stack) {
     if (pending != NULL) {
         uv_read_stop((uv_stream_t*)uv_handle);
         Stack reader = pending->stack;
-        erasePositive(pending->buffer);
         free(pending);
         resume_Int(reader, 0);
     }
@@ -963,7 +918,6 @@ void c_close_stream_callback(uv_shutdown_t* req, int status) {
 
 void c_close_stream(struct Pos writable) {
     uv_stream_t* str = c_writable_stream(writable);
-    erasePositive(writable);
     uv_shutdown_t* req = (uv_shutdown_t*)malloc(sizeof(uv_shutdown_t));
     uv_shutdown(req, str, c_close_stream_callback);
 }
@@ -985,7 +939,6 @@ void c_write_stream_callback(uv_write_t* req, int status) {
 
 void c_write_stream(struct Pos writable, struct Pos buffer) {
     uv_stream_t* str = c_writable_stream(writable);
-    erasePositive(writable);
     uv_write_t* req = (uv_write_t*)malloc(sizeof(uv_write_t));
     memset(req, 0, sizeof(uv_write_t));
     subproc_write_req_data_t* data = (subproc_write_req_data_t*)malloc(sizeof(subproc_write_req_data_t));
@@ -1028,7 +981,6 @@ void c_spawn(struct Pos cmd, struct Pos args, struct Neg on_stdin, struct Neg on
 
     // command
     char* cmd_s = c_bytearray_into_nullterminated_string(cmd);
-    erasePositive(cmd);
 
     // args
     int _argc = (int)args.tag;
@@ -1038,7 +990,6 @@ void c_spawn(struct Pos cmd, struct Pos args, struct Neg on_stdin, struct Neg on
     for(int i = 0; i < _argc; i++) {
         _args[i + 1] = c_bytearray_into_nullterminated_string(_argv[i]);
     }
-    erasePositive(args);
     _args[_argc + 1] = NULL;
 
     // libuv only reads the options during `uv_spawn`.
@@ -1095,7 +1046,6 @@ void c_spawn(struct Pos cmd, struct Pos args, struct Neg on_stdin, struct Neg on
 // This avoids allocating when the variable is not set.
 Int c_getenv_size(struct Pos name) {
     char* name_str = c_bytearray_into_nullterminated_string(name);
-    erasePositive(name);
 
     char dummy;
     size_t size = 1; // Note: size = 1 is required, otherwise libuv always returns EINVAL.
@@ -1111,7 +1061,6 @@ Int c_getenv_size(struct Pos name) {
 // the given buffer size. Caller passes the size from c_getenv_size.
 struct Pos c_getenv_value(struct Pos name, Int size) {
     char* name_str = c_bytearray_into_nullterminated_string(name);
-    erasePositive(name);
 
     char* buffer = malloc((size_t)size);
     size_t buf_size = (size_t)size;

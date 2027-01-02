@@ -767,13 +767,21 @@ class Parser(tokens: Seq[Token], source: Source) {
     }
 
   def externFun(info: Info): Def =
-    (`def` ~> idDef() ~ params() ~ maybeCaptureSet() ~ returnAnnotation()) match {
-      case id ~ (tps, vps, bps) ~ cpt ~ ret =>
+    (`def` ~> idDef() ~ params() ~ maybeBorrows() ~ maybeCaptureSet() ~ returnAnnotation()) match {
+      case id ~ (tps, vps, bps) ~ borrows ~ cpt ~ ret =>
         val typeParams = tps.unspan.map(_.name).toSet
         val bodies = maybeExternBodies{ externSplice(typeParams) }{ stmts(inBraces = true) }
         val captures = cpt.getOrElse(defaultCapture(cpt.span.synthesized))
-        ExternDef(id, tps, vps, bps, captures, ret, bodies, info, span())
+        ExternDef(id, tps, vps, bps, borrows, captures, ret, bodies, info, span())
     }
+
+  /** `borrows x` or `borrows {x, y}`: the parameters that an extern definition does not own, see [[effekt.machine.ReferenceCounting]] */
+  def maybeBorrows(): List[IdRef] =
+    nonterminal:
+      if !peek(Ident("borrows")) then Nil else {
+        next()
+        if peek(`{`) then many(idRef, `{`, `,`, `}`).unspan else List(idRef())
+      }
 
   /** `${T}` for a type parameter `T` of the extern definition is a type splice, anything else a term. */
   def externSplice(typeParams: Set[String]): ExternSplice =
