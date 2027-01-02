@@ -283,22 +283,13 @@ object MissingExternBody {
 sealed trait Id extends Tree {
   def name: String
   def symbol(using C: Context): Symbol = C.symbolOf(this)
-  def clone(using C: Context): Id
   def path: List[String]
 }
-case class IdDef(path: List[String], name: String, span: Span) extends Id {
-  def clone(using C: Context): IdDef = {
-    IdDef(path, name, span)
-  }
-}
+case class IdDef(path: List[String], name: String, span: Span) extends Id
 object IdDef {
   def apply(name: String, span: Span): IdDef = IdDef(Nil, name, span)
 }
-case class IdRef(path: List[String], name: String, span: Span) extends Id {
-  def clone(using C: Context): IdRef = {
-    IdRef(path, name, span)
-  }
-}
+case class IdRef(path: List[String], name: String, span: Span) extends Id
 
 sealed trait Named extends Tree
 

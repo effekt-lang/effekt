@@ -682,7 +682,7 @@ class Parser(tokens: Seq[Token], source: Source) {
     `effect` ~> operation(info) match {
       case op @ Operation(id, tps, vps, bps, ret, opDoc, opSpan) =>
         InterfaceDef(
-          IdDef(id.name, id.span),
+          IdDef(id.name, id.span.synthesized),
           tps,
           List(Operation(id, Many.empty(tps.span.synthesized), vps, bps, ret, opDoc, opSpan)),
           info,

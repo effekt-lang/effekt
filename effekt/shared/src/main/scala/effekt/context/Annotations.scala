@@ -447,21 +447,27 @@ trait TreeAnnotations { self: Context =>
    * Typer also calls this method to resolve overloads and store
    * the result of overload resolution.
    */
-  def assignSymbol(id: source.Id, sym: Symbol): Unit = id match {
-    case id: source.IdDef =>
-      annotate(Annotations.DefinitionTree, sym, id)
-      sym match {
-        case _: ResumeParam =>
-        case s: symbols.TrackedParam =>
-          // for tracked params, also note the id als definition site for the capture.
-          annotate(Annotations.DefinitionTree, s.capture, id)
-        case _ =>
-      }
-      annotate(Annotations.Symbol, id, sym)
-      addDefinedSymbolToSource(sym)
-    case _ =>
-      annotate(Annotations.Symbol, id, sym)
-      // addDefinedSymbolToSource(sym)
+  def assignSymbol(id: source.Id, sym: Symbol): Unit = {
+    annotate(Annotations.Symbol, id, sym)
+    id match {
+      case id: source.IdDef => declares(id, sym)
+      case _ => ()
+    }
+  }
+
+  /**
+   * One name can declare several symbols (e.g., a record and its constructor), but [[symbolOf]] only gives the one that was assigned.
+   */
+  def declares(id: source.IdDef, sym: Symbol): Unit = {
+    annotate(Annotations.DefinitionTree, sym, id)
+    sym match {
+      case _: ResumeParam =>
+      case s: symbols.TrackedParam =>
+        // for tracked params, also note the id als definition site for the capture.
+        annotate(Annotations.DefinitionTree, s.capture, id)
+      case _ =>
+    }
+    addDefinedSymbolToSource(sym)
   }
 
   def symbolOf(id: source.Id): Symbol = this.symbolOption(id) getOrElse {

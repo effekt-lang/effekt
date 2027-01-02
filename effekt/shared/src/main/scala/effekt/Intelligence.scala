@@ -132,11 +132,11 @@ trait Intelligence {
       case s => sameDeclaration(s, sym)
     }
 
-  // one declaration can introduce multiple symbols: 
+  // one declaration can introduce multiple symbols:
   // - `record R()` is both a type and a constructor, and
   // - `effect op()` both an interface and an operation
   private def sameDeclaration(s1: Symbol, s2: Symbol)(using C: Context): Boolean =
-    (s1 eq s2) || getDefinitionNameOf(s1).exists { name => getDefinitionNameOf(s2).exists { _.span == name.span } }
+    (s1 eq s2) || C.definitionTreeOption(s1).exists { id => C.definitionTreeOption(s2).exists(_ eq id) }
 
   private def treesOf(src: Source)(using C: Context): Vector[Tree] =
     C.compiler.getAST(src).toVector.flatMap(writtenTrees)
