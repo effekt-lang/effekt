@@ -1,0 +1,31 @@
+// The resumption of `ask` is saved, and also resumed with a block that `runner` does not know. That block captures
+// the continuation up to `stop`, which contains `ask`, so `ask` must not be on the stack when `again` resumes.
+import ref
+
+effect stop(): Int
+effect fail(): Nothing
+interface Ask { def ask(): Int / fail }
+
+def loop(n: Int): Int / Ask =
+  if (n == 0) { try { do ask() } with fail { 50 } } else { loop(n - 1) + 1 }
+
+def main() = {
+  val saved: Ref[() => Int at {io, global}] = ref(box { () => 0 })
+  val runner: Ref[() { () => Int } => Int at {io, global}] = ref(box { () { g: () => Int } => g() })
+  val r = try {
+    loop(3)
+  } with Ask {
+    def ask() = {
+      saved.set(box { () => resume { 1 } })
+      runner.set(box { () { g: () => Int } => resume { g() } })
+      val run = runner.get()
+      try {
+        run { do stop() }
+      } with stop {
+        val again = saved.get()
+        again() + 100
+      }
+    }
+  }
+  println(r)
+}

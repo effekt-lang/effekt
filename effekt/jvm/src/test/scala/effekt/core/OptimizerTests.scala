@@ -34,8 +34,8 @@ class OptimizerTests extends CoreTests {
       Deadcode.remove(Set(mainSymbol), tree)
     }
 
-  def removeTailResumptions(input: String, expected: String)(using munit.Location) =
-    assertTransformsTo(input, expected) { tree => StaticResumptions(tree) }
+  def removeControl(input: String, expected: String)(using munit.Location) =
+    assertTransformsTo(input, expected) { tree => Deadcode.remove(Set(mainSymbol), ControlNormalizer.transform(tree)) }
 
 
   def normalizeWith(policy: InliningPolicy)(input: String, expected: String)(using munit.Location) =
@@ -363,10 +363,10 @@ class OptimizerTests extends CoreTests {
         |""".stripMargin
 
     val expected =
-      """ def main = { (b: Bool) => reset { (){p: Prompt[Int]} => if (b: Bool) { return 1 } else { return 2 } } }
+      """ def main = { (b: Bool) => if (b: Bool) { return 1 } else { return 2 } }
         |""".stripMargin
 
-    removeTailResumptions(input, expected)
+    removeControl(input, expected)
   }
 
   test("a binder does not end tail position, so the abort behind one is still removed") {
@@ -375,18 +375,22 @@ class OptimizerTests extends CoreTests {
         |""".stripMargin
 
     val expected =
-      """ def main = { () => reset { (){p: Prompt[Int]} => let y = 7 return 2 } }
+      """ def main = { () => return 2 }
         |""".stripMargin
 
-    removeTailResumptions(input, expected)
+    removeControl(input, expected)
   }
 
-  test("a nested prompt stands between the abort and the prompt it names") {
+  test("an abort crosses a nested prompt") {
     val input =
       """ def main = { () => reset { (){p: Prompt[Int]} => reset { (){q: Prompt[Int]} => shift (p : Prompt[Int] @ {p}) { {k: (Int) ~> Int} => return 2 } } } }
         |""".stripMargin
 
-    removeTailResumptions(input, input)
+    val expected =
+      """ def main = { () => return 2 }
+        |""".stripMargin
+
+    removeControl(input, expected)
   }
 
   test("a tail resumption crosses a variable its body cannot observe") {
@@ -395,10 +399,10 @@ class OptimizerTests extends CoreTests {
         |""".stripMargin
 
     val expected =
-      """ def main = { () => reset { (){p: Prompt[Int]} => var r @ c = 1; return 2 } }
+      """ def main = { () => var r @ c = 1; return 2 }
         |""".stripMargin
 
-    removeTailResumptions(input, expected)
+    removeControl(input, expected)
   }
 
   test("a resumption reached through a block that is only ever tail-called") {
@@ -407,10 +411,10 @@ class OptimizerTests extends CoreTests {
         |""".stripMargin
 
     val expected =
-      """ def main = { () => reset { (){p: Prompt[Int]} => def w = { () => return 1 } (w : () => Int @ {})() } }
+      """ def main = { () => def w = { () => return 1 } (w : () => Int @ {})() }
         |""".stripMargin
 
-    removeTailResumptions(input, expected)
+    removeControl(input, expected)
   }
 
   test("an abort behind a joinpoint in a tail-called worker is still in tail position") {
@@ -419,10 +423,10 @@ class OptimizerTests extends CoreTests {
         |""".stripMargin
 
     val expected =
-      """ def main = { (b: Bool) => reset { (){p: Prompt[Int]} => def go = { (i: Int) => def k = { (x: Int) => (go : (Int) => Int @ {})(x: Int) } if (b: Bool) { return 2 } else { (k : (Int) => Int @ {})(i: Int) } } (go : (Int) => Int @ {})(1) } }
+      """ def main = { (b: Bool) => def go = { (i: Int) => def k = { (x: Int) => (go : (Int) => Int @ {})(x: Int) } if (b: Bool) { return 2 } else { (k : (Int) => Int @ {})(i: Int) } } (go : (Int) => Int @ {})(1) }
         |""".stripMargin
 
-    removeTailResumptions(input, expected)
+    removeControl(input, expected)
   }
 
   test("a shift at its delimiter is erased although one of its exits returns") {
@@ -431,38 +435,46 @@ class OptimizerTests extends CoreTests {
         |""".stripMargin
 
     val expected =
-      """ def main = { (b: Bool) => reset { (){p: Prompt[Int]} => if (b: Bool) { return 1 } else { return 2 } } }
+      """ def main = { (b: Bool) => if (b: Bool) { return 1 } else { return 2 } }
         |""".stripMargin
 
-    removeTailResumptions(input, expected)
+    removeControl(input, expected)
   }
 
-  test("a resumption handed to a tail-called block is not a tail resumption") {
+  test("a resumption that is an argument exists at runtime") {
     val input =
       """ def main = { () => reset { (){p: Prompt[Int]} => shift (p : Prompt[Int] @ {p}) { {k: (Int) ~> Int} => def w = { (){r: (Int) ~> Int} => return 1 } (w : (){r: (Int) ~> Int} => Int @ {})(){ (k : (Int) ~> Int @ {k}) } } } }
         |""".stripMargin
 
-    removeTailResumptions(input, input)
+    val expected =
+      """ def main = { () => reset { (){p: Prompt[Int]} => shift (p : Prompt[Int] @ {p}) { {k: (Int) ~> Int} => def w = { (){r: (Int) ~> Int} => return 1 } (w : (){r: (Int) ~> Int} => Int @ {})(){ (k : (Int) ~> Int @ {k}) } } } }
+        |""".stripMargin
+
+    removeControl(input, expected)
   }
 
-  test("a resumption under a nested prompt nobody resumes into is erased at the delimiter") {
+  test("a block that shifts to a prompt stays under its reset") {
     val input =
       """ def main = { () => reset { (){p: Prompt[Int]} => shift (p : Prompt[Int] @ {p}) { {k: (Int) ~> Int} => reset { (){q: Prompt[Int]} => def f = { () => shift (q : Prompt[Int] @ {q}) { {j: (Int) ~> Int} => return 0 } } val a = (f : () => Int @ {q})(); resume (k : (Int) ~> Int @ {k}) { return a:Int } } } } }
         |""".stripMargin
 
     val expected =
-      """ def main = { () => reset { (){p: Prompt[Int]} => reset { (){q: Prompt[Int]} => def f = { () => shift (q : Prompt[Int] @ {q}) { {j: (Int) ~> Int} => return 0 } } val a = (f : () => Int @ {q})(); return a:Int } } }
+      """ def main = { () => reset { (){q: Prompt[Int]} => def f = { () => shift (q : Prompt[Int] @ {q}) { {j: (Int) ~> Int} => return 0 } } val a = (f : () => Int @ {q})(); return a:Int } }
         |""".stripMargin
 
-    removeTailResumptions(input, expected)
+    removeControl(input, expected)
   }
 
-  test("a block that closed over the prompt must not be called in the rebuilt frames either") {
+  test("a block that closed over the prompt is called in the resumption, so the shift is kept") {
     val input =
       """ def main = { () => reset { (){p: Prompt[Int]} => def f = { () => shift (p : Prompt[Int] @ {p}) { {i: (Int) ~> Int} => return 0 } } val x = shift (p : Prompt[Int] @ {p}) { {k: (Int) ~> Int} => val a = resume (k : (Int) ~> Int @ {k}) { return 1 }; return 7 }; val z = (f : () => Int @ {p})(); return z:Int } }
         |""".stripMargin
 
-    removeTailResumptions(input, input)
+    val expected =
+      """ def main = { () => reset { (){p: Prompt[Int]} => def f = { () => shift (p : Prompt[Int] @ {p}) { {i: (Int) ~> Int} => return 0 } } shift (p : Prompt[Int] @ {p}) { {k: (Int) ~> Int} => val a = resume (k : (Int) ~> Int @ {k}) { val z = (f : () => Int @ {p})(); return z:Int }; return 7 } } }
+        |""".stripMargin
+
+    removeControl(input, expected)
   }
 
   test("a var between the delimiter and the shift cannot be copied, so a resumption that is not tail is kept") {
@@ -470,23 +482,43 @@ class OptimizerTests extends CoreTests {
       """ def main = { () => reset { (){p: Prompt[Int]} => var r @ c = 1; val x = shift (p : Prompt[Int] @ {p}) { {k: (Int) ~> Int} => val a = resume (k : (Int) ~> Int @ {k}) { return 1 }; return a:Int }; return x:Int } }
         |""".stripMargin
 
-    removeTailResumptions(input, input)
+    val expected =
+      """ def main = { () => reset { (){p: Prompt[Int]} => var r @ c = 1; shift (p : Prompt[Int] @ {p}) { {k: (Int) ~> Int} => val a = resume (k : (Int) ~> Int @ {k}) { return 1 }; return a:Int } } }
+        |""".stripMargin
+
+    removeControl(input, expected)
   }
 
-  test("a block that closed over the prompt must not run inside the join point, so the shift is kept") {
+  test("a block that closed over the prompt runs in the resumption, so the shift is kept") {
     val input =
       """ def main = { () => reset { (){p: Prompt[Int]} => def f = { () => shift (p : Prompt[Int] @ {p}) { {i: (Int) ~> Int} => return 0 } } val x = shift (p : Prompt[Int] @ {p}) { {k: (Int) ~> Int} => val a = resume (k : (Int) ~> Int @ {k}) { (f : () => Int @ {p})() }; return a:Int }; return x:Int } }
         |""".stripMargin
 
-    removeTailResumptions(input, input)
+    val expected =
+      """ def main = { () => reset { (){p: Prompt[Int]} => def f = { () => shift (p : Prompt[Int] @ {p}) { {i: (Int) ~> Int} => return 0 } } shift (p : Prompt[Int] @ {p}) { {k: (Int) ~> Int} => val a = resume (k : (Int) ~> Int @ {k}) { val x = (f : () => Int @ {p})(); return x:Int }; return a:Int } } }
+        |""".stripMargin
+
+    removeControl(input, expected)
   }
 
-  test("a block that closed over the prompt through its capture must not run inside the join point") {
+  test("a call may resume a continuation that contains the prompt, so the shift is emitted before it") {
+    val input =
+      """ def main = { (){later: () => Int}{unknown: (() => Int at {}) => Int} => reset { (){p: Prompt[Int]} => val r = reset { (){q: Prompt[Int]} => (unknown : (() => Int at {}) => Int @ {unknown})(box {p, q, later} { () => shift (p : Prompt[Int] @ {p}) { {k: (Int) ~> Int} => resume (k : (Int) ~> Int @ {k}) { val x = (later : () => Int @ {later})(); shift (q : Prompt[Int] @ {q}) { {i: (Int) ~> Int} => resume (k : (Int) ~> Int @ {k}) { return x:Int } } } } }) }; shift (p : Prompt[Int] @ {p}) { {j: (Int) ~> Int} => val y = (later : () => Int @ {later})(); return y:Int } } }
+        |""".stripMargin
+
+    removeControl(input, input)
+  }
+
+  test("a prompt with a different name for its capture") {
     val input =
       """ def main = { () => reset { (){p @ pc: Prompt[Int]} => def f = { () => shift (p : Prompt[Int] @ {pc}) { {i: (Int) ~> Int} => return 0 } } val x = shift (p : Prompt[Int] @ {pc}) { {k: (Int) ~> Int} => val a = resume (k : (Int) ~> Int @ {k}) { (f : () => Int @ {pc})() }; return 7 }; return x:Int } }
         |""".stripMargin
 
-    removeTailResumptions(input, input)
+    val expected =
+      """ def main = { () => reset { (){p: Prompt[Int]} => def f = { () => shift (p : Prompt[Int] @ {p}) { {i: (Int) ~> Int} => return 0 } } shift (p : Prompt[Int] @ {p}) { {k: (Int) ~> Int} => val a = resume (k : (Int) ~> Int @ {k}) { val x = (f : () => Int @ {p})(); return x:Int }; return 7 } } }
+        |""".stripMargin
+
+    removeControl(input, expected)
   }
 
   test("a call carrying a capability to a prompt we are inside of is inlined past the normal budget") {

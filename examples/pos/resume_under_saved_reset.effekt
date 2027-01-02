@@ -1,0 +1,36 @@
+// `first` resumes within an inner handler, whose continuation is saved. `second` resumes the saved continuation,
+// which contains the handler of `second`, so that handler must not be on the stack.
+import ref
+
+interface P {
+  def first(): Int
+  def second(): Int
+}
+effect save(): Int
+
+def id(n: Int): Int = if (n > 0) { id(n - 1) } else { n }
+
+def main() = {
+  val saved = ref(None[(Int) => Int at {io, global}]())
+  val calls: Ref[(Int) => Int at {io, global}] = ref(box { (n: Int) => n })
+  calls.set(box { (n: Int) => saved.get match {
+    case None() => 0
+    case Some(f) => f(n)
+  } })
+  val h = calls.get
+  val savers: Ref[() => Int / save at {}] = ref(box { 1 })
+  savers.set(box { do save() })
+  val g = savers.get
+  val program: Ref[() => Int / P at {}] = ref(box { 0 })
+  program.set(box { val n = do first(); if (n == 0) { do second() } else { n + 100 } })
+  val prog = program.get
+  val r = try { prog() } with P {
+    def first() = {
+      val z = try { val x = g(); resume(x) } with save { () =>
+        saved.set(Some(box { (n: Int) => resume(n) })); 0 - 1 }
+      if (z == 0 - 1) { resume(0) } else { z }
+    }
+    def second() = { val y = h(5); if (y == 0) { resume(y) } else { y + 1000 } }
+  }
+  println(r)
+}

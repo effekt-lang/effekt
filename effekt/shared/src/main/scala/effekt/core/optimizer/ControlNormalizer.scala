@@ -1,0 +1,704 @@
+package effekt
+package core
+package optimizer
+
+import scala.collection.mutable
+
+/**
+ * Removes control operators by evaluating statements on a partially known stack.
+ *
+ * The top of the stack is known: the frames and delimiters that the program has pushed, but that we have not emitted.
+ * Below it is the stack that exists at runtime. Control within the known part disappears:
+ *
+ *   [[ val x = s; b ]] K                        =  [[ s ]] ((x => b) :: K)
+ *   [[ return v ]] ((x => b) :: K)              =  [[ b[x := v] ]] K
+ *   [[ reset { p => s } ]] K                    =  [[ s ]] (p :: K)
+ *   [[ return v ]] (p :: K)                     =  [[ return v ]] K
+ *   [[ shift(p) { k => s } ]] (V :: p :: K)     =  [[ s ]] K                where k = V :: p
+ *   [[ resume(k) { s } ]] K                     =  [[ s ]] (k :: K)
+ *
+ * A shift to a delimiter that only exists at runtime is recorded in the stack: a branch that resumes in tail position does
+ * not need it, and one that does not use the continuation aborts.
+ *
+ * A call to something unknown emits the known frames as `val`s.
+ *
+ * As long as a shift is not emitted, its prompt is still on the stack at runtime, and the machine does not allow a prompt
+ * twice on the stack (#1510). So other code can only run before the shift if it does not resume a continuation that contains
+ * the prompt. We therefore keep track of prompts that are not on the stack: in the body of a shift to `p`, these are `p` and
+ * those that were not on the stack at its `reset`. If all continuations up to `p` are resumed where we still know this, then
+ * its shifts can wait. Otherwise its continuations escape, and its shifts are emitted before other code runs.
+ *
+ * A `reset` or `shift` either disappears, or stays where the program has it: as soon as the result mentions its prompt or
+ * continuation, we keep it and start again. So both are bound around everything that uses them.
+ *
+ * A local function knows what the stacks of all its calls have in common with the stack of its definition. If they are
+ * the same, its calls are jumps. Otherwise it knows the common part and returns to whatever is below it. What the calls
+ * have in common only turns out during evaluation, so we repeat it until nothing changes.
+ */
+object ControlNormalizer {
+
+  def transform(m: ModuleDecl): ModuleDecl = {
+    def normalize(allEscape: Boolean): ModuleDecl = m.copy(definitions = m.definitions.map {
+      case d if !usesControl(d) => d
+      case d => Normalizer(allEscape).toplevel(d)
+    })
+    try normalize(allEscape = false) catch { case AllEscape => normalize(allEscape = true) }
+  }
+
+  private def usesControl(d: Toplevel): Boolean = {
+    var found = false
+    Tree.visit(d) {
+      case _: Stmt.Reset | _: Stmt.Shift | _: Stmt.Resume => found = true
+    }
+    found
+  }
+
+  // What names stand for
+  // --------------------
+
+  /** @param away prompts that are not on the stack */
+  private case class Env(values: Map[Id, Expr], blocks: Map[Id, Entry], away: Set[Id]) {
+    def bindValue(id: Id, value: Expr): Env = copy(values = values.updated(id, value))
+    def bindBlock(id: Id, entry: Entry): Env = copy(blocks = blocks.updated(id, entry))
+  }
+
+  private enum Entry {
+    /** A block of the resulting program. */
+    case Variable(id: Id, capt: Option[Captures])
+    /** A block parameter, of which we know nothing. */
+    case Parameter(id: Id)
+    case Function(definition: Definition)
+    /**
+     * The prompt [[source]] of the source program, called [[name]] in the resulting program.
+     *
+     * @param needs the prompts that are not on the stack when a continuation up to this one is resumed: itself, and those that were
+     *              not on the stack at its `reset`. Empty if its continuations escape, since then they can be resumed anywhere.
+     */
+    case Prompt(source: Id, name: BlockVar, needs: Set[Id])
+    /**
+     * The captured part of the stack is known.
+     *
+     * @param env the environment at the shift
+     */
+    case Known(captured: List[Pushed], prompt: Prompt, env: Env)
+    /** The continuation of a shift to a delimiter that only exists at runtime. We emit the shift, and call its continuation [[name]]. */
+    case Runtime(shift: Captured, name: Id)
+    /** The continuation of such a shift that is not emitted. */
+    case Pending(shift: Captured)
+  }
+
+  // Stacks
+  // ------
+
+  /** @param tpe the types of the values returned to it */
+  private sealed trait Stack { def tpe: List[ValueType] }
+
+  /** Pushed by the program, but not emitted. */
+  private sealed trait Pushed extends Stack {
+    def uid: Int
+    def rest: Stack
+    def on(stack: Stack): Pushed
+  }
+  private case class Frame(uid: Int, source: AnyRef, ids: List[Id], tpe: List[ValueType], body: Stmt, env: Env, rest: Stack) extends Pushed {
+    def on(stack: Stack): Pushed = copy(rest = stack)
+  }
+  private case class Delimiter(uid: Int, prompt: Id, tpe: List[ValueType], rest: Stack) extends Pushed {
+    def on(stack: Stack): Pushed = copy(rest = stack)
+  }
+
+  private sealed trait Base extends Stack
+  /**
+   * The stack that exists at runtime.
+   *
+   * @param next the prompt of the topmost delimiter, if there is nothing above it. What is below that delimiter can change
+   *             whenever unknown code runs: it can capture up to the delimiter, and resume on another stack.
+   */
+  private case class Physical(next: Option[Id], tpe: List[ValueType]) extends Base
+  /**
+   * The stack below [[prompt]], after a shift that is not emitted: at runtime, the stack is still [[inner]].
+   *
+   * @param captured the known part of the continuation, on top of what the shift captures at runtime
+   * @param env the environment at the shift
+   */
+  private case class Captured(uid: Int, prompt: Entry.Prompt, captured: List[Pushed], inner: Base, tpe: List[ValueType], env: Env) extends Base
+
+  private def push(entries: List[Pushed], stack: Stack): Stack = entries.foldRight(stack) { (entry, rest) => entry.on(rest) }
+
+  private def split(stack: Stack)(p: Pushed => Boolean): (List[Pushed], Stack) = stack match {
+    case entry: Pushed if !p(entry) =>
+      val (above, rest) = split(entry.rest)(p)
+      (entry :: above, rest)
+    case other => (Nil, other)
+  }
+  private def splitAt(stack: Stack, prompt: Id): (List[Pushed], Stack) = split(stack) {
+    case d: Delimiter => d.prompt == prompt
+    case _ => false
+  }
+  /** What there is at runtime. */
+  private def runtime(stack: Stack): Physical = stack match {
+    case entry: Pushed => runtime(entry.rest)
+    case shift: Captured => runtime(shift.inner)
+    case physical: Physical => physical
+  }
+  private def drop(stack: Stack, n: Int): Stack = stack match {
+    case entry: Pushed if n > 0 => drop(entry.rest, n - 1)
+    case other => other
+  }
+  private def take(stack: Stack, n: Int): List[Pushed] = stack match {
+    case entry: Pushed if n > 0 => entry :: take(entry.rest, n - 1)
+    case other => Nil
+  }
+  private def nextPrompt(stack: Stack): Option[Id] = stack match {
+    case delimiter: Delimiter => Some(delimiter.prompt)
+    case Physical(next, _) => next
+    case _ => None
+  }
+
+  /** How many entries at the top of the two stacks are the same; [[Exact]] if all of the stack is. */
+  private val Exact = Int.MaxValue
+  private def common(stack: Stack, other: Stack): Int = (stack, other) match {
+    case (s: Pushed, o: Pushed) if s.uid == o.uid =>
+      val n = common(s.rest, o.rest)
+      if n == Exact then Exact else n + 1
+    case (s: Physical, o: Physical) if s eq o => Exact
+    case (s: Captured, o: Captured) if s.uid == o.uid => Exact
+    case _ => 0
+  }
+
+  /**
+   * What a local function knows about the stacks of its calls.
+   *
+   * @param entries how many entries at the top are the same as where the function is defined; [[Exact]] if all of the stack is
+   * @param next the prompt of the delimiter below the known part, if there is one
+   */
+  private case class Shape(entries: Int, next: Option[Id]) {
+    /** @param stack where the function is defined */
+    def meet(other: Shape, stack: Stack): Shape = {
+      val same = entries min other.entries
+      def below(shape: Shape): Option[Id] = if same < shape.entries then nextPrompt(drop(stack, same)) else shape.next
+      Shape(same, if same == Exact then None else below(this).filter(below(other).contains))
+    }
+  }
+
+  /**
+   * A local function.
+   *
+   * @param key identifies it across repetitions
+   * @param stack where it is defined
+   * @param away prompts that are not on the stack there
+   */
+  private class Definition(val key: AnyRef, val name: Id, val function: BlockLit, val stack: Stack, val away: Set[Id])
+
+  private case class Unsupported(msg: String) extends Exception(msg)
+  /** The program resumes an escaping continuation with a block that can shift to any prompt, see [[Normalizer.recapture]]. */
+  private object AllEscape extends scala.util.control.ControlThrowable
+
+  private class Normalizer(allEscape: Boolean) {
+
+    // the prompts and continuations that the result mentions, so it has to bind them
+    private val bound = mutable.Set.empty[Id]
+    // the prompts with continuations that escape
+    private val escaping = mutable.Set.empty[Id]
+    // the other things we have learned, given what is bound and what escapes:
+    // what functions know about the stacks of their calls
+    private val known = java.util.IdentityHashMap[AnyRef, Shape]()
+    // the prompts that may be on the stack when a function is called, or when a continuation up to a prompt is resumed
+    private val present = java.util.IdentityHashMap[AnyRef, Set[Id]]()
+    // the functions that may resume a continuation, by themselves or through a function they call
+    private val resuming = java.util.Collections.newSetFromMap(java.util.IdentityHashMap[AnyRef, java.lang.Boolean]())
+    private var changed = false
+    private var stale = false
+
+    private val keys = mutable.Map.empty[Id, AnyRef]
+    private var uids = 0
+    private def fresh(): Int = { uids += 1; uids }
+
+    private def shapeOf(d: Definition): Shape = known.getOrDefault(d.key, Shape(Exact, None))
+    private def lower(d: Definition, shape: Shape): Unit = known.get(d.key) match {
+      case null => known.put(d.key, shape)
+      case before =>
+        val after = before.meet(shape, d.stack)
+        if after != before then { known.put(d.key, after); changed = true }
+    }
+    /** Binding a prompt or continuation changes the stacks, so that we have to learn about them again. */
+    private def mention(id: Id): Unit = if bound.add(id) then { changed = true; stale = true }
+
+    /** The same holds for the prompts with continuations that escape. */
+    private def escape(p: Entry.Prompt): Unit = if p.needs.nonEmpty && escaping.add(p.source) then { changed = true; stale = true }
+
+    /** Those of the prompts in [[away]] that are also not on the stack whenever the function or continuation is used. */
+    private def awayFor(key: AnyRef, away: Set[Id]): Set[Id] = away -- present.getOrDefault(key, Set.empty)
+    /** The function or continuation is used where only the prompts in [[away]] are not on the stack, but it relies on [[needs]]. */
+    private def use(key: AnyRef, needs: Set[Id], away: Set[Id]): Unit = {
+      val missing = needs -- away
+      if missing.nonEmpty then { present.put(key, present.getOrDefault(key, Set.empty) ++ missing); changed = true }
+    }
+    /** Resumes a continuation up to [[p]], which was captured in the environment [[captured]], with [[body]]. */
+    private def resume(p: Entry.Prompt, captured: Env, env: Env, body: Stmt): Unit = {
+      if env.away.contains(p.source) then use(p.source, p.needs, env.away) else escape(p)
+      if p.needs.isEmpty then recapture(env.blocks -- captured.blocks.keys, body)
+    }
+    /**
+     * An escaping continuation is resumed with [[body]], which can use the blocks [[local]] that did not exist at its shift.
+     *
+     * If [[body]] shifts to one of these prompts, then this captures the escaping continuation, and so escapes as well.
+     * We do not know what a parameter shifts to.
+     */
+    private def recapture(local: Map[Id, Entry], body: Stmt): Unit = body match {
+      case Stmt.Return(_) => ()
+      case _ => local.values.foreach {
+        case p: Entry.Prompt => escape(p)
+        case Entry.Parameter(_) if !allEscape => throw AllEscape
+        case _ => ()
+      }
+    }
+
+    def toplevel(d: Toplevel): Toplevel = {
+      val empty = Env(Map.empty, Map.empty, Set.empty)
+      def once(): Toplevel = d match {
+        case Toplevel.Def(id, block) => Toplevel.Def(id, this.block(block, empty))
+        case Toplevel.Val(id, binding) => Toplevel.Val(id, eval(binding, empty, Physical(None, binding.tpe)))
+      }
+      try {
+        var result = once()
+        while changed do {
+          if stale then { known.clear(); present.clear(); resuming.clear() }
+          changed = false
+          stale = false
+          result = once()
+        }
+        annotateCaptures(renameCaptures(result))
+      } catch {
+        case Unsupported(_) => d
+      }
+    }
+
+    // Emitting the known part of the stack
+    // ------------------------------------
+
+    /** Emits [[stmt]], followed by the rest of the stack. */
+    private def emit(stmt: Stmt, stack: Stack): Stmt = stack match {
+      case Physical(_, _) => stmt
+      case shift: Captured => emitShift(shift, stmt)
+      case delimiter: Delimiter => emit(stmt, delimiter.rest)
+      case Frame(_, _, ids, tpe, body, env, rest) =>
+        val renamed = ids.map(id => Id(id))
+        val extended = (ids zip (renamed zip tpe)).foldLeft(env) { case (env, (id, (x, t))) => env.bindValue(id, ValueVar(x, t)) }
+        def bind(rest: Stack): Stmt = Stmt.Val(renamed, stmt, eval(body, extended, rest))
+        split(rest) { _ => false } match {
+          case (above, shift: Captured) if !canWait(shift, stmt) => emitShift(shift, bind(push(above, Physical(None, shift.tpe))))
+          case _ => bind(rest)
+        }
+    }
+
+    /** Whether [[stmt]] can run while a shift is not emitted. */
+    private def canWait(base: Base, stmt: Stmt): Boolean = base match {
+      case Physical(_, _) => !mayResume(stmt)
+      case shift: Captured => shift.prompt.needs.nonEmpty && canWait(shift.inner, stmt)
+    }
+    private def mayResume(stmt: Stmt): Boolean = stmt.free.blocks.keySet.exists { id =>
+      stmt.free.blocks(id)._1.isInstanceOf[BlockType.Resume] || keys.get(id).exists(resuming.contains)
+    }
+
+    /**
+     * Emits a shift that does not use its continuation.
+     *
+     *   shift(p) { _ => shift(q) { _ => s } }      =  shift(q) { _ => s }
+     *   reset { p => shift(p) { _ => return v } }  =  reset { p => return v }
+     */
+    private def emitShift(shift: Captured, body: Stmt): Stmt = (runtime(shift), body) match {
+      case (Physical(Some(next), _), Stmt.Return(_)) if next == shift.prompt.source => body
+      case (Physical(_, tpe), _) =>
+        val k = Id("k")
+        Stmt.Shift(prompt(shift.prompt), BlockParam(k, BlockType.Resume(tpe, shift.tpe), Set(k)), body)
+    }
+
+    // Operands
+    // --------
+
+    private def expr(e: Expr, env: Env): Expr = e match {
+      case Expr.ValueVar(id, tpe) => env.values.getOrElse(id, e)
+      case Expr.Literal(_, _) => e
+      case Expr.PureApp(b, targs, vargs) => Expr.PureApp(variable(b, env), targs, vargs.map(expr(_, env)))
+      case Expr.Make(data, tag, targs, vargs) => Expr.Make(data, tag, targs, vargs.map(expr(_, env)))
+      case Expr.Box(b, capt) => Expr.Box(block(b, env), capt)
+    }
+
+    private def variable(b: BlockVar, env: Env): BlockVar = env.blocks.get(b.id) match {
+      case Some(Entry.Variable(id, capt)) => BlockVar(id, b.annotatedTpe, capt.getOrElse(b.annotatedCapt))
+      case Some(Entry.Parameter(id)) => BlockVar(id, b.annotatedTpe, b.annotatedCapt)
+      case None => b
+      case Some(_) => throw Unsupported(s"${util.show(b.id)} is not a variable")
+    }
+    private def renamed(id: Id, env: Env): Id = env.blocks.get(id) match {
+      case Some(Entry.Variable(x, _)) => x
+      case Some(Entry.Parameter(x)) => x
+      case _ => id
+    }
+    private def prompt(p: Entry.Prompt): BlockVar = { mention(p.source); p.name }
+
+    private def block(b: Block, env: Env): Block = b match {
+      case v: BlockVar => env.blocks.get(v.id) match {
+        case Some(Entry.Function(d)) => closure(d)
+        case Some(p: Entry.Prompt) => escape(p); prompt(p)
+        case _ => variable(v, env)
+      }
+      case b: BlockLit => literal(b, env)
+      case Block.Unbox(pure) => Block.Unbox(expr(pure, env))
+      case Block.New(Implementation(interface, operations)) =>
+        Block.New(Implementation(interface, operations.map {
+          case Operation(name, tparams, cparams, vparams, bparams, body) =>
+            val BlockLit(_, _, vps, bps, stmt) = literal(BlockLit(tparams, cparams, vparams, bparams, body), env)
+            Operation(name, tparams, cparams, vps, bps, stmt)
+      }))
+    }
+
+    /** A block that may run on any stack. */
+    private def literal(b: BlockLit, env: Env): BlockLit = {
+      bound ++= b.bparams.map(_.id)
+      withParameters(b, env.copy(away = Set.empty)) { env => eval(b.body, env, Physical(None, b.body.tpe)) }
+    }
+
+    /** A local function used as a value: it may run on any stack. */
+    private def closure(d: Definition): Block = {
+      lower(d, Shape(0, None))
+      use(d.key, awayFor(d.key, d.away), Set.empty)
+      d.function.bparams.foreach { p => mention(p.id) }
+      reference(d)
+    }
+
+    /** A function only takes those prompts that it mentions. */
+    private def isTaken(p: BlockParam): Boolean = p.tpe match {
+      case BlockType.Prompt(_) => bound.contains(p.id)
+      case _ => true
+    }
+    private def withParameters(b: BlockLit, env: Env)(body: Env => Stmt): BlockLit = {
+      val vps = b.vparams.map { p => ValueParam(Id(p.id), p.tpe) }
+      val bps = b.bparams.map { p => BlockParam(Id(p.id), p.tpe, p.capt) }
+      val withValues = (b.vparams zip vps).foldLeft(env) { case (env, (p, x)) => env.bindValue(p.id, ValueVar(x.id, x.tpe)) }
+      val withBlocks = (b.bparams zip bps).foldLeft(withValues) {
+        case (env, (BlockParam(id, tpe: BlockType.Prompt, capt), x)) => env.bindBlock(id, Entry.Prompt(id, BlockVar(x.id, tpe, capt), Set.empty))
+        case (env, (p, x)) => env.bindBlock(p.id, Entry.Parameter(x.id))
+      }
+      val stmt = body(withBlocks)
+      val taken = b.bparams.map(isTaken)
+      BlockLit(b.tparams, (b.cparams zip taken).collect { case (c, true) => c }, vps, (bps zip taken).collect { case (p, true) => p }, stmt)
+    }
+
+    private def reference(d: Definition): BlockVar = {
+      val BlockLit(tparams, cparams, vparams, bparams, _) = d.function
+      val (captures, types) = (cparams zip bparams).collect { case (c, p) if isTaken(p) => (c, p.tpe) }.unzip
+      BlockVar(d.name, BlockType.Function(tparams, captures, vparams.map(_.tpe), types, runtime(stackIn(d)).tpe), Set(d.name))
+    }
+
+    // Local functions
+    // ---------------
+
+    /** The stack that the function is evaluated on. Below the common part, it can be any stack that expects the result. */
+    private def stackIn(d: Definition): Stack = shapeOf(d) match {
+      case Shape(Exact, _) => d.stack
+      case Shape(n, next) => push(take(d.stack, n), Physical(next, if n == 0 then d.function.body.tpe else drop(d.stack, n).tpe))
+    }
+
+    /** Defines a function, after we know what its calls in [[rest]] have in common. */
+    private def define(key: AnyRef, self: Option[Id], name: Id, function: BlockLit, env: Env, stack: Stack)(rest: Definition => Stmt): Stmt = {
+      val d = Definition(key, Id(name), function, stack, env.away)
+      keys(d.name) = key
+      val stmt = rest(d)
+      if !stmt.free.contains(d.name) then stmt
+      else {
+        val recursive = self.foldLeft(env) { (env, id) => env.bindBlock(id, Entry.Function(d)) }
+        val block = withParameters(function, recursive.copy(away = awayFor(key, env.away))) { env => eval(function.body, env, stackIn(d)) }
+        if mayResume(block.body) && resuming.add(key) then changed = true
+        Stmt.Def(d.name, block, stmt)
+      }
+    }
+
+    /** Names the frames of the known part of the stack, so that we can use it more than once. */
+    private def share(stack: Stack)(code: Stack => Stmt): Stmt = stack match {
+      case base: Base => code(base)
+      case delimiter: Delimiter => share(delimiter.rest) { rest => code(delimiter.on(rest)) }
+      case frame: Frame if isJump(frame) => share(frame.rest) { rest => code(frame.on(rest)) }
+      case Frame(uid, source, ids, tpe, body, env, rest) => share(rest) { rest =>
+        define(source, None, Id("j"), BlockLit(Nil, Nil, (ids zip tpe).map(ValueParam.apply), Nil, body), env, rest) { d =>
+          val jump = Id("jump")
+          val callee = BlockVar(jump, BlockType.Function(Nil, Nil, tpe, Nil, Nil), Set.empty)
+          code(Frame(uid, source, ids, tpe, Stmt.App(callee, Nil, (ids zip tpe).map(ValueVar.apply), Nil), Env(Map.empty, Map(jump -> Entry.Function(d)), env.away), rest))
+        }
+      }
+    }
+    private def isJump(frame: Frame): Boolean = frame.body match {
+      case Stmt.Return(exprs) => exprs.forall(isAtom)
+      case Stmt.App(BlockVar(f, _, _), _, vargs, Nil) => vargs.forall(isAtom)
+      case _ => false
+    }
+    private def isAtom(e: Expr): Boolean = e match {
+      case _: (Expr.ValueVar | Expr.Literal) => true
+      case _ => false
+    }
+
+    private def call(d: Definition, targs: List[ValueType], vargs: List[Expr], bargs: List[Block], env: Env, stack: Stack): Stmt = {
+      lower(d, common(stack, d.stack) match {
+        case Exact => Shape(Exact, None)
+        case n => Shape(n, nextPrompt(drop(stack, n)))
+      })
+      use(d.key, awayFor(d.key, d.away), env.away)
+      val blocks = (d.function.bparams zip bargs).collect { case (p, b) if isTaken(p) => block(b, env) }
+      val jump = Stmt.App(reference(d), targs, vargs.map(expr(_, env)), blocks)
+      shapeOf(d).entries match {
+        case Exact => jump
+        case n => emit(jump, drop(stack, n))
+      }
+    }
+
+    // Statements
+    // ----------
+
+    private def eval(stmt: Stmt, env: Env, stack: Stack): Stmt = stmt match {
+      case Stmt.Def(id, alias: BlockVar, rest) =>
+        env.blocks.getOrElse(alias.id, Entry.Variable(alias.id, Some(alias.annotatedCapt))) match {
+          case Entry.Variable(x, None) => eval(rest, env.bindBlock(id, Entry.Variable(x, Some(alias.annotatedCapt))), stack)
+          case Entry.Parameter(x) => eval(rest, env.bindBlock(id, Entry.Variable(x, Some(alias.annotatedCapt))), stack)
+          case entry => eval(rest, env.bindBlock(id, entry), stack)
+        }
+
+      case Stmt.Def(id, function: BlockLit, rest) =>
+        share(stack) { stack =>
+          define(stmt, Some(id), id, function, env, stack) { d => eval(rest, env.bindBlock(id, Entry.Function(d)), stack) }
+        }
+
+      case Stmt.Def(id, block, rest) =>
+        val x = Id(id)
+        Stmt.Def(x, this.block(block, env), eval(rest, env.bindBlock(id, Entry.Variable(x, Some(Set(x)))), stack))
+
+      case Stmt.Let(id, binding, rest) =>
+        bind(List(id), List(expr(binding, env)), env) { env => eval(rest, env, stack) }
+
+      case Stmt.ImpureApp(id, callee, targs, vargs, bargs, rest) =>
+        val x = Id(id)
+        Stmt.ImpureApp(x, variable(callee, env), targs, vargs.map(expr(_, env)), bargs.map(block(_, env)),
+          eval(rest, env.bindValue(id, ValueVar(x, Type.bindingType(stmt.asInstanceOf[Stmt.ImpureApp]))), stack))
+
+      case Stmt.Return(exprs) => returning(exprs.map(expr(_, env)), stack)
+
+      case Stmt.Val(ids, binding, body) =>
+        eval(binding, env, Frame(fresh(), stmt, ids, binding.tpe, body, env, stack))
+
+      case Stmt.App(callee, targs, vargs, bargs) =>
+        def unknown = emit(Stmt.App(block(callee, env), targs, vargs.map(expr(_, env)), bargs.map(block(_, env))), stack)
+        callee match {
+          case BlockVar(f, _, _) => env.blocks.get(f) match {
+            case Some(Entry.Function(d)) => call(d, targs, vargs, bargs, env, stack)
+            case _ => unknown
+          }
+          case _ => unknown
+        }
+
+      case Stmt.Invoke(callee, method, methodTpe, targs, vargs, bargs) =>
+        emit(Stmt.Invoke(block(callee, env), method, methodTpe, targs, vargs.map(expr(_, env)), bargs.map(block(_, env))), stack)
+
+      case Stmt.If(cond, thn, els) =>
+        share(stack) { stack => Stmt.If(expr(cond, env), eval(thn, env, stack), eval(els, env, stack)) }
+
+      case Stmt.Match(scrutinee, _, clauses, default) =>
+        share(stack) { stack =>
+          Stmt.Match(expr(scrutinee, env), runtime(stack).tpe, clauses.map { case (tag, clause) =>
+            tag -> withParameters(clause, env) { env => eval(clause.body, env, stack) }
+          }, default.map(eval(_, env, stack)))
+        }
+
+      case Stmt.Region(BlockLit(tparams, cparams, vparams, List(BlockParam(region, tpe, capt)), body)) =>
+        val r = Id(region)
+        emit(Stmt.Region(BlockLit(tparams, cparams, vparams, List(BlockParam(r, tpe, capt)),
+          eval(body, env.bindBlock(region, Entry.Variable(r, None)), Physical(None, stack.tpe)))), stack)
+      case Stmt.Region(_) => throw Unsupported("a region without a parameter")
+
+      case Stmt.Var(ref, init, capture, body) =>
+        val r = Id(ref)
+        emit(Stmt.Var(r, expr(init, env), capture, eval(body, env.bindBlock(ref, Entry.Variable(r, None)), Physical(None, stack.tpe))), stack)
+
+      case Stmt.Alloc(id, init, region, rest) =>
+        val x = Id(id)
+        Stmt.Alloc(x, expr(init, env), renamed(region, env), eval(rest, env.bindBlock(id, Entry.Variable(x, None)), stack))
+
+      case Stmt.Get(id, tpe, ref, capt, rest) =>
+        val x = Id(id)
+        Stmt.Get(x, tpe, renamed(ref, env), capt, eval(rest, env.bindValue(id, ValueVar(x, tpe)), stack))
+
+      case Stmt.Put(ref, capt, value, rest) =>
+        Stmt.Put(renamed(ref, env), capt, expr(value, env), eval(rest, env, stack))
+
+      case Stmt.Reset(BlockLit(_, cparams, _, List(BlockParam(prompt, tpe @ BlockType.Prompt(answer), capt)), body)) =>
+        val p = Id(prompt)
+        val needs = if allEscape || escaping.contains(prompt) then Set.empty else awayFor(prompt, env.away) + prompt
+        val inner = env.copy(away = needs - prompt).bindBlock(prompt, Entry.Prompt(prompt, BlockVar(p, tpe, capt), needs))
+        if bound.contains(prompt) then
+          emit(Stmt.Reset(BlockLit(Nil, cparams, Nil, List(BlockParam(p, tpe, capt)), eval(body, inner, Physical(Some(prompt), answer)))), stack)
+        else eval(body, inner, Delimiter(fresh(), prompt, answer, stack))
+      case Stmt.Reset(_) => throw Unsupported("a reset without a prompt")
+
+      case Stmt.Shift(prompt, k, body) => env.blocks.get(prompt.id) match {
+        case Some(p: Entry.Prompt) => shift(p, k, body, env, stack)
+        case _ => throw Unsupported("a shift to something other than a prompt")
+      }
+
+      case Stmt.Resume(k @ BlockVar(id, tpe, _), body) =>
+        def emitted(shift: Captured, name: Id): Stmt =
+          emit(Stmt.Resume(BlockVar(name, BlockType.Resume(shift.inner.tpe, shift.tpe), Set(name)),
+            eval(body, env.copy(away = shift.env.away), restore(shift.captured, Physical(nextPrompt(shift.inner), shift.inner.tpe)))), stack)
+
+        env.blocks.get(id) match {
+          case Some(Entry.Known(captured, prompt, shift)) =>
+            resume(prompt, shift, env, body)
+            eval(body, env.copy(away = shift.away), restore(captured, stack))
+          case Some(Entry.Runtime(shift, name)) =>
+            resume(shift.prompt, shift.env, env, body)
+            emitted(shift, name)
+          case Some(Entry.Pending(shift)) => stack match {
+            case base: Captured if base.uid == shift.uid && !body.free.contains(id) =>
+              eval(body, env.copy(away = shift.env.away), restore(shift.captured, shift.inner))
+            case _ =>
+              mention(id)
+              emitted(shift, id)
+          }
+          case _ => tpe match {
+            case BlockType.Resume(result, _) =>
+              recapture(env.blocks, body)
+              emit(Stmt.Resume(variable(k, env), eval(body, env.copy(away = Set.empty), Physical(None, result))), stack)
+            case _ => throw Unsupported("resume without a continuation")
+          }
+        }
+
+      case Stmt.Hole(_, span) => Stmt.Hole(runtime(stack).tpe, span)
+    }
+
+    private def restore(captured: List[Pushed], stack: Stack): Stack = {
+      captured.foreach {
+        case d: Delimiter if splitAt(stack, d.prompt)._2.isInstanceOf[Delimiter] => throw Unsupported(s"${util.show(d.prompt)} is delimited twice")
+        case _ => ()
+      }
+      push(captured, stack)
+    }
+
+    private def bind(ids: List[Id], values: List[Expr], env: Env)(code: Env => Stmt): Stmt = (ids, values) match {
+      case (id :: ids, value :: values) if isAtom(value) => bind(ids, values, env.bindValue(id, value))(code)
+      case (id :: ids, value :: values) =>
+        val x = Id(id)
+        Stmt.Let(x, value, bind(ids, values, env.bindValue(id, ValueVar(x, value.tpe)))(code))
+      case _ => code(env)
+    }
+
+    private def returning(values: List[Expr], stack: Stack): Stmt = stack match {
+      case Frame(_, _, ids, _, body, env, rest) => bind(ids, values, env) { env => eval(body, env, rest) }
+      case delimiter: Delimiter => returning(values, delimiter.rest)
+      case base: Base => emit(Stmt.Return(values), base)
+    }
+
+    private def shift(prompt: Entry.Prompt, k: BlockParam, body: Stmt, env: Env, stack: Stack): Stmt = {
+      val BlockType.Resume(_, answer) = k.tpe: @unchecked
+      val (resumes, others) = occurrences(k.id, body)
+      val x = Id(k.id)
+      // in the body of the shift, neither the prompt nor what its continuation needs is on the stack
+      val inside = env.copy(away = env.away ++ prompt.needs)
+      def emitted(stack: Stack, entry: Entry): Stmt =
+        val stmt = Stmt.Shift(this.prompt(prompt), BlockParam(x, BlockType.Resume(stack.tpe, answer), Set(x)), eval(body, inside.bindBlock(k.id, entry), Physical(None, answer)))
+        emit(stmt, stack)
+
+      // the continuation is used as a value, so everything it captures has to exist
+      if others > 0 then { escape(prompt); emitted(stack, Entry.Variable(x, Some(Set(x)))) }
+      else (if resumes > 1 then share(stack) else (code: Stack => Stmt) => code(stack)) { stack =>
+        splitAt(stack, prompt.source) match {
+          case (above, delimiter: Delimiter) => eval(body, inside.bindBlock(k.id, Entry.Known(above :+ delimiter, prompt, env)), delimiter.rest)
+          case (captured, base: Base) =>
+            val shift = Captured(fresh(), prompt, captured, base, answer, env)
+            if bound.contains(k.id) then emitted(base, Entry.Runtime(shift, x))
+            else eval(body, env.bindBlock(k.id, Entry.Pending(shift)), shift)
+          case _ => throw Unsupported("unreachable")
+        }
+      }
+    }
+
+    /** How often [[k]] is resumed, and how often it occurs otherwise. */
+    private def occurrences(k: Id, stmt: Stmt): (Int, Int) = {
+      var resumes = 0
+      var others = 0
+      def visit(tree: Any): Unit = Tree.visit(tree) {
+        case Stmt.Resume(BlockVar(id, _, _), body) if id == k => resumes += 1; visit(body)
+        case BlockVar(id, _, _) if id == k => others += 1
+      }
+      visit(stmt)
+      (resumes, others)
+    }
+  }
+
+  // Captures
+  // --------
+
+  /** Block parameters and variables have fresh names. Renames their captures alike. */
+  private def renameCaptures(d: Toplevel): Toplevel = {
+    object rename extends Tree.Rewrite {
+      private var names = Map.empty[Id, Id]
+      private def within[T](renamed: Iterable[(Id, Id)])(f: => T): T = {
+        val before = names
+        names ++= renamed
+        try f finally names = before
+      }
+      override def rewrite(id: Id): Id = names.getOrElse(id, id)
+      override def rewrite(b: BlockLit): BlockLit = within(b.cparams zip b.bparams.map(_.id)) { super.rewrite(b) }
+      override def rewrite(o: Operation): Operation = within(o.cparams zip o.bparams.map(_.id)) { super.rewrite(o) }
+      override def rewrite(s: Stmt): Stmt = s match {
+        case Stmt.Var(_, _, capture, _) => within(List(capture -> Id(capture))) { super.rewrite(s) }
+        case other => super.rewrite(other)
+      }
+    }
+    rename.rewrite(d)
+  }
+
+  /** Local definitions are annotated with their own name as capture. Replaces it by what they capture. */
+  private def annotateCaptures(d: Toplevel): Toplevel = {
+    // numbered in the order they are bound, so what is bound inside of a definition has a higher number
+    val bound = mutable.Map.empty[Id, Int]
+    // what a definition captures, where definitions outside of it still stand for what they capture
+    val direct = mutable.Map.empty[Id, Captures]
+
+    def bind(ids: Iterable[Id]): Unit = ids.foreach { id => bound.getOrElseUpdate(id, bound.size) }
+    def resolve(capt: Captures)(isInside: Id => Boolean): Captures = {
+      val seen = mutable.Set.empty[Id]
+      var result = Set.empty[Id]
+      def go(capt: Captures): Unit = capt.foreach { c =>
+        if !isInside(c) then result += c
+        else if seen.add(c) then direct.get(c).foreach(go)
+      }
+      go(capt)
+      result
+    }
+
+    object collect extends Tree.Rewrite {
+      override def rewrite(s: Stmt): Stmt = s match {
+        case Stmt.Def(id, block, rest) =>
+          bind(List(id))
+          val first = bound.size
+          rewrite(block)
+          direct(id) = resolve(block.capt) { c => bound.get(c).exists(_ >= first) }
+          rewrite(rest)
+          s
+        case Stmt.Shift(_, k, _) => bind(k.capt); super.rewrite(s)
+        case Stmt.Var(_, _, capture, _) => bind(List(capture)); super.rewrite(s)
+        case other => super.rewrite(other)
+      }
+      override def rewrite(b: BlockLit): BlockLit = { bind(b.cparams); super.rewrite(b) }
+      override def rewrite(o: Operation): Operation = { bind(o.cparams); super.rewrite(o) }
+    }
+    collect.rewrite(d)
+
+    val resolved = mutable.Map.empty[Id, Captures]
+    object replace extends Tree.Rewrite {
+      override def rewrite(b: BlockVar): BlockVar = b match {
+        case BlockVar(id, tpe, capt) if capt.exists(direct.contains) =>
+          BlockVar(id, tpe, capt.flatMap { c => if direct.contains(c) then resolved.getOrElseUpdate(c, resolve(Set(c))(direct.contains)) else Set(c) })
+        case other => other
+      }
+    }
+    replace.rewrite(d)
+  }
+}

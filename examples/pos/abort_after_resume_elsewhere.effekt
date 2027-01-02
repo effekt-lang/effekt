@@ -1,0 +1,26 @@
+// `h` resumes the continuation up to the inner handler below another frame (`+ 1`). Aborting to the outer handler
+// afterwards has to discard that frame.
+import ref
+
+effect tick(): Int
+effect quit(): Int
+effect abort(): Int
+
+def id(n: Int): Int = if (n > 0) { id(n - 1) } else { n }
+
+def main() = {
+  val functions: Ref[(Int) => Int / tick at {}] = ref(box { (n: Int) => do tick() })
+  if (id(3) == 1) { functions.set(box { (n: Int) => do tick() + n }) }
+  val h = functions.get
+  val runners: Ref[() {() => Int} => Int at {}] = ref(box { () {k: () => Int} => k() })
+  if (id(3) == 1) { runners.set(box { () {k: () => Int} => k() + 1 }) }
+  val run = runners.get
+  val r = try {
+    try {
+      val x = h(3)
+      x + do quit()
+    } with tick { () => run() { () => resume(0) } + 1 }
+      with quit { () => if (id(3) == 0) { do abort() } else { 0 } }
+  } with abort { () => 42 }
+  println(r)
+}

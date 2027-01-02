@@ -580,8 +580,8 @@ class VMTests extends munit.FunSuite {
       dynamicDispatches = 0,
       patternMatches = 0,
       branches = 210,
-      pushedFrames = 1,
-      poppedFrames = 1,
+      pushedFrames = 0,
+      poppedFrames = 0,
       allocations = 0,
       closures = 0,
       variableReads = 0,
@@ -658,12 +658,12 @@ class VMTests extends munit.FunSuite {
 
   val casestudies: Seq[(File, Option[Summary])] = Seq(
     examplesDir / "casestudies" / "ad.effekt.md" -> Some(Summary(
-      staticDispatches = 146,
+      staticDispatches = 101,
       dynamicDispatches = 0,
       patternMatches = 0,
-      branches = 246,
-      pushedFrames = 60,
-      poppedFrames = 60,
+      branches = 242,
+      pushedFrames = 42,
+      poppedFrames = 42,
       allocations = 0,
       closures = 0,
       variableReads = 0,
@@ -684,9 +684,9 @@ class VMTests extends munit.FunSuite {
       closures = 0,
       variableReads = 0,
       variableWrites = 0,
-      resets = 4,
-      shifts = 8,
-      resumes = 8
+      resets = 1,
+      shifts = 0,
+      resumes = 0
     )),
 
     examplesDir / "casestudies" / "scheduler.effekt.md" -> Some(Summary(
@@ -706,12 +706,12 @@ class VMTests extends munit.FunSuite {
     )),
 
     examplesDir / "casestudies" / "lexer.effekt.md" -> Some(Summary(
-      staticDispatches = 262,
+      staticDispatches = 264,
       dynamicDispatches = 0,
       patternMatches = 122,
       branches = 345,
-      pushedFrames = 84,
-      poppedFrames = 84,
+      pushedFrames = 81,
+      poppedFrames = 81,
       allocations = 55,
       closures = 0,
       variableReads = 0,
@@ -722,7 +722,7 @@ class VMTests extends munit.FunSuite {
     )),
 
     examplesDir / "casestudies" / "parser.effekt.md" -> Some(Summary(
-      staticDispatches = 10545,
+      staticDispatches = 10428,
       dynamicDispatches = 397,
       patternMatches = 5794,
       branches = 13934,
@@ -738,34 +738,34 @@ class VMTests extends munit.FunSuite {
     )),
 
     examplesDir / "casestudies" / "anf.effekt.md" -> Some(Summary(
-      staticDispatches = 5663,
+      staticDispatches = 5650,
       dynamicDispatches = 622,
-      patternMatches = 3186,
+      patternMatches = 3175,
       branches = 7640,
-      pushedFrames = 2523,
-      poppedFrames = 2474,
-      allocations = 1571,
+      pushedFrames = 2359,
+      poppedFrames = 2310,
+      allocations = 1560,
       closures = 130,
       variableReads = 3084,
       variableWrites = 845,
       resets = 39,
-      shifts = 310,
-      resumes = 306
+      shifts = 146,
+      resumes = 142
     )),
 
     examplesDir / "casestudies" / "inference.effekt.md" -> Some(Summary(
       staticDispatches = 2076237,
-      dynamicDispatches = 1174056,
+      dynamicDispatches = 1174035,
       patternMatches = 1198171,
       branches = 304507,
-      pushedFrames = 2056012,
-      poppedFrames = 2056007,
+      pushedFrames = 2055991,
+      poppedFrames = 2055991,
       allocations = 2915007,
-      closures = 849,
-      variableReads = 2930501,
-      variableWrites = 1466069,
-      resets = 5,
-      shifts = 5,
+      closures = 844,
+      variableReads = 2930459,
+      variableWrites = 1466048,
+      resets = 0,
+      shifts = 0,
       resumes = 0
     )),
 
@@ -878,12 +878,12 @@ class VMTests extends munit.FunSuite {
       resumes = 0
     )),
     examplesDir / "benchmarks" / "folklore_to_fact" / "even_odd_goto.effekt" -> Some(Summary(
-      staticDispatches = 11,
+      staticDispatches = 12,
       dynamicDispatches = 0,
       patternMatches = 0,
-      branches = 25,
-      pushedFrames = 2,
-      poppedFrames = 2,
+      branches = 27,
+      pushedFrames = 3,
+      poppedFrames = 3,
       allocations = 0,
       closures = 0,
       variableReads = 0,
@@ -1266,8 +1266,8 @@ class VMTests extends munit.FunSuite {
       dynamicDispatches = 1276021,
       patternMatches = 3629287,
       branches = 13982006,
-      pushedFrames = 1581202,
-      poppedFrames = 1581202,
+      pushedFrames = 1581203,
+      poppedFrames = 1581203,
       allocations = 1925274,
       closures = 4,
       variableReads = 0,
@@ -1294,7 +1294,7 @@ class VMTests extends munit.FunSuite {
     )),
 
     examplesDir / "benchmarks" / "other" / "wordfreq_dictionary.effekt" -> Some(Summary(
-      staticDispatches = 1528268,
+      staticDispatches = 1524172,
       dynamicDispatches = 189464,
       patternMatches = 438798,
       branches = 1583315,
@@ -1314,8 +1314,8 @@ class VMTests extends munit.FunSuite {
       dynamicDispatches = 39393,
       patternMatches = 1941013,
       branches = 1456072,
-      pushedFrames = 892808,
-      poppedFrames = 892808,
+      pushedFrames = 892809,
+      poppedFrames = 892809,
       allocations = 285027,
       closures = 3,
       variableReads = 0,
@@ -1342,7 +1342,7 @@ class VMTests extends munit.FunSuite {
     )),
 
     examplesDir / "benchmarks" / "other" / "checkpointing.effekt" -> Some(Summary(
-      staticDispatches = 15,
+      staticDispatches = 11,
       dynamicDispatches = 1,
       patternMatches = 1,
       branches = 25,
@@ -1455,13 +1455,13 @@ class VMTests extends munit.FunSuite {
     )),
 
     examplesDir / "pos" / "issue992.effekt" -> Some(Summary(
-      staticDispatches = 8,
+      staticDispatches = 7,
       dynamicDispatches = 0,
-      patternMatches = 2,
+      patternMatches = 1,
       branches = 10,
       pushedFrames = 0,
       poppedFrames = 0,
-      allocations = 3,
+      allocations = 1,
       closures = 0,
       variableReads = 0,
       variableWrites = 0,

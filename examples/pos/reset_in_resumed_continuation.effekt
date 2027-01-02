@@ -1,0 +1,22 @@
+// The continuation of `fork` contains the inner handler and is resumed twice. The function in `cell` closes over that handler,
+// so both resumptions need the same prompt.
+import ref
+
+interface Fork { def fork(): Int }
+interface Abort { def abort(n: Int): Nothing }
+
+def main() = {
+  val r = try {
+    try {
+      val cell = ref(None[() => Int at {abort}]())
+      val n = do fork()
+      cell.get match {
+        case None() =>
+          cell.set(Some(box { if (true) { abort.abort(7) } else { 0 } }))
+          n
+        case Some(f) => f()
+      }
+    } with abort: Abort { def abort(m) = m + 100 }
+  } with Fork { def fork() = resume(1) + resume(2) }
+  println(r)
+}
