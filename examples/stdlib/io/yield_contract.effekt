@@ -1,0 +1,36 @@
+import io
+import io/error
+import io/filesystem
+import io/promise
+import io/time
+import ref
+
+def main() = {
+  // A task that yields runs again after all others that are ready, in order.
+  // (`spawn` starts the new task immediately, and yields the current one.)
+  val order = ref("")
+  val tasks = ["a", "b", "c"].map { name =>
+    promise(box { repeat(3) { order.set(order.get ++ name); yield() } })
+  }
+  tasks.foreach { task => task.await }
+  println("order: " ++ order.get)
+
+  // timers and I/O get their turn in between
+  val slept = promise(box { sleep(10); "a timer" })
+  var turns = 0
+  while (slept.get is Pending(_) and turns < 10000000) { yield(); turns = turns + 1 }
+  println("while yielding: " ++ (if (slept.get is Resolved(what)) what else "nothing"))
+
+  val opened = promise(box { with on[IOError].panic; close(openForReading("/dev/null")); "a file" })
+  turns = 0
+  while (opened.get is Pending(_) and turns < 10000000) { yield(); turns = turns + 1 }
+  println("while yielding: " ++ (if (opened.get is Resolved(what)) what else "nothing"))
+
+  // many tasks that are all ready at once
+  val start: Promise[Unit] = promise::make()
+  val done = ref(0)
+  val many = list::build(500) { _ => promise(box { start.await; yield(); done.set(done.get + 1) }) }
+  start.resolve(())
+  many.foreach { task => task.await }
+  println("tasks: " ++ done.get.show)
+}
